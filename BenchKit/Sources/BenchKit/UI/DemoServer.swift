@@ -105,7 +105,7 @@ final class DemoServer {
                 ArtifactLink(url: "https://claude.ai/artifact/demo-colors", title: "Dark mode color audit",
                              updated: .now.addingTimeInterval(-90_000), icon: "palette", sessionTitle: "Support dark mode"),
             ] : []))
-        case .resumeSession, .newClaudeTab, .newAgent, .splitTasks, .startTasks:
+        case .resumeSession, .newClaudeTab, .newAgent, .splitTasks, .startTasks, .linearTickets, .matchTickets, .startTickets:
             output(.problem("This is a demo, so it can't start sessions. Pair with Workbench on your Mac to do that for real."))
         case .reorderProjects(let ids):
             projects.sort { (ids.firstIndex(of: $0.id) ?? .max) < (ids.firstIndex(of: $1.id) ?? .max) }

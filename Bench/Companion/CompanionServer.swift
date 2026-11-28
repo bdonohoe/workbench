@@ -160,6 +160,13 @@ final class CompanionServer {
         }
     }
 
+    /// What this Mac offers right now: everything in `features`, plus
+    /// picking up Linear tickets while Linear is connected here, so a
+    /// phone doesn't offer it on a Mac that can't.
+    static var offered: [String] {
+        features + (LinearAccount.shared.isConnected ? [CompanionFeature.linearTickets] : [])
+    }
+
     /// What this Mac offers beyond the protocol version.
     static let features = [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.theme, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.projectMenu, CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.slashCommands,
                            CompanionFeature.notificationPrefs, CompanionFeature.usage,
@@ -490,7 +497,7 @@ final class CompanionServer {
                 Analytics.capture(.iphonePaired)
             }
             send(.welcome(macName: Host.current().localizedName ?? "Mac", protocolVersion: companionProtocolVersion,
-                          features: Self.features,
+                          features: Self.offered,
                           appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String), to: client)
             let icons = snapshots.iconData()
             lastIcons = icons
@@ -548,7 +555,7 @@ final class CompanionServer {
             }
         case .features(let wanted):
             guard client.isAuthorized else { return }
-            client.features = Set(wanted).intersection(Self.features)
+            client.features = Set(wanted).intersection(Self.offered)
             if client.features.contains(CompanionFeature.relay) {
                 send(.relay(relayEndpoint?()), to: client)
             }
@@ -889,6 +896,31 @@ final class CompanionServer {
         case .refreshChanges(let projectID):
             guard client.isAuthorized, client.features.contains(CompanionFeature.branchControls) else { return }
             snapshots.refreshNow(projectID: projectID)
+        case .linearTickets:
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            Task { [weak self, weak client] in
+                guard let store = self?.snapshots.store else { return }
+                let list = await TicketPickup.list(store: store)
+                if let self, let client { send(.linearTickets(list), to: client) }
+            }
+        case .matchTickets(let identifiers):
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            // Only real identifiers, and no more than a screenful.
+            let wanted = Array(Set(identifiers.compactMap(LinearIssue.identifier(from:))).prefix(50))
+            Task { [weak self, weak client] in
+                guard let store = self?.snapshots.store else { return }
+                let result = await TicketPickup.match(identifiers: wanted, store: store)
+                if let self, let client { send(.ticketsMatched(result), to: client) }
+            }
+        case .startTickets(let tickets):
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            Task { [weak self, weak client] in
+                guard let self else { return }
+                let failures = await TicketPickup.start(Array(tickets.prefix(50)), store: snapshots.store, terminals: snapshots.terminals)
+                Analytics.capture(.agentStarted, ["kind": "linear_pickup", "count": tickets.count - failures.count, "from_phone": true, "from_linear": true])
+                if let client { send(.ticketsStarted(failures: failures), to: client) }
+                tick()
+            }
         case .startTasks(let tasks):
             guard client.isAuthorized, client.features.contains(CompanionFeature.sendTasks) else { return }
             Task { [weak self, weak client] in

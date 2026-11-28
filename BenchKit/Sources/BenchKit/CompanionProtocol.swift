@@ -765,6 +765,17 @@ public enum ClientMessage: Codable, Sendable {
     /// Start an agent for each task, as checked on the phone. Needs the
     /// sendTasks feature.
     case startTasks([DraftTask])
+    /// The Linear tickets assigned to whoever connected Linear on the
+    /// Mac. Needs the linearTickets feature.
+    case linearTickets
+    /// Work out which project each of these tickets belongs to, by
+    /// identifier, without starting anything. Needs the linearTickets
+    /// feature.
+    case matchTickets([String])
+    /// Start an agent for each ticket, as checked on the phone. The Mac
+    /// reads each ticket from Linear again itself. Needs the linearTickets
+    /// feature.
+    case startTickets([PickupTicket])
     /// Compare a project's changes against this branch, or nil for the
     /// default branch. Needs the branchControls feature.
     case setBaseRef(projectID: UUID, ref: String?)
@@ -897,6 +908,14 @@ public enum ServerMessage: Codable, Sendable {
     /// Which of the tasks sent with `ClientMessage.startTasks` didn't
     /// start, by task id, and why. Empty means every agent started.
     case tasksStarted(failures: [UUID: String])
+    /// Your Linear tickets, for `ClientMessage.linearTickets`.
+    case linearTickets(LinearTicketList)
+    /// The tickets with a project each, for `ClientMessage.matchTickets`.
+    case ticketsMatched(TicketMatchResult)
+    /// Which of the tickets sent with `ClientMessage.startTickets` didn't
+    /// start, by ticket identifier, and why. Empty means every agent
+    /// started.
+    case ticketsStarted(failures: [String: String])
     /// A watched session's side question as it's answered, or nil once
     /// it's closed. Sent to clients with the sideQuestions feature.
     case sideQuestion(sessionID: UUID, question: SideQuestion?)

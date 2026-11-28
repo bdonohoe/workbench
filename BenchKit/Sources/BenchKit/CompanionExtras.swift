@@ -27,6 +27,43 @@ extension CompanionFeature {
     /// `/btw` side questions: asked with `ClientMessage.askSideQuestion`,
     /// answered as they come in with `ServerMessage.sideQuestion`.
     public static let sideQuestions = "sideQuestions"
+    /// Picking up your Linear tickets: listing them, checking each one's
+    /// project and branch on the phone, and starting an agent for each.
+    /// A Mac offers it only while Linear is connected there.
+    public static let linearTickets = "linearTickets"
+}
+
+/// The Mac's answer to `ClientMessage.linearTickets`: your tickets, and
+/// which of them already have an agent.
+public struct LinearTicketList: Codable, Sendable, Hashable {
+    public var issues: [LinearIssue]
+    /// The agent already on a ticket, by ticket identifier.
+    public var running: [String: UUID]
+    /// Why Linear couldn't be asked. The list is then the last one the
+    /// Mac had, which can be empty.
+    public var problem: String?
+
+    public init(issues: [LinearIssue], running: [String: UUID] = [:], problem: String? = nil) {
+        self.issues = issues
+        self.running = running
+        self.problem = problem
+    }
+}
+
+/// The Mac's answer to `ClientMessage.matchTickets`: the tickets as cards
+/// with a project each, the projects they can go to, and the branch names
+/// each project already has, so the phone can flag clashes before asking
+/// the Mac to start.
+public struct TicketMatchResult: Codable, Sendable, Hashable {
+    public var tickets: [PickupTicket]
+    public var projects: [SplitProject]
+    public var existingBranches: [UUID: [String]]
+
+    public init(tickets: [PickupTicket], projects: [SplitProject], existingBranches: [UUID: [String]]) {
+        self.tickets = tickets
+        self.projects = projects
+        self.existingBranches = existingBranches
+    }
 }
 
 /// One of a project's tab shortcuts on the Mac, like its dev server or

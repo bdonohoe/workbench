@@ -38,6 +38,40 @@ enum TicketPickup {
         return result
     }
 
+    /// Your tickets and which already have an agent, for another device.
+    /// When Linear can't be asked, the last list goes with the reason.
+    static func list(store: AppStore) async -> LinearTicketList {
+        switch await LinearIssues.load() {
+        case .success(let issues):
+            return LinearTicketList(issues: issues, running: running(issues, in: store))
+        case .failure(let failure):
+            let last = LinearIssues.cached
+            return LinearTicketList(issues: last, running: running(last, in: store), problem: failure.message)
+        }
+    }
+
+    /// Cards for the tickets another device picked, by identifier, with
+    /// what it needs to check them: the projects, and each one's branches.
+    /// Only tickets from your own list count, and ones with an agent
+    /// already are left out.
+    static func match(identifiers: [String], store: AppStore) async -> TicketMatchResult {
+        var mine = LinearIssues.cached
+        if mine.isEmpty, case .success(let loaded) = await LinearIssues.load() { mine = loaded }
+        let busy = running(mine, in: store)
+        let picked = mine.filter { identifiers.contains($0.identifier) && busy[$0.identifier] == nil }
+        let projects = TaskSplitter.projects(in: store)
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let repos = TaskSplitter.repos(in: store)
+        let tickets = await match(picked, store: store)
+        var existing: [UUID: [String]] = [:]
+        // Every project's branches, so a ticket moved to another project
+        // on the phone can be checked there too.
+        for project in projects {
+            if let repo = repos[project.id] { existing[project.id] = Array(await TaskSplitter.existingBranches(repo: repo)) }
+        }
+        return TicketMatchResult(tickets: tickets, projects: projects, existingBranches: existing)
+    }
+
     // MARK: Matching
 
     /// The tickets as cards, each with its project: the one remembered
@@ -95,7 +129,8 @@ enum TicketPickup {
                                             base: await AgentLauncher.preferredBase(repo: parent.url),
                                             prompt: LinearTask.prompt(for: prepared.issue, adding: ticket.more),
                                             select: false, store: store, terminals: terminals)
-                remember(ticket.issue, projectID: projectID)
+                // From what Linear said, not what the card carried.
+                remember(prepared.issue, projectID: projectID)
             } catch {
                 failures[ticket.id] = error.localizedDescription
             }

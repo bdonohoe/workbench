@@ -156,3 +156,37 @@ struct LinearPickupTests {
         #expect(back == card)
     }
 }
+
+/// Picking up tickets from another device.
+struct LinearCompanionTests {
+    private let issue = LinearIssue(identifier: "ENG-412", title: "Sidebar flickers", url: URL(string: "https://linear.app/a/issue/ENG-412/x")!,
+                                    branchName: "matt/eng-412-x", state: "Todo", stateType: "unstarted", teamKey: "ENG", teamName: "Engineering")
+
+    private func roundTrip<T: Codable>(_ value: T) throws -> T {
+        try CompanionCoding.decoder.decode(T.self, from: CompanionCoding.encoder.encode(value))
+    }
+
+    @Test func thePhonesRequestsSurviveTheTrip() throws {
+        guard case .linearTickets = try roundTrip(ClientMessage.linearTickets) else { Issue.record("not linearTickets"); return }
+        guard case .matchTickets(let ids) = try roundTrip(ClientMessage.matchTickets(["ENG-412", "MOB-7"])) else { Issue.record("not matchTickets"); return }
+        #expect(ids == ["ENG-412", "MOB-7"])
+        let card = PickupTicket(issue: issue, projectID: UUID(), more: "Tests first.")
+        guard case .startTickets(let cards) = try roundTrip(ClientMessage.startTickets([card])) else { Issue.record("not startTickets"); return }
+        #expect(cards == [card])
+    }
+
+    @Test func theMacsAnswersSurviveTheTrip() throws {
+        let agent = UUID(), project = SplitProject(id: UUID(), name: "Acme Mac", summary: "")
+        let list = LinearTicketList(issues: [issue], running: ["ENG-412": agent], problem: "Couldn't reach Linear.")
+        guard case .linearTickets(let back) = try roundTrip(ServerMessage.linearTickets(list)) else { Issue.record("not linearTickets"); return }
+        #expect(back == list)
+        let match = TicketMatchResult(tickets: [PickupTicket(issue: issue, projectID: project.id)], projects: [project],
+                                      existingBranches: [project.id: ["main"]])
+        guard case .ticketsMatched(let matched) = try roundTrip(ServerMessage.ticketsMatched(match)) else { Issue.record("not ticketsMatched"); return }
+        #expect(matched == match)
+        guard case .ticketsStarted(let failures) = try roundTrip(ServerMessage.ticketsStarted(failures: ["ENG-412": "No."])) else {
+            Issue.record("not ticketsStarted"); return
+        }
+        #expect(failures == ["ENG-412": "No."])
+    }
+}

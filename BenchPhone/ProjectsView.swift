@@ -334,9 +334,24 @@ struct ProjectsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // New work starts at your thumb, not in a corner of the toolbar.
             if client.canSendTasks, !saved {
-                NewWorkBar { navigator.showsSendTasks = true }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                HStack(spacing: 8) {
+                    NewWorkBar { navigator.showsSendTasks = true }
+                    // Beside it, when the Mac has Linear connected.
+                    if client.canPickUpTickets {
+                        Button { navigator.showsPickUpTickets = true } label: {
+                            Image(systemName: "ticket")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(PhoneTheme.inkMuted)
+                                .frame(width: 48, height: 48)
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Pick Up Tickets")
+                        .accessibilityHint("Start agents on your Linear tickets")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
         }
         .agentActionConfirmation($pendingAgentAction)
@@ -374,6 +389,9 @@ struct ProjectsView: View {
         }
         .sheet(isPresented: $navigator.showsSendTasks) {
             SendTasksView()
+        }
+        .sheet(isPresented: $navigator.showsPickUpTickets) {
+            PickUpTicketsView()
         }
         .sheet(isPresented: $showsUsage) {
             if let usage = client.planUsage {

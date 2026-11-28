@@ -160,6 +160,13 @@ public final class CompanionClient {
     /// The Mac's answer to the last `startTasks`: which tasks didn't
     /// start, by id. Empty means all of them did.
     public private(set) var taskStartFailures: [UUID: String]?
+    /// The Mac's answer to the last `loadLinearTickets`.
+    public private(set) var linearTickets: LinearTicketList?
+    /// The Mac's answer to the last `matchTickets`, until the next one.
+    public private(set) var ticketMatch: TicketMatchResult?
+    /// The Mac's answer to the last `startTickets`: which tickets didn't
+    /// start, by identifier. Empty means every agent started.
+    public private(set) var ticketStartFailures: [String: String]?
     /// Why notifications aren't set up on this device, if they aren't.
     public private(set) var pushProblem: String?
     @ObservationIgnored private var pushToken: String?
@@ -389,6 +396,9 @@ public final class CompanionClient {
         lastProblem = nil
         taskSplit = nil
         taskStartFailures = nil
+        linearTickets = nil
+        ticketMatch = nil
+        ticketStartFailures = nil
     }
 
     /// Shows sample projects from `DemoServer` instead of a real Mac.
@@ -828,6 +838,39 @@ public final class CompanionClient {
         send(.startTasks(tasks))
     }
 
+    /// True when the Mac has Linear connected and can pick up tickets.
+    public var canPickUpTickets: Bool { macFeatures.contains(CompanionFeature.linearTickets) }
+
+    /// Asks the Mac for your Linear tickets. The answer lands in
+    /// `linearTickets`.
+    public func loadLinearTickets() {
+        lastProblem = nil
+        send(.linearTickets)
+    }
+
+    /// Asks the Mac which project each ticket belongs to. The answer
+    /// lands in `ticketMatch`.
+    public func matchTickets(_ identifiers: [String]) {
+        lastProblem = nil
+        ticketMatch = nil
+        send(.matchTickets(identifiers))
+    }
+
+    /// Asks the Mac to start an agent for each ticket. The answer lands in
+    /// `ticketStartFailures`.
+    public func startTickets(_ tickets: [PickupTicket]) {
+        lastProblem = nil
+        ticketStartFailures = nil
+        send(.startTickets(tickets))
+    }
+
+    /// Forgets the last list, match and start, when the screen closes.
+    public func clearTicketPickup() {
+        linearTickets = nil
+        ticketMatch = nil
+        ticketStartFailures = nil
+    }
+
     /// Forgets the last split and start, when the screen closes.
     public func clearTaskSplit() {
         taskSplit = nil
@@ -1091,6 +1134,12 @@ public final class CompanionClient {
             taskSplit = result
         case .tasksStarted(let failures):
             taskStartFailures = failures
+        case .linearTickets(let list):
+            linearTickets = list
+        case .ticketsMatched(let result):
+            ticketMatch = result
+        case .ticketsStarted(let failures):
+            ticketStartFailures = failures
         case .image(let image):
             requestedImages.remove(image.id)
             fullImages[image.id] = image
