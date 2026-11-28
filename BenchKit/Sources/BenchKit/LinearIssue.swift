@@ -132,7 +132,7 @@ public enum LinearAPI {
 
     /// What's asked about each ticket. Labels are capped so a long list of
     /// tickets stays well inside Linear's limit on how much one query asks.
-    private static let fields = """
+    static let issueFields = """
     identifier title url branchName priority updatedAt \
     state { name type } team { key name } project { name } labels(first: 10) { nodes { name } }
     """
@@ -143,11 +143,11 @@ public enum LinearAPI {
     /// Your tickets that aren't finished, most recently touched first.
     public static let assignedQuery = """
     query($types: [String!]) { viewer { assignedIssues(first: 100, orderBy: updatedAt, \
-    filter: { state: { type: { in: $types } } }) { nodes { \(fields) } } } }
+    filter: { state: { type: { in: $types } } }) { nodes { \(issueFields) } } } }
     """
 
     /// One ticket by its identifier, in any state.
-    public static let issueQuery = "query($id: String!) { issue(id: $id) { \(fields) assignee { isMe } } }"
+    public static let issueQuery = "query($id: String!) { issue(id: $id) { \(issueFields) assignee { isMe } } }"
 
     /// The request body for a query.
     public static func body(_ query: String, variables: [String: Any] = [:]) -> Data {
