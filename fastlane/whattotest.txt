@@ -1,6 +1,6 @@
-This build is for testing Linear tickets. It isn't in the public beta.
+New in 1.2.6: pick up your Linear tickets from the phone. It needs Workbench 0.11 or later on your Mac, with Linear connected there.
 
-• Pick Up Tickets. When your Mac has Linear connected (Settings > Accounts > Linear, in the Workbench build with Linear in it), a ticket button appears beside "Tell your agents what to do". Tap it to see the Linear tickets assigned to you, tick the ones to work on, check each one's project and branch, then start an agent for each on your Mac. Tickets that already have an agent say "Agent running". Nothing is ever changed in Linear.
+• Pick Up Tickets. When your Mac has Linear connected (Settings > Accounts > Linear), a ticket button appears beside "Tell your agents what to do". Tap it to see the Linear tickets assigned to you, tick the ones to work on, check each one's project and branch, then start an agent for each on your Mac. Tickets that already have an agent say "Agent running". Nothing is ever changed in Linear.
 
 • Brain Dump. A request that names one of your tickets, like "do ENG-412", starts from that ticket and says so on its card.
 
