@@ -311,7 +311,7 @@ private struct TaskCard: View {
 
 /// A plain text editor that grows with its text instead of scrolling, so a
 /// prompt always shows in full.
-private struct GrowingTextEditor: View {
+struct GrowingTextEditor: View {
     @Binding var text: String
     let placeholder: String
 

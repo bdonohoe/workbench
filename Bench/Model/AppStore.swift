@@ -155,6 +155,8 @@ final class AppStore {
     var newAgentParentID: UUID?
     /// True while the Send Tasks sheet is open.
     var showsSendTasks = false
+    /// True while the Pick Up Tickets sheet is open.
+    var showsPickUpTickets = false
     /// Asks Settings > Claude Accounts to open its Add Account sheet.
     var addsClaudeAccount = false
     /// The other Mac the open Send Tasks sheet sends to, if any.

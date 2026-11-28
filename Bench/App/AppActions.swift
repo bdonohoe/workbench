@@ -316,6 +316,9 @@ struct AppActions {
         actions.append(CommandBarAction(id: "send-tasks", title: "Brain Dump…",
                                         symbol: "brain", shortcut: "⌥⌘N",
                                         keywords: ["send tasks", "agents", "worktree", "split", "several projects"]) { startSendTasks() })
+        actions.append(CommandBarAction(id: "pick-up-tickets", title: "Pick Up Linear Tickets…",
+                                        symbol: "ticket",
+                                        keywords: ["linear", "tickets", "issues", "agents", "assigned", "backlog"]) { store.showsPickUpTickets = true })
         actions.append(CommandBarAction(id: "add-project", title: "Add Project…", symbol: "folder.badge.plus",
                                         shortcut: "⌘O", keywords: ["open", "folder"]) { ProjectPicker.present(store: store) })
         actions.append(CommandBarAction(id: "overview", title: "Overview", symbol: "square.grid.2x2",
