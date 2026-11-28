@@ -57,3 +57,24 @@ struct LinearLinkTests {
         #expect(try JSONDecoder().decode(Project.self, from: old).linear == nil)
     }
 }
+
+/// What Pick Up Tickets remembers and notices on this Mac.
+@MainActor
+struct TicketPickupTests {
+    private let issue = LinearIssue(identifier: "ENG-412", title: "T", url: URL(string: "https://linear.app/acme/issue/ENG-412/t")!,
+                                    branchName: "matt/eng-412-t", teamKey: "ENG", teamName: "Engineering", project: "Mac app")
+
+    @Test func remembersWhereTicketsWent() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("TicketPickupTests-\(UUID().uuidString)/linear-projects.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        #expect(TicketPickup.mappings(file: file).isEmpty)
+        let mac = UUID(), phone = UUID()
+        TicketPickup.remember(issue, projectID: mac, file: file)
+        var other = issue
+        other.project = nil
+        TicketPickup.remember(other, projectID: phone, file: file)
+        let saved = TicketPickup.mappings(file: file)
+        #expect(saved == ["project:ENG/Mac app": mac, "team:ENG": phone])
+        #expect(LinearPickup.remembered(for: issue, in: saved, projects: [mac, phone]) == mac)
+    }
+}

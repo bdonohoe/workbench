@@ -192,6 +192,27 @@ public enum LinearPickup {
 
     // MARK: Tickets a message names
 
+    /// Ties each Brain Dump task that names exactly one of your tickets to
+    /// that ticket: it takes Linear's branch, and a task Claude couldn't
+    /// place goes where tickets like it went before. A task naming two
+    /// tickets is left alone, since it isn't clear which one it is.
+    public static func attaching(_ issues: [LinearIssue], to tasks: [DraftTask], mappings: [String: UUID], projects: Set<UUID>) -> [DraftTask] {
+        guard !issues.isEmpty else { return tasks }
+        var claimed: Set<String> = []
+        return tasks.map { task in
+            let named = mentions(in: task.source + "\n" + task.prompt, among: issues)
+            guard named.count == 1, let issue = named.first, claimed.insert(issue.identifier).inserted else { return task }
+            var task = task
+            task.ticket = issue
+            task.branch = issue.branchName
+            if task.projectID == nil, let remembered = remembered(for: issue, in: mappings, projects: projects) {
+                task.projectID = remembered
+                task.unsure = nil
+            }
+            return task
+        }
+    }
+
     /// Your tickets that a message names, like "do ENG-412" or "eng-412",
     /// in the order they're named. Only tickets from the list count, so
     /// "UTF-8" and "SHA-256" are never mistaken for one.

@@ -122,6 +122,34 @@ struct LinearPickupTests {
         #expect(LinearPickup.mentions(in: "fix the sidebar", among: mine).isEmpty)
     }
 
+    @Test func aBrainDumpTaskThatNamesATicketStartsFromIt() {
+        let mine = [issue("ENG-412"), issue("MOB-7", team: "MOB")]
+        var mappings: [String: UUID] = [:]
+        LinearPickup.remember(mine[0], projectID: mac.id, in: &mappings)
+        let tasks = [
+            DraftTask(prompt: "Do ENG-412, starting with the tests.", source: "do eng-412 starting with the tests", branch: "feat/eng-412"),
+            DraftTask(projectID: phone.id, prompt: "Fix the sidebar padding.", source: "fix the sidebar padding", branch: "fix/sidebar-padding"),
+            DraftTask(prompt: "Compare ENG-412 and MOB-7.", source: "compare ENG-412 and MOB-7", branch: "feat/compare"),
+            DraftTask(projectID: phone.id, prompt: "Also do ENG-412 again.", source: "also ENG-412", branch: "feat/again"),
+        ]
+        let attached = LinearPickup.attaching(mine, to: tasks, mappings: mappings, projects: [mac.id, phone.id])
+        // The ticket's branch and its remembered project, with your words kept as the prompt.
+        #expect(attached[0].ticket?.identifier == "ENG-412")
+        #expect(attached[0].branch == "matt/eng-412-t")
+        #expect(attached[0].projectID == mac.id)
+        #expect(attached[0].prompt == "Do ENG-412, starting with the tests.")
+        // No ticket named, two named, or one already claimed: left as they were.
+        #expect(attached[1] == tasks[1])
+        #expect(attached[2] == tasks[2])
+        #expect(attached[3] == tasks[3])
+        #expect(LinearPickup.attaching([], to: tasks, mappings: mappings, projects: [mac.id]) == tasks)
+    }
+
+    @Test func tasksFromBeforeTicketsStillDecode() throws {
+        let old = Data(#"{"id":"11111111-1111-4111-8111-111111111111","prompt":"p","source":"s","branch":"b"}"#.utf8)
+        #expect(try JSONDecoder().decode(DraftTask.self, from: old).ticket == nil)
+    }
+
     @Test func aCardSurvivesTheTripToAnotherDevice() throws {
         let card = PickupTicket(issue: issue("ENG-2", project: "Mac app"), projectID: mac.id, more: "Start with tests.")
         let back = try JSONDecoder().decode(PickupTicket.self, from: JSONEncoder().encode(card))

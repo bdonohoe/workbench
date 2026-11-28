@@ -56,10 +56,12 @@ enum TaskSplitter {
         case .failure(.emptyReply):
             return .failure(Failure(message: "The agent's answer couldn't be read. Try again."))
         }
-        let tasks: [DraftTask]
+        var tasks: [DraftTask]
         do { tasks = try TaskSplit.parse(text, projects: projects) } catch {
             return .failure(Failure(message: "The agent's answer couldn't be read. Try again."))
         }
+        // A request that names one of your Linear tickets starts from it.
+        tasks = await TicketPickup.attachTickets(to: tasks, projects: Set(projects.map(\.id)))
         // Branch names already taken in each project the tasks landed in.
         var existing: [UUID: Set<String>] = [:]
         for id in Set(tasks.compactMap(\.projectID)) {

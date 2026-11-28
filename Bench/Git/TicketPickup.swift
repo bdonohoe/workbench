@@ -64,6 +64,18 @@ enum TicketPickup {
         return reply.flatMap { try? LinearPickup.parse($0, projects: projects) } ?? [:]
     }
 
+    // MARK: Brain Dump
+
+    /// Ties Brain Dump tasks that name one of your tickets to it. With
+    /// Linear not connected, or not answering, the tasks come back as
+    /// they were.
+    static func attachTickets(to tasks: [DraftTask], projects: Set<UUID>) async -> [DraftTask] {
+        guard LinearAccount.shared.isConnected, !tasks.isEmpty else { return tasks }
+        var issues = LinearIssues.cached
+        if issues.isEmpty, case .success(let loaded) = await LinearIssues.load() { issues = loaded }
+        return LinearPickup.attaching(issues, to: tasks, mappings: mappings(), projects: projects)
+    }
+
     // MARK: Starting
 
     /// Starts an agent for each ticket, one at a time, without moving the
