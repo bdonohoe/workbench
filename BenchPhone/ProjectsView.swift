@@ -424,6 +424,13 @@ struct ProjectsView: View {
                 try? await Task.sleep(for: .seconds(1.5))
                 activities.showDashboard()
             }
+            // BENCH_PICK_UP opens Pick Up Tickets once the Mac says it
+            // can (see PickUpTicketsView for what else it does).
+            if env["BENCH_PICK_UP"] != nil {
+                while !client.canPickUpTickets { try? await Task.sleep(for: .seconds(0.3)) }
+                navigator.showsPickUpTickets = true
+                return
+            }
             guard env["BENCH_OPEN_SETTINGS"] != nil || env["BENCH_OPEN_SEND_TASKS"] != nil else { return }
             try? await Task.sleep(for: .seconds(1.5))
             if env["BENCH_OPEN_SETTINGS"] != nil { showsSettings = true } else { navigator.showsSendTasks = true }
