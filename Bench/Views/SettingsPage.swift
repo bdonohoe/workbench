@@ -155,7 +155,9 @@ struct SettingsPage: View {
         case .general: GeneralSettings()
         case .appearance: EmptyView()
         case .claude: ClaudeSettings()
-        case .accounts: ClaudeAccountsSettings()
+        case .accounts:
+            ClaudeAccountsSettings()
+            LinearSettings()
         case .usage: EmptyView()
         case .shortcuts: ShortcutsSettings()
         case .dictation: DictationSettings()
