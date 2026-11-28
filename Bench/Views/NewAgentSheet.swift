@@ -27,6 +27,13 @@ struct NewAgentSheet: View {
     /// The issue this agent starts from, which wrote the prompt and branch.
     @State private var issue: GitHubIssue?
     @State private var showsIssues = false
+    /// Your Linear tickets, when Linear is connected in Settings.
+    @State private var tickets: [LinearIssue] = []
+    @State private var ticketsLoading = true
+    @State private var ticketsProblem: String?
+    /// The Linear ticket this agent starts from. It or an issue, not both.
+    @State private var ticket: LinearIssue?
+    @State private var showsTickets = false
     /// Which agent does the work, when there's more than one to choose.
     @State private var agent = Agents.standard.id
     @FocusState private var promptFocused: Bool
@@ -55,6 +62,7 @@ struct NewAgentSheet: View {
                 }
                 .animation(Theme.Motion.state, value: issues.isEmpty)
                 .animation(Theme.Motion.state, value: issue)
+                .animation(Theme.Motion.state, value: ticket)
                 TextEditor(text: $prompt)
                     .font(.ui(size: 13))
                     .scrollContentBackground(.hidden)
@@ -87,6 +95,13 @@ struct NewAgentSheet: View {
                 }
             }
             .font(.ui(size: 12))
+
+            if let ticket, !LinearTask.branchKeepsLink(branch, to: ticket) {
+                Text(LinearTask.unlinkedWarning(for: ticket))
+                    .font(.ui(size: 11))
+                    .foregroundStyle(ActivityBackground.waiting)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             DisclosureGroup(isExpanded: $showsSetup) {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
@@ -175,11 +190,20 @@ struct NewAgentSheet: View {
         .terminalSheet()
         .onChange(of: prompt) { _, text in
             // An issue names the branch itself, whatever is typed after.
-            if !branchEdited, issue == nil { branch = text.isEmpty ? "" : Worktrees.suggestBranch(from: text) }
+            if !branchEdited, issue == nil, ticket == nil { branch = text.isEmpty ? "" : Worktrees.suggestBranch(from: text) }
         }
         .task {
             issues = GitHubIssues.cached(repo: parent.url)
             issues = await GitHubIssues.load(repo: parent.url)
+        }
+        .task {
+            guard LinearAccount.shared.isConnected else { return }
+            tickets = LinearIssues.cached
+            switch await LinearIssues.load() {
+            case .success(let loaded): tickets = loaded
+            case .failure(let failure): ticketsProblem = failure.message
+            }
+            ticketsLoading = false
         }
         .task {
             promptFocused = true
@@ -197,6 +221,53 @@ struct NewAgentSheet: View {
     /// line so the sheet doesn't jump when the issues arrive.
     @ViewBuilder
     private var issueControl: some View {
+        if let ticket {
+            HStack(spacing: 4) {
+                Button { showsTickets = true } label: {
+                    Label {
+                        Text(verbatim: ticket.identifier)
+                    } icon: {
+                        Image(systemName: "ticket")
+                    }
+                }
+                .help(ticket.title)
+                Button(action: clearTicket) {
+                    Image(systemName: "xmark")
+                        .font(.ui(size: 9, weight: .semibold))
+                        .padding(3)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(.secondary)
+                .help("Don't start from this ticket")
+                .accessibilityLabel("Remove Ticket")
+            }
+            .buttonStyle(.plain)
+            .font(.ui(size: 12, weight: .medium))
+            .foregroundStyle(Theme.accent)
+            .popover(isPresented: $showsTickets, arrowEdge: .bottom) { ticketPicker }
+            .transition(.opacity)
+        } else {
+            if issue == nil, LinearAccount.shared.isConnected {
+                Button { showsTickets = true } label: {
+                    Label("From Linear", systemImage: "ticket")
+                }
+                .buttonStyle(.plain)
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .help("Start from one of the Linear tickets assigned to you")
+                .popover(isPresented: $showsTickets, arrowEdge: .bottom) { ticketPicker }
+                .transition(.opacity)
+            }
+            githubControl
+        }
+    }
+
+    private var ticketPicker: some View {
+        LinearPicker(issues: tickets, isLoading: ticketsLoading, problem: ticketsProblem, selected: ticket, pick: pick)
+    }
+
+    @ViewBuilder
+    private var githubControl: some View {
         if let issue {
             HStack(spacing: 4) {
                 Button { showsIssues = true } label: {
@@ -244,6 +315,10 @@ struct NewAgentSheet: View {
     private var ownWords: String {
         var text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if let issue, text.hasPrefix(issue.prompt) { text = String(text.dropFirst(issue.prompt.count)) }
+        if let ticket {
+            let written = LinearTask.prompt(for: ticket)
+            if text.hasPrefix(written) { text = String(text.dropFirst(written.count)) }
+        }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -256,6 +331,25 @@ struct NewAgentSheet: View {
         if !branchEdited { branch = picked.branch }
         showsIssues = false
         promptFocused = true
+    }
+
+    /// Starts from a Linear ticket: the same, with the branch Linear
+    /// suggests, which is what ties the work back to the ticket.
+    private func pick(_ picked: LinearIssue) {
+        let own = ownWords
+        issue = nil
+        ticket = picked
+        prompt = LinearTask.prompt(for: picked, adding: own)
+        if !branchEdited { branch = picked.branchName }
+        showsTickets = false
+        promptFocused = true
+    }
+
+    private func clearTicket() {
+        let own = ownWords
+        ticket = nil
+        prompt = own
+        if !branchEdited { branch = own.isEmpty ? "" : Worktrees.suggestBranch(from: own) }
     }
 
     private func clearIssue() {
@@ -286,15 +380,26 @@ struct NewAgentSheet: View {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = base.isEmpty ? nil : base
         let fromIssue = issue != nil
+        let ticket = ticket
         // Command-Return still reaches the button while it works.
         guard !isCreating else { return }
         isCreating = true
         error = nil
         Task {
             do {
-                try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt, files: files,
-                                              command: command, store: store, terminals: terminals, agent: agent)
-                Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_issue": fromIssue])
+                if let ticket {
+                    // The ticket is read again in full, with its comments
+                    // and pictures, and saved for the agent.
+                    let prepared = try await LinearAgent.prepare(ticket.identifier)
+                    try await LinearAgent.start(prepared, parent: parent, branch: branch, base: base, prompt: prompt, files: files,
+                                                command: command, select: true, savesSetup: true, store: store, terminals: terminals,
+                                                agent: agent)
+                } else {
+                    try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt, files: files,
+                                                  command: command, store: store, terminals: terminals, agent: agent)
+                }
+                Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_issue": fromIssue,
+                                                  "from_linear": ticket != nil])
                 dismiss()
             } catch {
                 self.error = error.localizedDescription

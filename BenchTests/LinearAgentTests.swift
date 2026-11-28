@@ -42,3 +42,18 @@ struct LinearAgentTests {
         #expect(names == [".gitignore", "ENG-412.md"])
     }
 }
+
+/// The ticket an agent was started from, kept with its project.
+struct LinearLinkTests {
+    @Test func aProjectRemembersItsTicket() throws {
+        var project = Project(path: "/tmp/acme/eng-412")
+        project.linear = LinearLink(identifier: "ENG-412", url: URL(string: "https://linear.app/acme/issue/ENG-412/x")!)
+        let saved = try JSONEncoder().encode(project)
+        #expect(try JSONDecoder().decode(Project.self, from: saved).linear?.identifier == "ENG-412")
+    }
+
+    @Test func projectsSavedBeforeLinearStillLoad() throws {
+        let old = Data(#"{"id":"11111111-1111-4111-8111-111111111111","path":"/tmp/acme","tabs":[]}"#.utf8)
+        #expect(try JSONDecoder().decode(Project.self, from: old).linear == nil)
+    }
+}

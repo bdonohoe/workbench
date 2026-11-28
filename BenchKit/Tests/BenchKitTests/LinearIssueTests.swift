@@ -119,6 +119,12 @@ struct LinearIssueTests {
         #expect(!issue.matches("dark mode"))
     }
 
+    @Test func theSummaryLineSaysWhereATicketStands() throws {
+        let issues = try LinearAPI.parseAssigned(assignedJSON).get()
+        #expect(issues[0].summaryLine == "In Progress · Mac app · Bug, Sidebar")
+        #expect(issues[1].summaryLine == "Todo · Mobile")
+    }
+
     @Test func queriesAskOnlyForOpenTicketsAndNeverChangeAnything() throws {
         let body = try #require(JSONSerialization.jsonObject(with: LinearAPI.assignedBody()) as? [String: Any])
         let variables = try #require(body["variables"] as? [String: Any])

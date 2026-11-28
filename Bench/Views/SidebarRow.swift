@@ -36,6 +36,9 @@ struct SidebarRowModel {
     var editedFrom: EditedFrom?
     /// For a project on another Mac: that Mac's name, in a pill after the project's.
     var macName: String?
+    /// For an agent started from a Linear ticket: the ticket, like
+    /// "ENG-412", in a pill after the name.
+    var ticket: String?
     var notifiesPhone = false
     /// The number shown while Command is held, in place of the activity mark.
     var shortcut: Int?
@@ -106,6 +109,8 @@ struct SidebarRowActions {
     /// Starts an agent on its own branch. Set on the row of the project
     /// you're in, which shows a button for it.
     var newAgent: (() -> Void)?
+    /// Opens the row's Linear ticket, for a row that has one.
+    var openTicket: (() -> Void)?
 }
 
 /// A round chip with a plus at the trailing edge of the row of the
@@ -328,14 +333,14 @@ struct SidebarRowBody: View {
 
     private var nameLine: some View {
         // The Mac pill sits 5pt from the name, the phone bell 4pt.
-        HStack(spacing: model.macName == nil ? 4 : 5) {
+        HStack(spacing: model.macName == nil && model.ticket == nil ? 4 : 5) {
             Text(model.name)
                 .font(.ui(size: compact ? 12 : 13, weight: isSelected ? .semibold : compact ? .regular : .medium))
                 .foregroundStyle(Color.primary.opacity(isSelected ? 1 : compact ? 0.78 : 0.85))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 // The name keeps its room next to the pill, which truncates instead.
-                .layoutPriority(model.macName == nil ? 0 : 1)
+                .layoutPriority(model.macName == nil && model.ticket == nil ? 0 : 1)
                 .help(model.name)
             if model.notifiesPhone {
                 Image(systemName: "bell.fill")
@@ -346,6 +351,9 @@ struct SidebarRowBody: View {
             }
             if let macName = model.macName {
                 MacNamePill(name: macName)
+            }
+            if let ticket = model.ticket {
+                TicketPill(ticket: ticket, open: actions.openTicket)
             }
         }
     }

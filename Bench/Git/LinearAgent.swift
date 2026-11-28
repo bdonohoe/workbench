@@ -25,7 +25,7 @@ enum LinearAgent {
     static func start(_ prepared: Prepared, parent: Project, branch: String? = nil, base: String?, prompt: String,
                       files: [String]? = nil, command: String? = nil, select: Bool, savesSetup: Bool = false,
                       store: AppStore, terminals: TerminalManager, agent: AgentID? = nil) async throws -> UUID {
-        try await AgentLauncher.start(
+        let id = try await AgentLauncher.start(
             parent: parent, branch: branch?.nilIfEmpty ?? prepared.issue.branchName, base: base, prompt: prompt,
             files: files ?? parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
             command: command ?? parent.setupCommand, select: select, savesSetup: savesSetup,
@@ -33,6 +33,8 @@ enum LinearAgent {
         ) { folder in
             try save(prepared, in: folder)
         }
+        store.setLinear(LinearLink(identifier: prepared.issue.identifier, url: prepared.issue.url), for: id)
+        return id
     }
 
     /// Writes the ticket's folder into a worktree: a .gitignore that keeps

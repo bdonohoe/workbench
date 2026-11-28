@@ -56,6 +56,16 @@ public struct LinearIssue: Codable, Equatable, Hashable, Identifiable, Sendable 
     /// Already being worked on, by Linear's reckoning.
     public var isStarted: Bool { stateType == "started" }
 
+    /// "In Progress · Mac app · Bug, Sidebar", for a line under the title:
+    /// the status, then the Linear project or else the team, then labels.
+    public var summaryLine: String {
+        var parts: [String] = []
+        if !state.isEmpty { parts.append(state) }
+        if let place = project ?? (teamName.isEmpty ? nil : teamName) { parts.append(place) }
+        if !labels.isEmpty { parts.append(labels.joined(separator: ", ")) }
+        return parts.joined(separator: " · ")
+    }
+
     /// The ticket named by "ENG-412", "eng-412" or a ticket's web address,
     /// in capitals as Linear writes it.
     public static func identifier(from text: String) -> String? {

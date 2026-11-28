@@ -213,6 +213,13 @@ struct TabRecord: Codable, Identifiable, Hashable {
     }
 }
 
+/// The Linear ticket an agent was started from.
+struct LinearLink: Codable, Hashable {
+    /// Like "ENG-412".
+    var identifier: String
+    var url: URL
+}
+
 struct Project: Codable, Identifiable, Hashable {
     var id = UUID()
     var path: String
@@ -252,6 +259,10 @@ struct Project: Codable, Identifiable, Hashable {
     var claudeAccountID: UUID?
     /// The Codex account new Codex tabs here sign in with, the same way.
     var codexAccountID: UUID?
+
+    /// For an agent started from a Linear ticket: which ticket, for the
+    /// badge on its row. nil for every other project.
+    var linear: LinearLink?
 
     /// Pairs of tabs (terminals, or a page beside one) shown side by side or stacked. A tab is in
     /// at most one pair. nil when there are none.

@@ -860,6 +860,7 @@ private struct ProjectRow: View {
                                     icon: .local(project, icons.image(for: project)), activity: activity)
         model.shortcut = shortcut
         model.notifiesPhone = notifiesPhone
+        model.ticket = project.linear?.identifier
         if store.renamingProjectID == project.id {
             model.rename = .init(placeholder: project.folderName, name: project.name)
         }
@@ -926,7 +927,8 @@ private struct ProjectRow: View {
             deny: { answerPermission(allow: false) },
             cleanUp: { cleaner.cleanUp(project) },
             rename: { name in finishRenaming(name) },
-            newAgent: newAgent)
+            newAgent: newAgent,
+            openTicket: project.linear.map { link in { NSWorkspace.shared.open(link.url) } })
     }
 
     /// Answers the permission question the way Return and Escape do in the
@@ -993,6 +995,9 @@ private struct ProjectRow: View {
     private var worktreeMenu: some View {
         if let pr = pullRequests.info[project.id] {
             Button("Open Pull Request #\(pr.number)") { NSWorkspace.shared.open(pr.url) }
+        }
+        if let link = project.linear {
+            Button("Open \(link.identifier) in Linear") { NSWorkspace.shared.open(link.url) }
         }
         // The same groups, in the same order, as a project's menu: new
         // work, Show in Finder, then what removes things last.

@@ -948,6 +948,11 @@ final class AppStore {
         onWorktreeLookNeeded?()
     }
 
+    /// Notes the Linear ticket an agent was started from.
+    func setLinear(_ link: LinearLink?, for projectID: UUID) {
+        update(projectID) { $0.linear = link }
+    }
+
     func setWorktreeSetup(files: [String], command: String?, for projectID: UUID) {
         update(projectID) {
             $0.setupFiles = files
