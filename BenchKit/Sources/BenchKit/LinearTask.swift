@@ -104,6 +104,11 @@ public enum LinearTask {
     public struct Image: Equatable, Sendable {
         public var url: URL
         public var name: String
+
+        public init(url: URL, name: String) {
+            self.url = url
+            self.name = name
+        }
     }
 
     /// The pictures embedded in the description and comments that Linear

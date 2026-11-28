@@ -28,6 +28,51 @@ enum LinearIssues {
             .flatMap { $0.isMine == false ? .failure(.notMine(identifier)) : .success($0) }
     }
 
+    /// One of your tickets in full, for an agent to start from.
+    static func ticket(_ identifier: String) async -> Result<LinearTicket, LinearFailure> {
+        await ask(LinearAPI.ticketBody(identifier))
+            .flatMap { LinearAPI.parseTicket($0.data, status: $0.status, identifier: identifier) }
+            .flatMap { $0.issue.isMine == false ? .failure(.notMine(identifier)) : .success($0) }
+    }
+
+    /// The pictures in a ticket that Linear hosts, downloaded. One that
+    /// can't be fetched is left out, and the ticket's file keeps its
+    /// address instead.
+    static func pictures(in ticket: LinearTicket) async -> [(image: LinearTask.Image, data: Data)] {
+        let wanted = LinearTask.images(in: ticket, hosts: uploadHosts)
+        guard !wanted.isEmpty, let key = await Task.detached(operation: { LinearKey.read() }).value else { return [] }
+        return await withTaskGroup(of: (Int, Data?).self) { group in
+            for (index, image) in wanted.enumerated() {
+                group.addTask { (index, await picture(at: image.url, key: key)) }
+            }
+            var fetched: [Int: Data] = [:]
+            for await (index, data) in group { fetched[index] = data }
+            return wanted.enumerated().compactMap { index, image in fetched[index].map { (image, $0) } }
+        }
+    }
+
+    /// The most one picture can weigh and still be saved.
+    private static let pictureLimit = 10 * 1024 * 1024
+
+    private static func picture(at url: URL, key: String) async -> Data? {
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.setValue(key, forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty, data.count <= pictureLimit else { return nil }
+        return data
+    }
+
+    /// The hosts pictures are fetched from, and so the only ones the key
+    /// is sent to besides the API itself.
+    private static var uploadHosts: Set<String> {
+        var hosts: Set<String> = [LinearTask.uploadHost]
+        #if DEBUG
+        // A stand-in for Linear serves its own pictures.
+        if let other = ProcessInfo.processInfo.environment["BENCH_LINEAR_URL"].flatMap(URL.init(string:))?.host { hosts.insert(other) }
+        #endif
+        return hosts
+    }
+
     /// The name on a key, which is also how a new key is checked.
     static func name(forKey key: String) async -> Result<String, LinearFailure> {
         await send(LinearAPI.body(LinearAPI.viewerQuery), key: key).flatMap { LinearAPI.parseViewer($0.data, status: $0.status) }

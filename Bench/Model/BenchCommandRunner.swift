@@ -228,6 +228,9 @@ final class BenchCommandRunner {
         // From a GitHub issue, the issue writes the prompt and names the
         // branch. Anything said besides goes under it.
         var issue: GitHubIssue?
+        if call.arguments.values["issue"] != nil, call.arguments.values["linear"] != nil {
+            throw call.usage("Give --issue or --linear, not both.")
+        }
         if let named = call.arguments.values["issue"] {
             guard let number = GitHubIssue.number(from: named) else {
                 throw call.usage("“\(named)” isn't an issue number. Give one like --issue 412.")
@@ -240,8 +243,26 @@ final class BenchCommandRunner {
             }
             issue = found
         }
+        // From a Linear ticket, the same: the ticket is saved for the
+        // agent to read, and its branch is the one Linear suggests.
+        var ticket: LinearAgent.Prepared?
+        if let named = call.arguments.values["linear"] {
+            guard let identifier = LinearIssue.identifier(from: named) else {
+                throw call.usage("“\(named)” isn't a Linear ticket. Give one like --linear ENG-412.")
+            }
+            guard LinearAccount.shared.isConnected else {
+                throw Self.fail("Starting from a Linear ticket needs a Linear key. The user adds one in Workbench's Settings, under Accounts.")
+            }
+            do {
+                ticket = try await LinearAgent.prepare(identifier)
+            } catch {
+                throw Self.fail(error.localizedDescription)
+            }
+        }
         let prompt: String
-        if let issue {
+        if let ticket {
+            prompt = LinearTask.prompt(for: ticket.issue, adding: call.arguments.text(from: 0) ?? call.request.input ?? "")
+        } else if let issue {
             let more = (call.arguments.text(from: 0) ?? call.request.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             prompt = more.isEmpty ? issue.prompt : issue.prompt + "\n\n" + more
         } else {
@@ -255,19 +276,30 @@ final class BenchCommandRunner {
             }
             agent = found
         }
-        let branch = call.arguments.values["branch"]?.nilIfEmpty ?? issue?.branch ?? Worktrees.suggestBranch(from: prompt)
+        let branch = call.arguments.values["branch"]?.nilIfEmpty ?? ticket?.issue.branchName ?? issue?.branch
+            ?? Worktrees.suggestBranch(from: prompt)
         var base = (call.arguments.values["base"] ?? call.arguments.values["from"])?.nilIfEmpty
         if base == nil { base = await AgentLauncher.preferredBase(repo: parent.url) }
-        let id = try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt,
+        let id: UUID
+        if let ticket {
+            id = try await LinearAgent.start(ticket, parent: parent, branch: branch, base: base, prompt: prompt, select: false,
+                                             store: store, terminals: terminals, agent: agent?.id)
+        } else {
+            id = try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt,
                                                files: parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
                                                command: parent.setupCommand, select: false, savesSetup: false,
                                                store: store, terminals: terminals, agent: agent?.id)
+        }
         Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_command": true, "from_issue": issue != nil,
-                                          "agent": (agent ?? Agents.standard).id.rawValue])
+                                          "from_linear": ticket != nil, "agent": (agent ?? Agents.standard).id.rawValue])
         let folder = store.project(id)?.path ?? ""
         let who = agent.map { " with \($0.name)" } ?? ""
-        return "Started an agent in \(parent.name) on \(branch)\(who).\n\(folder)\n"
+        var said = "Started an agent in \(parent.name) on \(branch)\(who).\n\(folder)\n"
             + "It's called “\(branch)” in other commands: `bench status`, `bench send \(branch) <message>`, `bench wait \(branch)`."
+        if let ticket, !LinearTask.branchKeepsLink(branch, to: ticket.issue) {
+            said += "\n" + LinearTask.unlinkedWarning(for: ticket.issue)
+        }
+        return said
     }
 
     /// One project or agent as `status` reports it.
