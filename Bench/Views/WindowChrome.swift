@@ -45,10 +45,12 @@ extension EnvironmentValues {
     @Entry var isNarrowWindow = false
 }
 
-/// Brain Dump and the sidebar button, at the top of the sidebar, or at the
-/// start of the main area's band when the sidebar is hidden.
+/// The sidebar button, Brain Dump and (with Linear connected) Pick Up
+/// Tickets, at the top of the sidebar, or at the start of the main area's
+/// band when the sidebar is hidden.
 struct SidebarBandButtons: View {
     @Environment(AppStore.self) private var store
+    @State private var linear = LinearAccount.shared
 
     var body: some View {
         BarButton(symbol: "sidebar.left") {
@@ -64,6 +66,15 @@ struct SidebarBandButtons: View {
         }
         .help("Brain Dump: say what you want done and start agents in several projects (⌥⌘N)")
         .accessibilityLabel("Brain Dump")
+        // Only once Linear is connected: the other way to start work in
+        // several projects, so it sits beside Brain Dump.
+        if linear.isConnected {
+            BarButton(symbol: "ticket") {
+                store.showsPickUpTickets = true
+            }
+            .help("Pick Up Tickets: start agents on the Linear tickets assigned to you")
+            .accessibilityLabel("Pick Up Linear Tickets")
+        }
     }
 }
 
