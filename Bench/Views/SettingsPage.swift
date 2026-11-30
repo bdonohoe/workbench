@@ -137,7 +137,13 @@ struct SettingsSidebar: View {
         #if DEBUG
         // BENCH_SETTINGS_SEARCH=<words> types a search, for checking layouts.
         .onAppear {
-            if let words = ProcessInfo.processInfo.environment["BENCH_SETTINGS_SEARCH"] { query = words }
+            guard let words = ProcessInfo.processInfo.environment["BENCH_SETTINGS_SEARCH"] else { return }
+            query = words
+            // BENCH_SETTINGS_SEARCH_OPEN=1 opens the first match too, and
+            // keeps its row marked long enough to look at.
+            if ProcessInfo.processInfo.environment["BENCH_SETTINGS_SEARCH_OPEN"] != nil, let first = SettingsIndex.search(words).first {
+                open(first)
+            }
         }
         #endif
     }
@@ -335,36 +341,76 @@ extension EnvironmentValues {
     @Entry var settingsHighlight: String?
 }
 
+/// Where the row or group a search result asked for sits in the page,
+/// which is how the page knows how far to scroll.
+private struct SettingsTargetFrame: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension View {
+    /// Reports this view's place in the page while it's the one a search
+    /// result asked for.
+    func settingsTarget(_ isTarget: Bool) -> some View {
+        background {
+            if isTarget {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: SettingsTargetFrame.self,
+                                           value: geometry.frame(in: .named(SettingsScroll<EmptyView>.space)))
+                }
+            }
+        }
+    }
+}
+
 /// A page's scrolling area. When a search result asks for a setting on
-/// this page, it scrolls there and marks the row for a moment.
+/// this page, it marks the row, scrolls it to the middle, and lets go of
+/// it a moment later.
 struct SettingsScroll<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(AppStore.self) private var store
     @State private var highlight: String?
+    @State private var position = ScrollPosition()
+    @State private var height: CGFloat = 0
+
+    static var space: String { "settingsScroll" }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                content
-            }
-            .environment(\.settingsHighlight, highlight)
-            .task(id: store.settingsTarget) {
-                guard let target = store.settingsTarget else { return }
-                guard !target.target.isEmpty else {
-                    store.settingsTarget = nil
-                    return
-                }
-                // The page may have only just been swapped in, or its
-                // Advanced section only just opened.
-                try? await Task.sleep(for: .milliseconds(target.isAdvanced ? 320 : 120))
-                guard !Task.isCancelled else { return }
-                withAnimation(Theme.Motion.layout) { proxy.scrollTo(target.target, anchor: .center) }
-                withAnimation(.easeOut(duration: 0.2)) { highlight = target.target }
-                try? await Task.sleep(for: .seconds(2.2))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.6)) { highlight = nil }
+        ScrollView {
+            content
+                .coordinateSpace(.named(Self.space))
+        }
+        .scrollPosition($position)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .environment(\.settingsHighlight, highlight)
+        // The marked row says where it is, in the page's own coordinates.
+        .onPreferenceChange(SettingsTargetFrame.self) { frame in
+            guard let frame else { return }
+            let top = max(0, frame.midY - height / 2)
+            withAnimation(Theme.Motion.layout) { position.scrollTo(y: top) }
+        }
+        .task(id: store.settingsTarget) {
+            guard let target = store.settingsTarget else { return }
+            guard !target.target.isEmpty else {
                 store.settingsTarget = nil
+                return
             }
+            // The page may have only just been swapped in, or its Advanced
+            // section only just opened.
+            try? await Task.sleep(for: .milliseconds(target.isAdvanced ? 320 : 120))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { highlight = target.target }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["BENCH_SETTINGS_SEARCH_OPEN"] != nil {
+                try? await Task.sleep(for: .seconds(60))
+            }
+            #endif
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.6)) { highlight = nil }
+            store.settingsTarget = nil
         }
     }
 }
@@ -386,7 +432,7 @@ struct SettingsGroup<Content: View>: View {
                     .font(.ui(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
-                    .id(title)
+                    .settingsTarget(isHighlighted)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Group(subviews: content) { rows in
@@ -520,7 +566,7 @@ struct SettingsRow<Accessory: View>: View {
                 .padding(.horizontal, -8)
                 .padding(.vertical, -6)
         }
-        .id(title)
+        .settingsTarget(highlight == title)
     }
 }
 
