@@ -73,42 +73,72 @@ struct InspectorBand<Picker: View>: View {
 
 /// The pages Claude published for a project, newest first, split into
 /// today and earlier. Click one to open it where you chose artifacts
-/// should open; pointing at one offers both places by name.
+/// should open; pointing at one offers both places by name. Local servers
+/// running in the project's tabs are listed above the pages.
 struct ArtifactsPanel: View {
     let links: [ArtifactLink]?
     /// False for a project on another Mac, whose pages only open in the
     /// browser.
     var opensInTabs = true
+    /// The servers running in this project's tabs. Only a project on this
+    /// Mac has any.
+    var servers: [LocalServer] = []
+    var projectID: UUID?
+    var stopServers: ([ListeningPort]) -> Void = { _ in }
 
     var body: some View {
-        if let links {
+        if !servers.isEmpty {
+            list
+        } else if let links {
             if links.isEmpty {
                 EmptyStateScaffold(title: "No Artifacts Yet",
-                                   message: "Pages Claude publishes for this project, like dashboards and mockups, show up here.",
+                                   message: "Pages Claude publishes for this project, like dashboards and mockups, show up here. So do local servers running in its tabs.",
                                    size: .compact) {
                     ArtifactsEmptyIllustration(appeared: $0)
                 }
                 .environment(\.companionPalette, TerminalTheme.shared.chatPalette)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
-                        let today = links.filter { Calendar.current.isDateInToday($0.updated) }
-                        let earlier = links.filter { !Calendar.current.isDateInToday($0.updated) }
-                        if !today.isEmpty {
-                            header("Today")
-                            ForEach(today) { ArtifactRow(link: $0, opensInTabs: opensInTabs) }
-                        }
-                        if !earlier.isEmpty {
-                            header("Earlier")
-                            ForEach(earlier) { ArtifactRow(link: $0, opensInTabs: opensInTabs) }
-                        }
-                    }
-                    .padding(.bottom, 10)
-                }
+                list
             }
         } else {
             ProgressView().controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 1) {
+                if !servers.isEmpty, let projectID {
+                    HStack(alignment: .lastTextBaseline) {
+                        header("Local Servers")
+                        Spacer(minLength: 4)
+                        if servers.count > 1 {
+                            Button("Stop All") { stopServers(servers.map(\.port)) }
+                                .buttonStyle(.borderless)
+                                .font(.ui(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.trailing, 14)
+                                .help("Stop every server in this project")
+                        }
+                    }
+                    ForEach(servers) { server in
+                        ServerRow(server: server, projectID: projectID) { stopServers([server.port]) }
+                    }
+                }
+                let links = links ?? []
+                let today = links.filter { Calendar.current.isDateInToday($0.updated) }
+                let earlier = links.filter { !Calendar.current.isDateInToday($0.updated) }
+                if !today.isEmpty {
+                    header("Today")
+                    ForEach(today) { ArtifactRow(link: $0, opensInTabs: opensInTabs) }
+                }
+                if !earlier.isEmpty {
+                    header("Earlier")
+                    ForEach(earlier) { ArtifactRow(link: $0, opensInTabs: opensInTabs) }
+                }
+            }
+            .padding(.bottom, 10)
         }
     }
 
@@ -120,6 +150,102 @@ struct ArtifactsPanel: View {
             .padding(.horizontal, 14)
             .padding(.top, 10)
             .padding(.bottom, 3)
+    }
+}
+
+/// A server running in one of the project's tabs. Click it to preview it
+/// in a Workbench tab; pointing at it offers the browser and Stop too.
+private struct ServerRow: View {
+    @Environment(AppStore.self) private var store
+    let server: LocalServer
+    let projectID: UUID
+    let stop: () -> Void
+    @State private var isHovering = false
+
+    private var url: URL { server.port.url }
+
+    /// The preview tab already showing this server, in the project on screen.
+    private var openTab: TabRecord? {
+        store.selectedProject?.tabs.first { tab in
+            guard tab.kind == .preview, let open = tab.pageURL ?? tab.previewURL else { return false }
+            return open.port == server.port.port && (open.host().map(BrowserAddress.isLocal) ?? false)
+        }
+    }
+
+    var body: some View {
+        Button(action: openInTab) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .font(.ui(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.Status.done)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.Status.done.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: "localhost:\(server.port.port)")
+                        .font(.ui(size: Theme.TypeScale.ui, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                    // The actions take this line's place, like an artifact's.
+                    ZStack(alignment: .leading) {
+                        Text(server.tabTitle.map { "Running in “\($0)”" } ?? "Running")
+                            .font(.ui(size: Theme.TypeScale.meta))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .opacity(isHovering ? 0 : 1)
+                        if isHovering { actions }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .inspectorRow(isSelected: openTab != nil, isHovering: isHovering)
+        }
+        .buttonStyle(.pressable)
+        .onHover { isHovering = $0 }
+        .help(openTab != nil ? "Go to this server's tab" : "Preview \(url.absoluteString) in a Workbench tab")
+        .contextMenu {
+            Button("Open in Workbench Tab", action: openInTab)
+            Button("Open in Browser", action: openInBrowser)
+            Button("Copy Link", action: copy)
+            Divider()
+            Button("Stop Server", action: stop)
+        }
+    }
+
+    private var actions: some View {
+        ViewThatFits(in: .horizontal) {
+            actionRow(browser: "Open in Browser")
+            actionRow(browser: "Browser")
+        }
+        .buttonStyle(.borderless)
+        .font(.ui(size: 11, weight: .medium))
+        .foregroundStyle(Theme.accent)
+    }
+
+    private func actionRow(browser: String) -> some View {
+        HStack(spacing: 5) {
+            Button(openTab != nil ? "Go to Tab" : "Open in Tab", action: openInTab)
+                .help(openTab != nil ? "Go to this server's tab" : "Preview in a Workbench tab")
+            Text("·").foregroundStyle(.tertiary)
+            Button(browser, action: openInBrowser)
+                .help("Open in your browser")
+            Text("·").foregroundStyle(.tertiary)
+            Button("Stop", action: stop)
+                .help("Stop this server")
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func openInTab() { store.openPreview(url, in: projectID) }
+
+    private func openInBrowser() { NSWorkspace.shared.open(url) }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        Toasts.shared.show("Link Copied", symbol: "link")
     }
 }
 

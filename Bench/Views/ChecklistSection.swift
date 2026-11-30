@@ -56,6 +56,7 @@ struct AgentsSection: View {
 struct LocalInspector: View {
     @Environment(TerminalManager.self) private var terminals
     @Environment(RepoMonitors.self) private var monitors
+    @Environment(PortScanner.self) private var scanner
     @AppStorage("inspectorMode") private var mode = InspectorMode.changes
     let project: Project
 
@@ -66,7 +67,10 @@ struct LocalInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             InspectorBand {
-                InspectorModePicker(mode: $mode, artifactCount: library.links(for: project).count, hasChanges: isRepository)
+                // Servers count too, so the switch shows when one is running.
+                InspectorModePicker(mode: $mode,
+                                    artifactCount: library.links(for: project).count + scanner.ports(for: project).count,
+                                    hasChanges: isRepository)
             }
             Divider()
             if let items = terminals.checklist(for: project) {
@@ -82,7 +86,8 @@ struct LocalInspector: View {
             }
             switch mode {
             case .artifacts:
-                ArtifactsPanel(links: library.links[project.path])
+                ArtifactsPanel(links: library.links[project.path], servers: scanner.servers(for: project),
+                               projectID: project.id, stopServers: scanner.stop)
             case .changes where isRepository:
                 ChangesPanel(project: project)
             default:

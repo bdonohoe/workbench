@@ -802,7 +802,6 @@ private struct NewTabMenu: View {
 }
 
 private struct TabButton: View {
-    @Environment(PortScanner.self) private var scanner
     let tab: TabRecord
     let projectID: UUID
     let session: TerminalSession?
@@ -871,10 +870,6 @@ private struct TabButton: View {
             if let other = otherAccount {
                 AccountBadge(name: other.name, index: ClaudeAccounts.shared.index(of: other.id), size: 12)
                     .help("This tab uses your \(other.name) account")
-            }
-            let ports = scanner.ports(forTab: tab.id)
-            if !ports.isEmpty {
-                PortsBadge(ports: ports, projectID: projectID)
             }
         }
     }
