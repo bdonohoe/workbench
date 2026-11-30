@@ -1,3 +1,17 @@
+New in this build: more of Linear on the phone, and Markdown files that actually look like Markdown. The Linear parts need the newest Workbench on your Mac (newer than 0.11) with Linear connected there. With an older Mac they just won't show up. The Markdown preview works with any Mac.
+
+• Pick up more than your own tickets. Pick Up Tickets now has a menu at the top for whose tickets to show: Assigned to You, Unassigned in Your Teams, or one of your teams. Lists that aren't only yours say who has each ticket, a long list gets a search field, and it remembers what you picked last time.
+
+• Start one agent from a ticket. The New Agent page has a Ticket row. Pick one of your tickets and the agent starts from it, on the branch Linear suggests. You can still type something to add, but you don't have to.
+
+• See which ticket an agent is on. An agent started from a ticket shows it (like ENG-412) on its row in the project list and at the top of its session. The session's menu also has "Open ENG-412 in Linear".
+
+• Markdown previews. Open a Markdown file in Files and it's drawn the way the chat draws replies, with a Preview and Source switch at the top if you want the raw text.
+
+Same as before, nothing is ever changed in Linear.
+
+Things to look for: a ticket list that stays on "Asking Linear", a teammate's or unassigned ticket that won't start, a Ticket row that never loads, an agent started from a ticket with no ticket on its row, and Markdown that draws wrong or feels slow on a long file.
+
 New in 1.2.6: pick up your Linear tickets from the phone. It needs Workbench 0.11 or later on your Mac, with Linear connected there.
 
 • Pick Up Tickets. When your Mac has Linear connected (Settings > Accounts > Linear), a ticket button appears beside "Tell your agents what to do". Tap it to see the Linear tickets assigned to you, tick the ones to work on, check each one's project and branch, then start an agent for each on your Mac. Tickets that already have an agent say "Agent running". Nothing is ever changed in Linear.
