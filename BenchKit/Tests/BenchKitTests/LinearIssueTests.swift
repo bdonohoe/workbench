@@ -160,13 +160,68 @@ struct LinearIssueTests {
         #expect(LinearIssue.grouped([]).isEmpty)
     }
 
+    @Test func parsesTheTeamsYoureOnByName() throws {
+        let reply = Data(#"""
+        {"data": {"viewer": {"teams": {"nodes": [{"key": "WEB", "name": "Website"}, {"key": "ENG", "name": "Engineering"}, {"name": "No key"}]}}}}
+        """#.utf8)
+        #expect(try LinearAPI.parseTeams(reply).get() == [LinearTeam(key: "ENG", name: "Engineering"), LinearTeam(key: "WEB", name: "Website")])
+        #expect(LinearAPI.parseTeams(Data(#"{"data":{"viewer":{}}}"#.utf8)) == .failure(.unreadable))
+    }
+
+    @Test func parsesAPageAndSaysWhoHasEachTicket() throws {
+        let reply = Data(#"""
+        {"data": {"issues": {"nodes": [
+          {"identifier": "ENG-500", "title": "Hers", "url": "https://linear.app/acme/issue/ENG-500/hers", "branchName": "sarah/eng-500-hers",
+           "state": {"name": "Todo", "type": "unstarted"}, "team": {"key": "ENG", "name": "Engineering"}, "assignee": {"isMe": false, "name": "Sarah Lee"}},
+          {"identifier": "ENG-501", "title": "Nobody's", "url": "https://linear.app/acme/issue/ENG-501/nobodys", "branchName": "eng-501-nobodys",
+           "state": {"name": "Todo", "type": "unstarted"}, "team": {"key": "ENG", "name": "Engineering"}, "assignee": null},
+          {"identifier": "ENG-502", "title": "Mine", "url": "https://linear.app/acme/issue/ENG-502/mine", "branchName": "matt/eng-502-mine",
+           "state": {"name": "Todo", "type": "unstarted"}, "team": {"key": "ENG", "name": "Engineering"}, "assignee": {"isMe": true, "name": "Matt"}}
+        ], "pageInfo": {"hasNextPage": true, "endCursor": "abc"}}}}
+        """#.utf8)
+        let page = try LinearAPI.parsePage(reply).get()
+        #expect(page.next == "abc")
+        #expect(page.issues.map(\.assignee) == ["Sarah Lee", nil, "Matt"])
+        #expect(page.issues.map(\.isMine) == [false, false, true])
+        #expect(page.issues.map(\.isSomeoneElses) == [true, false, false])
+        #expect(page.issues[0].matches("sarah"))
+        let last = Data(#"{"data": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": false, "endCursor": "abc"}}}}"#.utf8)
+        #expect(try LinearAPI.parsePage(last).get() == LinearIssuePage(issues: []))
+        #expect(LinearAPI.parsePage(Data(#"{"data":{}}"#.utf8)) == .failure(.unreadable))
+    }
+
+    @Test func aScopeAsksForOpenTicketsInTheRightPlace() throws {
+        let teams = [LinearTeam(key: "ENG", name: "Engineering"), LinearTeam(key: "WEB", name: "Website")]
+        #expect(LinearAPI.scopedBody(.assigned, teams: teams) == nil)
+        func filter(_ scope: LinearScope, after: String? = nil) throws -> (filter: NSDictionary, after: String?) {
+            let data = try #require(LinearAPI.scopedBody(scope, teams: teams, after: after))
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let variables = try #require(body["variables"] as? [String: Any])
+            return (try #require(variables["filter"] as? NSDictionary), variables["after"] as? String)
+        }
+        let open: NSDictionary = ["type": ["in": ["backlog", "unstarted", "started"]]]
+        #expect(try filter(.unassigned).filter == ["state": open, "assignee": ["null": true], "team": ["key": ["in": ["ENG", "WEB"]]]])
+        let team = try filter(teams[1].scope, after: "abc")
+        #expect(team.filter == ["state": open, "team": ["key": ["eq": "WEB"]]])
+        #expect(team.after == "abc")
+        #expect(try filter(.unassigned).after == nil)
+    }
+
+    @Test func aTeamsScopeIsTheSameWhateverTheTeamIsCalled() throws {
+        #expect(LinearScope.team(key: "ENG", name: "Engineering") == .team(key: "ENG", name: "Eng"))
+        #expect(LinearScope.team(key: "ENG", name: "Engineering") != .team(key: "WEB", name: "Engineering"))
+        let saved = try JSONEncoder().encode(LinearScope.team(key: "ENG", name: "Engineering"))
+        #expect(try JSONDecoder().decode(LinearScope.self, from: saved).title == "Engineering")
+        #expect(try JSONDecoder().decode(LinearScope.self, from: JSONEncoder().encode(LinearScope.unassigned)) == .unassigned)
+    }
+
     @Test func queriesAskOnlyForOpenTicketsAndNeverChangeAnything() throws {
         let body = try #require(JSONSerialization.jsonObject(with: LinearAPI.assignedBody()) as? [String: Any])
         let variables = try #require(body["variables"] as? [String: Any])
         #expect(variables["types"] as? [String] == ["backlog", "unstarted", "started"])
         let one = try #require(JSONSerialization.jsonObject(with: LinearAPI.issueBody("ENG-412")) as? [String: Any])
         #expect((one["variables"] as? [String: Any])?["id"] as? String == "ENG-412")
-        for query in [LinearAPI.viewerQuery, LinearAPI.assignedQuery, LinearAPI.issueQuery] {
+        for query in [LinearAPI.viewerQuery, LinearAPI.assignedQuery, LinearAPI.issueQuery, LinearAPI.teamsQuery, LinearAPI.scopedQuery] {
             #expect(query.hasPrefix("query"))
             #expect(!query.contains("mutation"))
         }
