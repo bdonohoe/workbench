@@ -89,36 +89,159 @@ enum SettingsHeading: String, CaseIterable, Identifiable {
 /// Settings is open, with Back at the top.
 struct SettingsSidebar: View {
     @Environment(AppStore.self) private var store
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
+
+    private var results: [SettingsEntry] { SettingsIndex.search(query) }
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // Escape clears a search first, then leaves Settings.
             SidebarNavRow(title: "Back", symbol: "chevron.left", isSelected: false) {
-                store.settingsSection = nil
+                if isSearching {
+                    query = ""
+                } else {
+                    store.settingsSection = nil
+                }
             }
             .keyboardShortcut(.cancelAction)
             Text("Settings")
                 .font(.ui(size: 20, weight: .semibold))
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
-                .padding(.bottom, 4)
-            ForEach(SettingsHeading.allCases) { heading in
-                Text(heading.title)
-                    .font(.ui(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 12)
-                    .padding(.bottom, 3)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(heading.sections) { section in
-                    SidebarNavRow(title: section.title, symbol: section.symbol, isSelected: store.settingsSection == section) {
-                        store.settingsSection = section
+                .padding(.bottom, 8)
+            searchField
+            if isSearching {
+                searchResults
+            } else {
+                ForEach(SettingsHeading.allCases) { heading in
+                    Text(heading.title)
+                        .font(.ui(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 12)
+                        .padding(.bottom, 3)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(heading.sections) { section in
+                        SidebarNavRow(title: section.title, symbol: section.symbol, isSelected: store.settingsSection == section) {
+                            store.settingsSection = section
+                        }
                     }
                 }
+                Spacer()
             }
-            Spacer()
         }
         .padding(.horizontal, 8)
         .padding(.top, 4)
+        #if DEBUG
+        // BENCH_SETTINGS_SEARCH=<words> types a search, for checking layouts.
+        .onAppear {
+            if let words = ProcessInfo.processInfo.environment["BENCH_SETTINGS_SEARCH"] { query = words }
+        }
+        #endif
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.ui(size: 11, weight: .medium))
+                .foregroundStyle(.tertiary)
+            TextField("Search settings", text: $query)
+                .textFieldStyle(.plain)
+                .font(.ui(size: 12))
+                .focused($searchFocused)
+                // Return opens the first match.
+                .onSubmit { if let first = results.first { open(first) } }
+                .onExitCommand {
+                    query = ""
+                    searchFocused = false
+                }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.ui(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Color.primary.opacity(0.07)))
+        .padding(.horizontal, 2)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var searchResults: some View {
+        let results = results
+        if results.isEmpty {
+            Text("No settings match “\(query.trimmingCharacters(in: .whitespaces))”.")
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
+                .padding(.top, 10)
+            Spacer()
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(results) { entry in
+                        SearchResultRow(entry: entry,
+                                        isCurrent: store.settingsTarget == entry) { open(entry) }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    private func open(_ entry: SettingsEntry) {
+        store.openSetting(entry)
+    }
+}
+
+/// One search result: the setting, and the page it's on under it.
+private struct SearchResultRow: View {
+    let entry: SettingsEntry
+    let isCurrent: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: entry.page.symbol)
+                    .font(.ui(size: 12, weight: .medium))
+                    .frame(width: 20)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.title)
+                        .font(.ui(size: 13, weight: .medium))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(entry.isAdvanced ? "\(entry.page.title) › Advanced" : entry.page.title)
+                        .font(.ui(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(isCurrent ? 0.08 : (isHovering ? 0.05 : 0)))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .onHover { isHovering = $0 }
+        .accessibilityLabel("\(entry.title), in \(entry.page.title)")
     }
 }
 
@@ -165,7 +288,7 @@ struct SettingsPage: View {
         if section == .appearance {
             AppearanceSettingsPage(section: section)
         } else {
-            ScrollView {
+            SettingsScroll {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(section.title)
@@ -206,11 +329,55 @@ struct SettingsPage: View {
 
 // MARK: - Building blocks
 
+extension EnvironmentValues {
+    /// The title of the row or group a search result asked for, while the
+    /// page is pointing it out.
+    @Entry var settingsHighlight: String?
+}
+
+/// A page's scrolling area. When a search result asks for a setting on
+/// this page, it scrolls there and marks the row for a moment.
+struct SettingsScroll<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(AppStore.self) private var store
+    @State private var highlight: String?
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                content
+            }
+            .environment(\.settingsHighlight, highlight)
+            .task(id: store.settingsTarget) {
+                guard let target = store.settingsTarget else { return }
+                guard !target.target.isEmpty else {
+                    store.settingsTarget = nil
+                    return
+                }
+                // The page may have only just been swapped in, or its
+                // Advanced section only just opened.
+                try? await Task.sleep(for: .milliseconds(target.isAdvanced ? 320 : 120))
+                guard !Task.isCancelled else { return }
+                withAnimation(Theme.Motion.layout) { proxy.scrollTo(target.target, anchor: .center) }
+                withAnimation(.easeOut(duration: 0.2)) { highlight = target.target }
+                try? await Task.sleep(for: .seconds(2.2))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.6)) { highlight = nil }
+                store.settingsTarget = nil
+            }
+        }
+    }
+}
+
 /// A titled panel of rows, with an optional note under it.
 struct SettingsGroup<Content: View>: View {
     var title: String?
     var footer: String?
     @ViewBuilder var content: Content
+    @Environment(\.settingsHighlight) private var highlight
+
+    /// True while a search result is pointing at this group.
+    private var isHighlighted: Bool { title != nil && highlight == title }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -219,6 +386,7 @@ struct SettingsGroup<Content: View>: View {
                     .font(.ui(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
+                    .id(title)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Group(subviews: content) { rows in
@@ -232,7 +400,8 @@ struct SettingsGroup<Content: View>: View {
                 }
             }
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(UsagePanel.fill))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isHighlighted ? Theme.accent.opacity(0.8) : Color.primary.opacity(0.07), lineWidth: isHighlighted ? 1.5 : 1))
             if let footer {
                 Text(footer)
                     .font(.ui(size: 12))
@@ -253,6 +422,7 @@ struct SettingsAdvanced<Content: View>: View {
     @ViewBuilder var content: Content
     @AppStorage private var isOpen: Bool
     @State private var isHovering = false
+    @Environment(AppStore.self) private var store
 
     init(page: SettingsSection, summary: String, @ViewBuilder content: () -> Content) {
         self.page = page
@@ -295,6 +465,10 @@ struct SettingsAdvanced<Content: View>: View {
                 content
             }
         }
+        // A search result inside opens it.
+        .onChange(of: store.settingsTarget, initial: true) { _, target in
+            if let target, target.page == page, target.isAdvanced { isOpen = true }
+        }
     }
 }
 
@@ -308,6 +482,7 @@ struct SettingsRow<Accessory: View>: View {
     var more: String?
     @ViewBuilder var accessory: Accessory
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.settingsHighlight) private var highlight
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
@@ -337,6 +512,15 @@ struct SettingsRow<Accessory: View>: View {
         }
         // One row per VoiceOver stop, with the title and control inside it.
         .accessibilityElement(children: .contain)
+        // A wash behind the row a search result asked for, reaching into
+        // the group's padding so it reads as the whole row.
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Theme.accent.opacity(highlight == title ? 0.16 : 0))
+                .padding(.horizontal, -8)
+                .padding(.vertical, -6)
+        }
+        .id(title)
     }
 }
 

@@ -26,7 +26,7 @@ struct AppearanceSettingsPage: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             Divider().opacity(0.6)
-            ScrollView {
+            SettingsScroll {
                 VStack(alignment: .leading, spacing: 22) {
                     AppearanceSettings()
                 }

@@ -158,6 +158,14 @@ final class AppStore {
             }
         }
     }
+    /// The setting a search result asked for. Its page scrolls to it,
+    /// marks it for a moment, then clears this.
+    var settingsTarget: SettingsEntry?
+    /// Opens Settings on the page a search result is on, at that setting.
+    func openSetting(_ entry: SettingsEntry) {
+        settingsSection = entry.page
+        settingsTarget = entry
+    }
     /// BENCH_OPEN_SETTINGS=<section> opens on a page of Settings, for
     /// checking layouts.
     private static var openingSection: SettingsSection? {
