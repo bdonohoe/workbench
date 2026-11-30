@@ -8,17 +8,20 @@ import Foundation
 enum AgentLauncher {
     @discardableResult
     /// `savesSetup` remembers the files and command for the project's next
-    /// agent, as the New Agent sheet does when you edit them.
+    /// agent, as the New Agent sheet does when you edit them. `pictures`
+    /// are saved in the worktree and named under the prompt.
     static func start(parent: Project, branch: String, base: String?, prompt: String?, files: [String], command: String?,
                       select: Bool = true, savesSetup: Bool = true, store: AppStore, terminals: TerminalManager,
-                      agent: AgentID? = nil, prepare: ((URL) throws -> Void)? = nil) async throws -> UUID {
+                      agent: AgentID? = nil, pictures: [Data] = [], prepare: ((URL) throws -> Void)? = nil) async throws -> UUID {
         let branch = branch.trimmingCharacters(in: .whitespaces)
         let command = command?.trimmingCharacters(in: .whitespaces).nilIfEmpty
-        let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let pictures = AgentPictures.files(for: pictures)
+        let prompt = AgentPictures.prompt(prompt, naming: pictures)
         let folder = try await Worktrees.create(repo: parent.url, branch: branch, base: base)
         Worktrees.copy(files, from: parent.url, to: folder)
         // Before Claude opens, so whatever it's asked to read is there.
         do {
+            try AgentPictures.save(pictures, in: folder)
             try prepare?(folder)
         } catch {
             try? await Worktrees.remove(worktree: folder, branch: branch, repo: parent.url, deleteBranch: true)

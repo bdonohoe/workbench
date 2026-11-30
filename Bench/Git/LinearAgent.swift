@@ -25,12 +25,13 @@ enum LinearAgent {
     @discardableResult
     static func start(_ prepared: Prepared, parent: Project, branch: String? = nil, base: String?, prompt: String,
                       files: [String]? = nil, command: String? = nil, select: Bool, savesSetup: Bool = false,
-                      store: AppStore, terminals: TerminalManager, agent: AgentID? = nil) async throws -> UUID {
+                      store: AppStore, terminals: TerminalManager, agent: AgentID? = nil,
+                      pictures: [Data] = []) async throws -> UUID {
         let id = try await AgentLauncher.start(
             parent: parent, branch: branch?.nilIfEmpty ?? prepared.issue.branchName, base: base, prompt: prompt,
             files: files ?? parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
             command: command ?? parent.setupCommand, select: select, savesSetup: savesSetup,
-            store: store, terminals: terminals, agent: agent
+            store: store, terminals: terminals, agent: agent, pictures: pictures
         ) { folder in
             try save(prepared, in: folder)
         }
