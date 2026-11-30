@@ -134,6 +134,9 @@ struct SettingsSidebar: View {
         }
         .padding(.horizontal, 8)
         .padding(.top, 4)
+        // The cursor starts in the search field, so typing finds a setting
+        // and no field on the page (like an API key's) takes it instead.
+        .onAppear { searchFocused = true }
         #if DEBUG
         // BENCH_SETTINGS_SEARCH=<words> types a search, for checking layouts.
         .onAppear {

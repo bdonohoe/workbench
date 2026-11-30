@@ -178,7 +178,7 @@ final class AppStore {
     /// True while Usage fills the main area, with token use and API-price
     /// estimates. A page of its own, like the Overview, not part of
     /// Settings.
-    var showsUsage = AppStore.opensOnUsage {
+    var showsUsage = false {
         didSet {
             if showsUsage {
                 showsOverview = false
@@ -186,14 +186,6 @@ final class AppStore {
                 settingsSection = nil
             }
         }
-    }
-    /// BENCH_OPEN_USAGE=1 opens on Usage, for checking layouts.
-    private static var opensOnUsage: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["BENCH_OPEN_USAGE"] != nil
-        #else
-        false
-        #endif
     }
     /// True while a page that isn't a project (Overview, Tickets, Usage or
     /// Settings) is showing.
