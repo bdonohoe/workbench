@@ -43,19 +43,21 @@ struct ClaudeAccountsSettings: View {
         if accounts.hasSeveral || CodexAccountsGroup.hasChoice {
             ProjectAccounts()
         }
-        SettingsGroup(title: "Already Use Another Claude Account?",
-                      footer: "Workbench looks for folders like ~/.claude-work, and for CLAUDE_CONFIG_DIR in your shell profile, each time it opens. Signed-in ones are added here for you.") {
-            SettingsRow(title: "Look for accounts on this Mac",
-                        detail: "For an account you set up in Terminal with CLAUDE_CONFIG_DIR.") {
-                if accounts.isScanning {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Look Again") { accounts.scan() }
+        SettingsAdvanced(page: .accounts, summary: "Accounts you set up yourself in Terminal.") {
+            SettingsGroup(title: "Already Use Another Claude Account?",
+                          footer: "Workbench looks for folders like ~/.claude-work, and for CLAUDE_CONFIG_DIR in your shell profile, each time it opens. Signed-in ones are added here for you.") {
+                SettingsRow(title: "Look for accounts on this Mac",
+                            detail: "For an account you set up in Terminal with CLAUDE_CONFIG_DIR.") {
+                    if accounts.isScanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Look Again") { accounts.scan() }
+                    }
                 }
-            }
-            SettingsRow(title: "Add a folder yourself",
-                        detail: "Pick the folder CLAUDE_CONFIG_DIR points to, if Workbench didn't find it.") {
-                Button("Choose Folder…", action: chooseFolder)
+                SettingsRow(title: "Add a folder yourself",
+                            detail: "Pick the folder CLAUDE_CONFIG_DIR points to, if Workbench didn't find it.") {
+                    Button("Choose Folder…", action: chooseFolder)
+                }
             }
         }
         .onAppear {

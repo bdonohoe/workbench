@@ -244,6 +244,60 @@ struct SettingsGroup<Content: View>: View {
     }
 }
 
+/// The settings few people change, folded away at the foot of a page
+/// under one line that says what's inside.
+struct SettingsAdvanced<Content: View>: View {
+    let page: SettingsSection
+    /// What's inside, in a few words, shown beside "Advanced".
+    let summary: String
+    @ViewBuilder var content: Content
+    @AppStorage private var isOpen: Bool
+    @State private var isHovering = false
+
+    init(page: SettingsSection, summary: String, @ViewBuilder content: () -> Content) {
+        self.page = page
+        self.summary = summary
+        self.content = content()
+        _isOpen = AppStorage(wrappedValue: false, "settingsAdvancedOpen.\(page.rawValue)")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Button {
+                withAnimation(Theme.Motion.layout) { isOpen.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.ui(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: 12)
+                    Text("Advanced")
+                        .font(.ui(size: 13, weight: .semibold))
+                    Text(summary)
+                        .font(.ui(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(isHovering ? 0.05 : 0)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .onHover { isHovering = $0 }
+            .accessibilityLabel("Advanced: \(summary)")
+            .accessibilityValue(isOpen ? "Open" : "Closed")
+            if isOpen {
+                content
+            }
+        }
+    }
+}
+
 /// A row with a title, an optional explanation under it, and a control on
 /// the right.
 struct SettingsRow<Accessory: View>: View {
@@ -448,8 +502,6 @@ private struct NotificationSettings: View {
 /// and where they go.
 private struct WorktreeSettings: View {
     @AppStorage(WorktreeCleaner.autoCleanKey) private var autoClean = false
-    @AppStorage(Worktrees.chosenFolderKey) private var worktreesFolder = ""
-    @AppStorage(Worktrees.trashKey) private var trashesWorktrees = false
 
     var body: some View {
         SettingsGroup(title: "Worktrees") {
@@ -457,6 +509,17 @@ private struct WorktreeSettings: View {
                         detail: "Deletes a merged agent's worktree and branch when nothing would be lost.",
                         more: "When an agent's pull request merges, its worktree and its local branch are deleted, but only when nothing would be lost. Otherwise the agent shows a Clean Up button.",
                         isOn: $autoClean)
+        }
+    }
+}
+
+/// Where worktrees go and whether removed ones are kept, under Advanced.
+private struct WorktreeFolderSettings: View {
+    @AppStorage(Worktrees.chosenFolderKey) private var worktreesFolder = ""
+    @AppStorage(Worktrees.trashKey) private var trashesWorktrees = false
+
+    var body: some View {
+        SettingsGroup(title: "Worktree Folders") {
             SettingsRow("Move removed worktrees to the Trash",
                         detail: "Keeps a removed agent's folder in the Trash until you empty it.",
                         more: "Cleaning up or discarding an agent deletes its worktree folder right away, which frees the space. Turn this on to send the folder to the Trash instead, where it stays (and takes up room) until you empty it.",
@@ -696,6 +759,8 @@ private struct AgentChoiceSettings: View {
     @AppStorage(Agents.defaultAgentKey) private var defaultAgent = AgentID.claude.rawValue
     /// Bumped when a switch changes, so the rows under it redraw.
     @State private var refresh = 0
+    /// Tells the page, whose Advanced rows depend on the switches too.
+    var changed: () -> Void = {}
     var check = SetupCheck.shared
 
     var body: some View {
@@ -707,7 +772,10 @@ private struct AgentChoiceSettings: View {
             }
             // A switch for an agent that's here but you'd rather not see.
             ForEach(Agents.optional.filter { AgentPrograms.isInstalled($0.program) }, id: \.id) { agent in
-                AgentSwitchRow(name: agent.name, isOn: Agents.isOffered(agent.id), key: Agents.switchKey(for: agent.id)) { refresh += 1 }
+                AgentSwitchRow(name: agent.name, isOn: Agents.isOffered(agent.id), key: Agents.switchKey(for: agent.id)) {
+                    refresh += 1
+                    changed()
+                }
             }
             if Agents.offered.count > 1 {
                 SettingsRow(title: "New tabs run",
@@ -721,10 +789,6 @@ private struct AgentChoiceSettings: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                }
-                // Claude's command is with its tabs' settings, below.
-                ForEach(Agents.offered.filter { $0.id != AgentID.standard }, id: \.id) { agent in
-                    AgentCommandRow(name: agent.name, program: agent.program, key: agent.commandKey)
                 }
             }
         }
@@ -771,8 +835,13 @@ private struct ClaudeSettings: View {
     /// Empty until the first artifact click asks.
     @AppStorage(ArtifactLinks.targetKey) private var artifactTarget = ""
 
+    /// Bumped when an agent is switched on or off, so its command row
+    /// comes and goes.
+    @State private var refresh = 0
+
     var body: some View {
-        AgentChoiceSettings()
+        let _ = refresh
+        AgentChoiceSettings { refresh += 1 }
         SettingsGroup(title: "Agent Tabs") {
             SettingsRow(title: "Show new agent tabs as",
                         detail: "Chat shows the conversation with cards for questions and permissions.",
@@ -796,38 +865,6 @@ private struct ClaudeSettings: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            SettingsRow(title: "Claude command",
-                        detail: "What new Claude tabs run. Leave it empty for plain claude.",
-                        more: "For example, claude --permission-mode acceptEdits or your own wrapper script. Workbench adds its own options after it, so a wrapper needs to pass them on to claude.") {
-                VStack(alignment: .trailing, spacing: 6) {
-                    TextField("", text: $claudeCommand, prompt: Text("claude"))
-                        .accessibilityLabel("Command")
-                        .font(.ui(size: 12, design: .monospaced))
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                        .frame(width: 320)
-                    Button("Use Default") { claudeCommand = "" }
-                        .controlSize(.small)
-                        .disabled(claudeCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityHint("Goes back to plain claude.")
-                }
-            }
-            let warnings = ClaudeCommandCheck.warnings(for: claudeCommand)
-            if !warnings.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(warnings, id: \.self) { warning in
-                        Label {
-                            Text(warning)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Theme.Status.waiting)
-                        }
-                        .font(.ui(size: 12))
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
         }
         KeepWorkingSettings()
         WorktreeSettings()
@@ -839,6 +876,46 @@ private struct ClaudeSettings: View {
         }
         if FeedbackAgent.isAvailable {
             FeedbackAgentSettings()
+        }
+        SettingsAdvanced(page: .claude, summary: "Your own agent commands, and where worktrees go.") {
+            SettingsGroup(title: "Commands") {
+                SettingsRow(title: "Claude command",
+                            detail: "What new Claude tabs run. Leave it empty for plain claude.",
+                            more: "For example, claude --permission-mode acceptEdits or your own wrapper script. Workbench adds its own options after it, so a wrapper needs to pass them on to claude.") {
+                    VStack(alignment: .trailing, spacing: 6) {
+                        TextField("", text: $claudeCommand, prompt: Text("claude"))
+                            .accessibilityLabel("Command")
+                            .font(.ui(size: 12, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                            .frame(width: 320)
+                        Button("Use Default") { claudeCommand = "" }
+                            .controlSize(.small)
+                            .disabled(claudeCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityHint("Goes back to plain claude.")
+                    }
+                }
+                let warnings = ClaudeCommandCheck.warnings(for: claudeCommand)
+                if !warnings.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(warnings, id: \.self) { warning in
+                            Label {
+                                Text(warning)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(Theme.Status.waiting)
+                            }
+                            .font(.ui(size: 12))
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                ForEach(Agents.offered.filter { $0.id != AgentID.standard }, id: \.id) { agent in
+                    AgentCommandRow(name: agent.name, program: agent.program, key: agent.commandKey)
+                }
+            }
+            WorktreeFolderSettings()
         }
     }
 }
@@ -1060,16 +1137,6 @@ private struct CompanionSettings: View {
                             detail: "A fallback for when neither of those answers. Encrypted end to end, so the relay can't read it.",
                             more: "With the relay on, this Mac and your paired devices each connect out to a relay server, which passes messages between them when they can't reach each other directly. It needs no account and nothing else installed. Messages are encrypted on your devices with keys made from the pairing code, which the relay never has, so it can't read your projects, code, or prompts, and it stores none of it. It does see that a Mac and a device are talking, from which network addresses, and how much. Leave it off and nothing ever goes through a server.",
                             isOn: Binding(get: { companion.relay.isOn }, set: { companion.relay.setOn($0) }))
-                if companion.relay.isOn {
-                    SettingsRow(title: "Relay server",
-                                detail: "Leave empty to use the one Workbench runs. Or host your own and enter its address, and nothing goes through ours.") {
-                        VStack(alignment: .trailing, spacing: 6) {
-                            RelayAddressField(relay: companion.relay)
-                            Link("How to Host Your Own Relay", destination: CompanionRelay.hostingGuideURL)
-                                .font(.ui(size: 12))
-                        }
-                    }
-                }
             }
             SettingsGroup(title: "Status") {
                 SettingsRow(title: "Server") {
@@ -1086,6 +1153,20 @@ private struct CompanionSettings: View {
                     let devices = companion.server.connectedDevices
                     Text(devices.isEmpty ? "No phones right now" : devices.joined(separator: ", "))
                         .foregroundStyle(.secondary)
+                }
+            }
+            if companion.relay.isOn {
+                SettingsAdvanced(page: .iphone, summary: "Your own relay server.") {
+                    SettingsGroup(title: "Relay Server") {
+                        SettingsRow(title: "Relay server",
+                                    detail: "Leave empty to use the one Workbench runs. Or host your own and enter its address, and nothing goes through ours.") {
+                            VStack(alignment: .trailing, spacing: 6) {
+                                RelayAddressField(relay: companion.relay)
+                                Link("How to Host Your Own Relay", destination: CompanionRelay.hostingGuideURL)
+                                    .font(.ui(size: 12))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1171,7 +1252,7 @@ private struct PhoneNotificationSettings: View {
         // Your own key only works for a phone app built by your developer
         // team, so its fields stay out of the way unless you've set one up.
         let showsKey = push.hasKeyFile || UserDefaults.standard.bool(forKey: "showsPushSetup")
-        return SettingsGroup(title: "On Your iPhone",
+        SettingsGroup(title: "On Your iPhone",
                              footer: push.usesRelay
                                 ? "Workbench tells your phone when an agent needs you, when it finishes, and when checks and deploys finish, for the projects you choose. Before you step away, right-click a project in the sidebar and choose Send Notifications to iPhone. Notifications go through Workbench's push service on their way to Apple. Nothing is stored."
                                 : "Workbench only notifies your phone about projects you choose: right-click one in the sidebar and choose Send Notifications to iPhone. Notifications go straight from this Mac to Apple, signed with your APNs key. To make one: Certificates, Identifiers & Profiles › Keys › add a key with Apple Push Notifications service, then download the .p8 file.") {
@@ -1192,30 +1273,34 @@ private struct PhoneNotificationSettings: View {
                     }
                 }
             }
-            if showsKey {
-                SettingsRow(title: "Key file", detail: push.hasKeyFile ? "apns-key.p8 in Application Support › Bench" : "None. Using Workbench's push service.") {
-                    HStack {
-                        if push.hasKeyFile {
-                            Button("Remove…", role: .destructive) { confirmRemoveKey() }
-                                .help("Send through Workbench's push service instead")
+        }
+        if showsKey {
+            SettingsAdvanced(page: .notifications, summary: "Your own push key.") {
+                SettingsGroup(title: "Your Push Key") {
+                    SettingsRow(title: "Key file", detail: push.hasKeyFile ? "apns-key.p8 in Application Support › Bench" : "None. Using Workbench's push service.") {
+                        HStack {
+                            if push.hasKeyFile {
+                                Button("Remove…", role: .destructive) { confirmRemoveKey() }
+                                    .help("Send through Workbench's push service instead")
+                            }
+                            Button(push.hasKeyFile ? "Replace…" : "Choose…") { push.presentKeyPicker() }
                         }
-                        Button(push.hasKeyFile ? "Replace…" : "Choose…") { push.presentKeyPicker() }
                     }
-                }
-                if push.hasKeyFile {
-                    SettingsRow(title: "Key ID") {
-                        // The names go on as labels rather than titles, since a
-                        // titled field would show its title as placeholder text.
-                        TextField("", text: $push.keyID, prompt: Text("ABC123DEFG"))
-                            .accessibilityLabel("Key ID")
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 180)
-                    }
-                    SettingsRow(title: "Team ID") {
-                        TextField("", text: $push.teamID)
-                            .accessibilityLabel("Team ID")
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 180)
+                    if push.hasKeyFile {
+                        SettingsRow(title: "Key ID") {
+                            // The names go on as labels rather than titles, since a
+                            // titled field would show its title as placeholder text.
+                            TextField("", text: $push.keyID, prompt: Text("ABC123DEFG"))
+                                .accessibilityLabel("Key ID")
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 180)
+                        }
+                        SettingsRow(title: "Team ID") {
+                            TextField("", text: $push.teamID)
+                                .accessibilityLabel("Team ID")
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 180)
+                        }
                     }
                 }
             }
