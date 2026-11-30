@@ -369,13 +369,32 @@ struct NewAgentView: View {
             // Straight to typing: the task is the one thing the screen needs.
             typing = true
             client.clearLastProblem()
-            if client.canScopeTickets { client.loadLinearTickets() }
             if !client.isWatchingChanges(projectID) {
                 startedWatching = true
                 client.watchChanges(projectID: projectID)
             }
         }
         .onDisappear { if startedWatching { client.unwatchChanges(projectID: projectID) } }
+        // Asked once the Mac says it can: the page can open on the last
+        // list of projects before the Mac has answered at all.
+        .task(id: client.canScopeTickets) {
+            if client.canScopeTickets { client.loadLinearTickets() }
+        }
+        #if DEBUG
+        // For testing without tapping: BENCH_NEW_AGENT_TICKET=<identifier>
+        // picks that ticket once the list is in, and
+        // BENCH_NEW_AGENT_START=1 then starts the agent.
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            guard let wanted = env["BENCH_NEW_AGENT_TICKET"] else { return }
+            while tickets == nil { try? await Task.sleep(for: .seconds(0.3)) }
+            setTicket(wanted)
+            guard env["BENCH_NEW_AGENT_START"] != nil, ticket != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            isStarting = true
+            client.newAgent(parentID: projectID, prompt: prompt, branch: trimmedBranch, base: base, ticket: ticketID)
+        }
+        #endif
     }
 
     /// The branch and where it starts from, as two rows of one card.

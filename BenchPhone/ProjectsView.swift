@@ -801,7 +801,7 @@ private struct Board {
         let words = query.trimmingCharacters(in: .whitespaces).lowercased()
         func matches(_ project: CompanionProject, _ session: CompanionSession?) -> Bool {
             guard !words.isEmpty else { return true }
-            var haystack = [project.name, project.repoName, project.branch ?? "", project.pullRequest?.title ?? ""]
+            var haystack = [project.name, project.repoName, project.branch ?? "", project.pullRequest?.title ?? "", project.ticket?.identifier ?? ""]
             if let session { haystack += [session.title, session.action ?? "", session.question ?? ""] }
             return haystack.contains { $0.lowercased().contains(words) }
         }
@@ -1124,6 +1124,8 @@ private struct ProjectRowView: View {
                 }
             }
             Spacer(minLength: 8)
+            // The Linear ticket the agent was started from.
+            if let ticket = project.ticket { TicketChip(ticket: ticket).fixedSize() }
             if let counts = UncommittedCounts(project: project) { counts }
             if queued > 0 {
                 Text("\(queued) queued")
