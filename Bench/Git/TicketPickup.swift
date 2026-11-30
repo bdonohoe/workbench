@@ -115,8 +115,9 @@ enum TicketPickup {
     /// Starts an agent for each ticket, one at a time, without moving the
     /// selection. Returns why each failure failed, by ticket identifier;
     /// empty when everything started. Each ticket that starts teaches
-    /// Workbench where tickets like it go.
-    static func start(_ tickets: [PickupTicket], store: AppStore, terminals: TerminalManager) async -> [String: String] {
+    /// Workbench where tickets like it go. `anyones` lets tickets start
+    /// that aren't assigned to you, as the Tickets page's wider lists do.
+    static func start(_ tickets: [PickupTicket], anyones: Bool = false, store: AppStore, terminals: TerminalManager) async -> [String: String] {
         var failures: [String: String] = [:]
         for ticket in tickets {
             guard let projectID = ticket.projectID, let parent = store.project(projectID) else {
@@ -124,7 +125,7 @@ enum TicketPickup {
                 continue
             }
             do {
-                let prepared = try await LinearAgent.prepare(ticket.issue.identifier)
+                let prepared = try await LinearAgent.prepare(ticket.issue.identifier, anyones: anyones)
                 try await LinearAgent.start(prepared, parent: parent, branch: ticket.branch.trimmingCharacters(in: .whitespaces),
                                             base: await AgentLauncher.preferredBase(repo: parent.url),
                                             prompt: LinearTask.prompt(for: prepared.issue, adding: ticket.more),

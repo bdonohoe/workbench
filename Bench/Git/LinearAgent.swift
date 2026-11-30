@@ -13,10 +13,11 @@ enum LinearAgent {
         var issue: LinearIssue { ticket.issue }
     }
 
-    /// Reads the ticket and downloads its pictures. Fails for a ticket
-    /// that isn't yours, or when Linear can't be asked.
-    static func prepare(_ identifier: String) async throws -> Prepared {
-        let ticket = try await LinearIssues.ticket(identifier).get()
+    /// Reads the ticket and downloads its pictures. Fails when Linear
+    /// can't be asked, and for a ticket that isn't yours unless `anyones`
+    /// allows one nobody has or a teammate's.
+    static func prepare(_ identifier: String, anyones: Bool = false) async throws -> Prepared {
+        let ticket = try await LinearIssues.ticket(identifier, anyones: anyones).get()
         return Prepared(ticket: ticket, pictures: await LinearIssues.pictures(in: ticket))
     }
 

@@ -2,8 +2,8 @@ import BenchKit
 import Foundation
 import Observation
 
-/// The Tickets page's state: your Linear tickets, the ones you ticked,
-/// and the cards you check before any agent starts.
+/// The Tickets page's state: the Linear tickets in the scope you chose,
+/// the ones you ticked, and the cards you check before any agent starts.
 @MainActor
 @Observable
 final class PickUpTicketsModel {
@@ -12,6 +12,12 @@ final class PickUpTicketsModel {
     var step = Step.choose
     var isConnected = true
     var issues: [LinearIssue] = []
+    /// Whose tickets the list shows. It's remembered between launches.
+    private(set) var scope: LinearScope
+    /// The teams you're on, for the scope's menu.
+    var teams: [LinearTeam] = []
+    /// True when Linear has more tickets in this scope than the list holds.
+    var hasMore = false
     /// True until Linear has answered once.
     var isLoading = true
     /// Why Linear couldn't be asked.
@@ -34,6 +40,38 @@ final class PickUpTicketsModel {
     private var loading: Set<UUID> = []
     /// Bumped to drop a match whose answer is no longer wanted.
     private var generation = 0
+    /// Bumped to drop a list asked for before the scope changed.
+    private var loadGeneration = 0
+
+    private static let scopeKey = "linearTicketsScope"
+
+    /// The scope chosen last time, or your own tickets.
+    static var savedScope: LinearScope {
+        UserDefaults.standard.data(forKey: scopeKey).flatMap { try? JSONDecoder().decode(LinearScope.self, from: $0) } ?? .assigned
+    }
+
+    init(scope: LinearScope = PickUpTicketsModel.savedScope) {
+        self.scope = scope
+    }
+
+    /// The scopes on offer: yours, nobody's, then each team you're on.
+    /// The one showing stays in the list even if its team has gone.
+    var scopes: [LinearScope] {
+        let all = [.assigned, .unassigned] + teams.map(\.scope)
+        return all.contains(scope) ? all : all + [scope]
+    }
+
+    /// Shows another scope's tickets, and unticks the ones from the last.
+    func setScope(_ new: LinearScope, store: AppStore) {
+        guard new != scope, step == .choose else { return }
+        scope = new
+        if let data = try? JSONEncoder().encode(new) { UserDefaults.standard.set(data, forKey: Self.scopeKey) }
+        issues = []
+        chosen = []
+        hasMore = false
+        loadProblem = nil
+        Task { await load(from: store) }
+    }
 
     var shown: [LinearIssue] { issues.filter { $0.matches(search) } }
 
@@ -64,9 +102,22 @@ final class PickUpTicketsModel {
             isLoading = false
             return
         }
+        loadGeneration += 1
+        let current = loadGeneration
         isLoading = true
-        if issues.isEmpty { show(LinearIssues.cached, store: store) }
-        switch await LinearIssues.load() {
+        if issues.isEmpty { show(LinearIssues.cached(scope), store: store) }
+        if teams.isEmpty { teams = LinearIssues.cachedTeams }
+        // The teams fill the menu, and say where to look for tickets
+        // nobody has. The list is still worth showing without them.
+        if scope == .unassigned {
+            if case .success(let found) = await LinearIssues.teams() { teams = found }
+            guard current == loadGeneration else { return }
+        } else {
+            Task { if case .success(let found) = await LinearIssues.teams() { teams = found } }
+        }
+        let result = await LinearIssues.load(scope, teams: teams)
+        guard current == loadGeneration else { return }
+        switch result {
         case .success(let loaded):
             show(loaded, store: store)
             loadProblem = nil
@@ -77,14 +128,15 @@ final class PickUpTicketsModel {
 
     /// Looks again at which tickets have an agent, after one starts or
     /// its worktree goes away.
-    func refreshRunning(store: AppStore) { show(issues, store: store) }
+    func refreshRunning(store: AppStore) { show(LinearIssues.Scoped(issues: issues, hasMore: hasMore), store: store) }
 
     func clearChosen() { chosen = [] }
 
-    private func show(_ loaded: [LinearIssue], store: AppStore) {
-        issues = loaded
-        running = TicketPickup.running(loaded, in: store)
-        chosen = chosen.filter { id in loaded.contains { $0.identifier == id } && running[id] == nil }
+    private func show(_ loaded: LinearIssues.Scoped, store: AppStore) {
+        issues = loaded.issues
+        hasMore = loaded.hasMore
+        running = TicketPickup.running(loaded.issues, in: store)
+        chosen = chosen.filter { id in loaded.issues.contains { $0.identifier == id } && running[id] == nil }
     }
 
     func toggle(_ issue: LinearIssue) {
@@ -141,7 +193,7 @@ final class PickUpTicketsModel {
         step = .starting
         startErrors = [:]
         error = nil
-        let failures = await TicketPickup.start(tickets, store: store, terminals: terminals)
+        let failures = await TicketPickup.start(tickets, anyones: scope != .assigned, store: store, terminals: terminals)
         Analytics.capture(.agentStarted, ["kind": "linear_pickup", "count": tickets.count - failures.count, "from_phone": false, "from_linear": true])
         tickets.removeAll { failures[$0.id] == nil }
         startErrors = failures
