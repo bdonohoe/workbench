@@ -1,10 +1,12 @@
 import BenchKit
 import SwiftUI
 
-/// Your Linear tickets, filling the main area and laid out the way Linear
+/// Linear tickets, filling the main area and laid out the way Linear
 /// lists them: under their statuses, one line each, with priority, labels
-/// and project. Tick the ones to work on and a bar offers to pick them up;
-/// a ticket that already has an agent takes you to it instead.
+/// and project. A menu by the title chooses whose: yours, the ones nobody
+/// has taken, or a whole team's. Tick the ones to work on and a bar offers
+/// to pick them up; a ticket that already has an agent takes you to it
+/// instead.
 struct TicketsPage: View {
     @Environment(AppStore.self) private var store
     @State private var model: PickUpTicketsModel
@@ -64,6 +66,8 @@ struct TicketsPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Tickets")
                     .font(.ui(size: Theme.TypeScale.page, weight: .semibold))
+                    .fixedSize()
+                if model.isConnected { scopeMenu }
                 Text(subtitle)
                     .font(.ui(size: 13))
                     .foregroundStyle(.secondary)
@@ -95,8 +99,49 @@ struct TicketsPage: View {
     private var subtitle: String {
         guard model.isConnected else { return "Linear" }
         let count = model.issues.count
-        if count == 0 { return "Assigned to you in Linear" }
-        return count == 1 ? "1 assigned to you in Linear" : "\(count) assigned to you in Linear"
+        if count == 0 { return "" }
+        if model.hasMore { return "The \(count) changed most recently" }
+        return count == 1 ? "1 ticket" : "\(count) tickets"
+    }
+
+    /// Whose tickets the list shows: yours, nobody's, or a team's.
+    private var scopeMenu: some View {
+        Menu {
+            ForEach(model.scopes, id: \.id) { scope in
+                // Teams sit under a line of their own.
+                if scope.id == model.scopes.dropFirst(2).first?.id { Divider() }
+                Button {
+                    model.setScope(scope, store: store)
+                } label: {
+                    if scope == model.scope {
+                        Label(scope.title, systemImage: "checkmark")
+                    } else {
+                        Text(scope.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(model.scope.title)
+                    .font(.ui(size: 13, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.ui(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.step != .choose)
+        .help("Choose whose tickets to show")
+        .accessibilityLabel("Showing")
+        .accessibilityValue(model.scope.title)
     }
 
     private var searchField: some View {
@@ -147,8 +192,7 @@ struct TicketsPage: View {
             } else if model.isLoading {
                 TicketsNote(symbol: nil, title: "Asking Linear…", message: "")
             } else {
-                TicketsNote(symbol: "checkmark.circle", title: "Nothing Assigned to You",
-                            message: "Tickets assigned to you in Linear show up here once they're in the backlog, to do or in progress.")
+                TicketsNote(symbol: "checkmark.circle", title: emptyTitle, message: emptyMessage)
             }
         } else if model.shown.isEmpty {
             TicketsNote(symbol: "magnifyingglass", title: "No Matches", message: "Nothing matches “\(model.search)”.")
@@ -162,7 +206,7 @@ struct TicketsPage: View {
                         Section {
                             if !folded.contains(group.id) {
                                 ForEach(group.issues) { issue in
-                                    TicketRow(issue: issue, widest: widest,
+                                    TicketRow(issue: issue, widest: widest, showsAssignee: model.scope != .assigned,
                                               isChosen: model.chosen.contains(issue.identifier),
                                               isRunning: model.running[issue.identifier] != nil,
                                               toggle: { model.toggle(issue) },
@@ -180,6 +224,22 @@ struct TicketsPage: View {
                 .padding(.bottom, 76)
             }
             .disabled(model.step == .matching)
+        }
+    }
+
+    private var emptyTitle: String {
+        switch model.scope {
+        case .assigned: "Nothing Assigned to You"
+        case .unassigned: "Nothing Unassigned"
+        case .team(_, let name): "Nothing Open in \(name)"
+        }
+    }
+
+    private var emptyMessage: String {
+        switch model.scope {
+        case .assigned: "Tickets assigned to you in Linear show up here once they're in the backlog, to do or in progress."
+        case .unassigned: "Tickets nobody has taken in your Linear teams show up here once they're in the backlog, to do or in progress."
+        case .team: "This team's tickets show up here once they're in the backlog, to do or in progress."
         }
     }
 
@@ -297,6 +357,8 @@ private struct TicketRow: View {
     let issue: LinearIssue
     /// The widest ticket name in the list.
     let widest: String
+    /// True in a list that isn't only yours, where who has it matters.
+    var showsAssignee = false
     let isChosen: Bool
     let isRunning: Bool
     let toggle: () -> Void
@@ -367,7 +429,7 @@ private struct TicketRow: View {
             Button("Copy Branch Name") { copy(issue.branchName) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(issue.identifier), \(issue.title), \(issue.summaryLine)"))
+        .accessibilityLabel(Text(verbatim: "\(issue.identifier), \(issue.title), \(issue.summaryLine)\(assigneeWords)"))
         .accessibilityValue(isRunning ? "Agent on it" : isChosen ? "Selected" : "Not selected")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Open in Linear") { NSWorkspace.shared.open(issue.url) }
@@ -403,6 +465,10 @@ private struct TicketRow: View {
             if project, let name = issue.project {
                 LinearPill(text: name, symbol: "hexagon")
             }
+            if showsAssignee, let name = issue.assignee {
+                LinearPill(text: issue.isMine == true ? "You" : name, symbol: "person.fill")
+                    .help(issue.isMine == true ? "Assigned to you" : "Assigned to \(name)")
+            }
             if let updated = issue.updated {
                 Text(updated.formatted(.dateTime.month(.abbreviated).day()))
                     .font(.ui(size: Theme.TypeScale.meta).monospacedDigit())
@@ -412,6 +478,13 @@ private struct TicketRow: View {
             }
         }
         .fixedSize()
+    }
+
+    /// Who has it, for VoiceOver, in a list where that's shown.
+    private var assigneeWords: String {
+        guard showsAssignee else { return "" }
+        if issue.isMine == true { return ", assigned to you" }
+        return issue.assignee.map { ", assigned to \($0)" } ?? ", unassigned"
     }
 
     private func copy(_ text: String) {

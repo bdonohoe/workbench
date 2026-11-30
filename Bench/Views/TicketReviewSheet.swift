@@ -111,6 +111,14 @@ private struct TicketCard: View {
                         .foregroundStyle(ActivityBackground.waiting)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                // Workbench only reads from Linear, so whose it is stays as it was.
+                if ticket.issue.isMine == false {
+                    Text(ticket.issue.assignee.map { "Assigned to \($0) in Linear. Workbench won't reassign it or tell them." }
+                         ?? "Nobody is assigned to this in Linear, and Workbench won't assign it to you.")
+                        .font(.ui(size: 12))
+                        .foregroundStyle(ticket.issue.isSomeoneElses ? AnyShapeStyle(ActivityBackground.waiting) : AnyShapeStyle(.secondary))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     LinearStatusIcon(state: ticket.issue.state, type: ticket.issue.stateType, hex: ticket.issue.stateColor)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
@@ -259,9 +267,11 @@ enum TicketsPagePreview {
             issue("WEB-31", "Pricing page shows the wrong currency", "Backlog", team: "Website", project: "Marketing site", labels: ["Bug"], priority: 1, daysAgo: 9),
             issue("MOB-12", "Pull to refresh on the projects list", "Backlog", team: "Mobile", labels: ["Improvement"], daysAgo: 20),
         ]
-        func sample(_ step: PickUpTicketsModel.Step, connected: Bool = true, chosen: Set<String> = ["ENG-418", "MOB-7"]) -> PickUpTicketsModel {
-            let model = PickUpTicketsModel()
+        func sample(_ step: PickUpTicketsModel.Step, connected: Bool = true, chosen: Set<String> = ["ENG-418", "MOB-7"],
+                    scope: LinearScope = .assigned) -> PickUpTicketsModel {
+            let model = PickUpTicketsModel(scope: scope)
             model.isLoading = false
+            model.teams = [LinearTeam(key: "ENG", name: "Engineering"), LinearTeam(key: "MOB", name: "Mobile")]
             model.isConnected = connected
             model.projects = TaskSplitter.projects(in: store)
             model.issues = connected ? issues : []
@@ -298,6 +308,21 @@ enum TicketsPagePreview {
         draw(TicketsPage(model: sample(.choose, chosen: [])), size: NSSize(width: 620, height: 620), to: "tickets-narrow")
         draw(TicketsPage(model: sample(.matching)), size: page, to: "tickets-matching")
         draw(TicketsPage(model: sample(.choose, connected: false)), size: page, to: "tickets-connect")
+        // A team's list, where each ticket says who has it.
+        let team = sample(.choose, chosen: ["ENG-418"], scope: .team(key: "ENG", name: "Engineering"))
+        let names: [String?] = ["Matt", nil, "Sarah Lee", nil, "Dev Patel", "Matt", nil]
+        team.issues = zip(issues, names + Array(repeating: nil, count: issues.count)).map { issue, name in
+            var issue = issue
+            issue.assignee = name
+            issue.isMine = name == "Matt"
+            return issue
+        }
+        team.hasMore = true
+        team.tickets = [PickupTicket(issue: team.issues[2], projectID: roots.first?.id),
+                        PickupTicket(issue: team.issues[1], projectID: roots.first?.id)]
+        draw(TicketsPage(model: team), size: page, to: "tickets-team")
+        team.step = .review
+        draw(TicketReviewSheet(model: team), size: nil, to: "tickets-team-review")
         draw(TicketReviewSheet(model: sample(.review)), size: nil, to: "tickets-review")
     }
 }
