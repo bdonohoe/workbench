@@ -59,7 +59,8 @@ struct CompanionSnapshots {
                 notifiesPhone: store.notifiesPhone(project.id),
                 claudeAccountID: store.claudeAccountID(for: project.id),
                 uncommittedAdditions: uncommitted?.reduce(0) { $0 + $1.additions },
-                uncommittedDeletions: uncommitted?.reduce(0) { $0 + $1.deletions })
+                uncommittedDeletions: uncommitted?.reduce(0) { $0 + $1.deletions },
+                ticket: project.linear.map { CompanionTicket(identifier: $0.identifier, url: $0.url) })
         }
         return ProjectsSnapshot(projects: projects, selectedProjectID: store.selectedProjectID, groups: groups,
                                 claudeAccounts: claudeAccounts, inactiveAfter: store.sidebarTimes.inactiveAfter)
@@ -330,10 +331,29 @@ struct CompanionSnapshots {
     /// Agent sheet here would: from the branch it would pick (usually
     /// main) unless one was chosen, with the project's saved setup or the
     /// files the sheet would suggest. This Mac's window stays where it is.
-    func newAgent(parentID: UUID, prompt: String, branch: String, base: String?) async throws -> (project: UUID, tab: UUID)? {
+    func newAgent(parentID: UUID, prompt: String, branch: String, base: String?, ticket: String? = nil) async throws -> (project: UUID, tab: UUID)? {
+        if let ticket { return try await newAgent(parentID: parentID, ticket: ticket, more: prompt, branch: branch, base: base) }
         guard let started = try await startAgent(parentID: parentID, prompt: prompt, branch: branch, base: base),
               let tab = started.tab else { return nil }
         return (started.project, tab)
+    }
+
+    /// Starts an agent on one of your Linear tickets, as the New Agent
+    /// sheet does: the ticket is read from Linear and handed to the agent,
+    /// on Linear's branch unless another is given. `more` is anything
+    /// typed besides the ticket.
+    private func newAgent(parentID: UUID, ticket: String, more: String, branch: String, base: String?) async throws -> (project: UUID, tab: UUID)? {
+        guard let parent = store.project(store.rootID(of: parentID)) else { return nil }
+        let prepared = try await LinearAgent.prepare(ticket)
+        var start = base?.trimmingCharacters(in: .whitespaces).nilIfEmpty
+        if start == nil { start = await AgentLauncher.preferredBase(repo: parent.url) }
+        let id = try await LinearAgent.start(prepared, parent: parent, branch: branch.trimmingCharacters(in: .whitespaces),
+                                             base: start, prompt: LinearTask.prompt(for: prepared.issue, adding: more),
+                                             select: false, store: store, terminals: terminals)
+        TicketPickup.remember(prepared.issue, projectID: parent.id)
+        Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": true, "from_linear": true])
+        guard let tab = store.project(id)?.tabs.first(where: { $0.kind == .agent })?.id else { return nil }
+        return (id, tab)
     }
 
     /// The same, telling apart a project that's gone (nil) from an agent

@@ -164,7 +164,7 @@ final class CompanionServer {
     /// picking up Linear tickets while Linear is connected here, so a
     /// phone doesn't offer it on a Mac that can't.
     static var offered: [String] {
-        features + (LinearAccount.shared.isConnected ? [CompanionFeature.linearTickets] : [])
+        features + (LinearAccount.shared.isConnected ? [CompanionFeature.linearTickets, CompanionFeature.linearScopes] : [])
     }
 
     /// What this Mac offers beyond the protocol version.
@@ -826,12 +826,14 @@ final class CompanionServer {
             guard client.isAuthorized, ClaudeAccounts.shared.profiles.contains(where: { $0.id == accountID }) else { return }
             snapshots.store.setClaudeAccount(accountID, for: id)
             tick()
-        case .newAgent(let parentID, let prompt, let branch, let base):
+        case .newAgent(let parentID, let prompt, let branch, let base, let ticket):
             guard client.isAuthorized else { return }
+            // A ticket only counts as one while Linear is connected here.
+            let ticket = LinearAccount.shared.isConnected ? ticket.flatMap(LinearIssue.identifier(from:)) : nil
             Task { [weak self, weak client] in
                 guard let self else { return }
                 do {
-                    guard let started = try await snapshots.newAgent(parentID: parentID, prompt: prompt, branch: branch, base: base) else {
+                    guard let started = try await snapshots.newAgent(parentID: parentID, prompt: prompt, branch: branch, base: base, ticket: ticket) else {
                         if let client { send(.problem("Couldn't start the agent. Is the project still in Workbench?"), to: client) }
                         return
                     }
@@ -896,27 +898,28 @@ final class CompanionServer {
         case .refreshChanges(let projectID):
             guard client.isAuthorized, client.features.contains(CompanionFeature.branchControls) else { return }
             snapshots.refreshNow(projectID: projectID)
-        case .linearTickets:
+        case .linearTickets(let scope):
             guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
             Task { [weak self, weak client] in
                 guard let store = self?.snapshots.store else { return }
-                let list = await TicketPickup.list(store: store)
+                let list = await TicketPickup.list(scope ?? .assigned, store: store)
                 if let self, let client { send(.linearTickets(list), to: client) }
             }
-        case .matchTickets(let identifiers):
+        case .matchTickets(let identifiers, let scope):
             guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
             // Only real identifiers, and no more than a screenful.
             let wanted = Array(Set(identifiers.compactMap(LinearIssue.identifier(from:))).prefix(50))
             Task { [weak self, weak client] in
                 guard let store = self?.snapshots.store else { return }
-                let result = await TicketPickup.match(identifiers: wanted, store: store)
+                let result = await TicketPickup.match(identifiers: wanted, scope: scope ?? .assigned, store: store)
                 if let self, let client { send(.ticketsMatched(result), to: client) }
             }
-        case .startTickets(let tickets):
+        case .startTickets(let tickets, let scope):
             guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
             Task { [weak self, weak client] in
                 guard let self else { return }
-                let failures = await TicketPickup.start(Array(tickets.prefix(50)), store: snapshots.store, terminals: snapshots.terminals)
+                let failures = await TicketPickup.start(Array(tickets.prefix(50)), anyones: (scope ?? .assigned) != .assigned,
+                                                        store: snapshots.store, terminals: snapshots.terminals)
                 Analytics.capture(.agentStarted, ["kind": "linear_pickup", "count": tickets.count - failures.count, "from_phone": true, "from_linear": true])
                 if let client { send(.ticketsStarted(failures: failures), to: client) }
                 tick()

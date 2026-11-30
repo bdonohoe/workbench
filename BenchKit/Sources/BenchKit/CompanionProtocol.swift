@@ -526,6 +526,9 @@ public struct CompanionProject: Codable, Sendable, Hashable, Identifiable {
     /// and from older Macs.
     public var uncommittedAdditions: Int?
     public var uncommittedDeletions: Int?
+    /// The Linear ticket an agent was started from. Nil otherwise, and
+    /// from older Macs.
+    public var ticket: CompanionTicket?
 
     public var isWorktree: Bool { parentID != nil }
 
@@ -537,7 +540,8 @@ public struct CompanionProject: Codable, Sendable, Hashable, Identifiable {
                 shortcuts: [CompanionShortcut]? = nil, isGit: Bool? = nil,
                 hasCustomName: Bool? = nil, hasCustomIcon: Bool? = nil, hasHiddenWorktrees: Bool? = nil,
                 notifiesPhone: Bool? = nil, claudeAccountID: UUID? = nil,
-                uncommittedAdditions: Int? = nil, uncommittedDeletions: Int? = nil) {
+                uncommittedAdditions: Int? = nil, uncommittedDeletions: Int? = nil, ticket: CompanionTicket? = nil) {
+        self.ticket = ticket
         self.uncommittedAdditions = uncommittedAdditions
         self.uncommittedDeletions = uncommittedDeletions
         self.isGit = isGit
@@ -723,7 +727,10 @@ public enum ClientMessage: Codable, Sendable {
     /// Start an agent on its own branch and worktree. An empty branch name
     /// means suggest one from the prompt; an empty base means the branch
     /// the Mac's own New Agent sheet would pick (usually main).
-    case newAgent(parentID: UUID, prompt: String, branch: String, base: String?)
+    /// `ticket` names one of your Linear tickets to start from: the Mac
+    /// reads it, hands it to the agent, and uses Linear's branch when
+    /// `branch` is empty. Only to a Mac that offers the linearScopes feature.
+    case newAgent(parentID: UUID, prompt: String, branch: String, base: String?, ticket: String? = nil)
     /// Put the top-level projects in this order; worktrees stay under their project.
     case reorderProjects(ids: [UUID])
     /// The features from the Mac's welcome that this client uses. Only
@@ -766,16 +773,19 @@ public enum ClientMessage: Codable, Sendable {
     /// sendTasks feature.
     case startTasks([DraftTask])
     /// The Linear tickets assigned to whoever connected Linear on the
-    /// Mac. Needs the linearTickets feature.
-    case linearTickets
+    /// Mac. Needs the linearTickets feature. A `scope` asks for another
+    /// list (nobody's, or a whole team's), from a Mac that offers the
+    /// linearScopes feature; older Macs answer with your own whatever it says.
+    case linearTickets(scope: LinearScope? = nil)
     /// Work out which project each of these tickets belongs to, by
     /// identifier, without starting anything. Needs the linearTickets
-    /// feature.
-    case matchTickets([String])
+    /// feature. `scope` is the list they were picked from, nil for your own.
+    case matchTickets([String], scope: LinearScope? = nil)
     /// Start an agent for each ticket, as checked on the phone. The Mac
     /// reads each ticket from Linear again itself. Needs the linearTickets
-    /// feature.
-    case startTickets([PickupTicket])
+    /// feature. Tickets from a `scope` other than your own may be nobody's
+    /// or a teammate's.
+    case startTickets([PickupTicket], scope: LinearScope? = nil)
     /// Compare a project's changes against this branch, or nil for the
     /// default branch. Needs the branchControls feature.
     case setBaseRef(projectID: UUID, ref: String?)

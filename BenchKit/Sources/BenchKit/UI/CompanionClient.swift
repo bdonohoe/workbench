@@ -810,9 +810,11 @@ public final class CompanionClient {
     }
 
     /// A nil `base` lets the Mac pick, as its own New Agent sheet would.
-    public func newAgent(parentID: UUID, prompt: String, branch: String, base: String? = nil) {
+    /// `ticket` is one of your Linear tickets to start from, by identifier,
+    /// for a Mac where `canScopeTickets` is true.
+    public func newAgent(parentID: UUID, prompt: String, branch: String, base: String? = nil, ticket: String? = nil) {
         lastProblem = nil
-        send(.newAgent(parentID: parentID, prompt: prompt, branch: branch, base: base))
+        send(.newAgent(parentID: parentID, prompt: prompt, branch: branch, base: base, ticket: canScopeTickets ? ticket : nil))
     }
 
     public func clearStarted() {
@@ -843,25 +845,35 @@ public final class CompanionClient {
 
     /// Asks the Mac for your Linear tickets. The answer lands in
     /// `linearTickets`.
-    public func loadLinearTickets() {
+    public func loadLinearTickets(scope: LinearScope = .assigned) {
         lastProblem = nil
-        send(.linearTickets)
+        send(.linearTickets(scope: sendable(scope)))
+    }
+
+    /// True when the Mac lists tickets that aren't only yours, and starts
+    /// a single agent from a ticket.
+    public var canScopeTickets: Bool { canPickUpTickets && macFeatures.contains(CompanionFeature.linearScopes) }
+
+    /// A scope as it's sent: nil for your own tickets, and to a Mac that
+    /// knows no other list.
+    private func sendable(_ scope: LinearScope) -> LinearScope? {
+        canScopeTickets && scope != .assigned ? scope : nil
     }
 
     /// Asks the Mac which project each ticket belongs to. The answer
-    /// lands in `ticketMatch`.
-    public func matchTickets(_ identifiers: [String]) {
+    /// lands in `ticketMatch`. `scope` is the list they were picked from.
+    public func matchTickets(_ identifiers: [String], scope: LinearScope = .assigned) {
         lastProblem = nil
         ticketMatch = nil
-        send(.matchTickets(identifiers))
+        send(.matchTickets(identifiers, scope: sendable(scope)))
     }
 
     /// Asks the Mac to start an agent for each ticket. The answer lands in
     /// `ticketStartFailures`.
-    public func startTickets(_ tickets: [PickupTicket]) {
+    public func startTickets(_ tickets: [PickupTicket], scope: LinearScope = .assigned) {
         lastProblem = nil
         ticketStartFailures = nil
-        send(.startTickets(tickets))
+        send(.startTickets(tickets, scope: sendable(scope)))
     }
 
     /// Forgets the last list, match and start, when the screen closes.

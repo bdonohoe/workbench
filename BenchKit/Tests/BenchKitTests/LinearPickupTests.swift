@@ -220,12 +220,64 @@ struct LinearCompanionTests {
     }
 
     @Test func thePhonesRequestsSurviveTheTrip() throws {
-        guard case .linearTickets = try roundTrip(ClientMessage.linearTickets) else { Issue.record("not linearTickets"); return }
-        guard case .matchTickets(let ids) = try roundTrip(ClientMessage.matchTickets(["ENG-412", "MOB-7"])) else { Issue.record("not matchTickets"); return }
+        guard case .linearTickets(let scope) = try roundTrip(ClientMessage.linearTickets()) else { Issue.record("not linearTickets"); return }
+        #expect(scope == nil)
+        guard case .matchTickets(let ids, _) = try roundTrip(ClientMessage.matchTickets(["ENG-412", "MOB-7"])) else { Issue.record("not matchTickets"); return }
         #expect(ids == ["ENG-412", "MOB-7"])
         let card = PickupTicket(issue: issue, projectID: UUID(), more: "Tests first.")
-        guard case .startTickets(let cards) = try roundTrip(ClientMessage.startTickets([card])) else { Issue.record("not startTickets"); return }
+        guard case .startTickets(let cards, _) = try roundTrip(ClientMessage.startTickets([card])) else { Issue.record("not startTickets"); return }
         #expect(cards == [card])
+    }
+
+    @Test func aScopeGoesWithEachRequest() throws {
+        let team = LinearScope.team(key: "ENG", name: "Engineering")
+        guard case .linearTickets(let listed) = try roundTrip(ClientMessage.linearTickets(scope: .unassigned)) else { Issue.record("not linearTickets"); return }
+        #expect(listed == .unassigned)
+        guard case .matchTickets(_, let matched) = try roundTrip(ClientMessage.matchTickets(["ENG-412"], scope: team)) else { Issue.record("not matchTickets"); return }
+        #expect(matched == team)
+        guard case .startTickets(_, let started) = try roundTrip(ClientMessage.startTickets([], scope: team)) else { Issue.record("not startTickets"); return }
+        #expect(started == team)
+    }
+
+    /// What phones before scopes send still reads, as your own tickets.
+    @Test func olderPhonesRequestsStillRead() throws {
+        func read(_ json: String) throws -> ClientMessage { try CompanionCoding.decoder.decode(ClientMessage.self, from: Data(json.utf8)) }
+        guard case .linearTickets(let scope) = try read(#"{"linearTickets":{}}"#) else { Issue.record("not linearTickets"); return }
+        #expect(scope == nil)
+        guard case .matchTickets(let ids, let matched) = try read(#"{"matchTickets":{"_0":["ENG-412"]}}"#) else { Issue.record("not matchTickets"); return }
+        #expect(ids == ["ENG-412"] && matched == nil)
+        guard case .startTickets(let cards, let started) = try read(#"{"startTickets":{"_0":[]}}"#) else { Issue.record("not startTickets"); return }
+        #expect(cards.isEmpty && started == nil)
+        let parent = UUID()
+        guard case .newAgent(let id, let prompt, _, let base, let ticket) =
+            try read(#"{"newAgent":{"parentID":"\#(parent.uuidString)","prompt":"Fix it","branch":""}}"#) else { Issue.record("not newAgent"); return }
+        #expect(id == parent && prompt == "Fix it" && base == nil && ticket == nil)
+    }
+
+    @Test func aNewAgentCanNameItsTicket() throws {
+        let message = ClientMessage.newAgent(parentID: UUID(), prompt: "", branch: "", base: nil, ticket: "ENG-412")
+        guard case .newAgent(_, _, _, _, let ticket) = try roundTrip(message) else { Issue.record("not newAgent"); return }
+        #expect(ticket == "ENG-412")
+    }
+
+    @Test func aProjectCarriesItsTicket() throws {
+        let ticket = CompanionTicket(identifier: "ENG-412", url: issue.url)
+        let project = CompanionProject(id: UUID(), name: "eng-412", repoName: "acme", path: "/tmp/acme", activity: .idle, ticket: ticket)
+        #expect(try roundTrip(project).ticket == ticket)
+        // An older Mac says nothing about it.
+        let plain = try CompanionCoding.encoder.encode(CompanionProject(id: UUID(), name: "a", repoName: "a", path: "/a", activity: .idle))
+        #expect(try CompanionCoding.decoder.decode(CompanionProject.self, from: plain).ticket == nil)
+    }
+
+    @Test func aListSaysWhoseTicketsItHolds() throws {
+        let teams = [LinearTeam(key: "ENG", name: "Engineering"), LinearTeam(key: "MOB", name: "Mobile")]
+        let list = LinearTicketList(issues: [issue], scope: .unassigned, teams: teams, hasMore: true)
+        guard case .linearTickets(let back) = try roundTrip(ServerMessage.linearTickets(list)) else { Issue.record("not linearTickets"); return }
+        #expect(back.scope == .unassigned && back.teams == teams && back.hasMore == true)
+        #expect(LinearTicketList.scopes(teams: teams, showing: .assigned).map(\.id) == ["assigned", "unassigned", "team:ENG", "team:MOB"])
+        // A team you've since left stays while it's the one showing.
+        let gone = LinearScope.team(key: "OLD", name: "Old")
+        #expect(LinearTicketList.scopes(teams: teams, showing: gone).last == gone)
     }
 
     @Test func theMacsAnswersSurviveTheTrip() throws {
