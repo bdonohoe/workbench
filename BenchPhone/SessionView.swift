@@ -781,7 +781,8 @@ private struct SessionHeader: View {
     /// name is its branch) the repo and its pull request.
     private var place: String? {
         if project.isWorktree {
-            return [project.repoName, project.pullRequest.map { "#\($0.number)" }].compactMap { $0 }.joined(separator: " · ")
+            return [project.ticket?.identifier, project.repoName, project.pullRequest.map { "#\($0.number)" }]
+                .compactMap { $0 }.joined(separator: " · ")
         }
         return project.branch
     }
@@ -1153,6 +1154,7 @@ private struct ProjectMenuButton: View {
             canListArtifacts: client.canListArtifacts,
             artifactCount: artifacts?.count,
             branchLine: branchLine,
+            ticket: project?.ticket,
             shortcuts: client.canRunShortcuts ? (project?.shortcuts ?? []) : [],
             canManageAgents: client.canManageAgents,
             isRemovableAgent: project?.isWorktree == true && project?.isExternalWorktree != true,
@@ -1223,6 +1225,8 @@ private struct ProjectMenuModel: Equatable {
     var canListArtifacts: Bool
     var artifactCount: Int?
     var branchLine: String?
+    /// The Linear ticket the agent was started from.
+    var ticket: CompanionTicket?
     var shortcuts: [CompanionShortcut]
     var canManageAgents: Bool
     var isRemovableAgent: Bool
@@ -1276,6 +1280,11 @@ private struct ProjectMenuList: View, Equatable {
                 }
                 NavigationLink(value: PastSessionsRoute(projectID: projectID)) {
                     Label("Past Sessions", systemImage: "clock.arrow.circlepath")
+                }
+                if let ticket = model.ticket {
+                    Link(destination: ticket.url) {
+                        Label("Open \(ticket.identifier) in Linear", systemImage: "ticket")
+                    }
                 }
             }
             if !model.shortcuts.isEmpty {

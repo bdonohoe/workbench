@@ -1024,8 +1024,9 @@ private struct SessionRowView: View {
                     ChecklistStepsBar(items: items, activity: session.activity)
                         .padding(.top, 4)
                 }
-                if project.pullRequest != nil || uncommitted != nil {
+                if project.ticket != nil || project.pullRequest != nil || uncommitted != nil {
                     HStack(spacing: 8) {
+                        if let ticket = project.ticket { TicketChip(ticket: ticket) }
                         if let pr = project.pullRequest { PullRequestChip(pr: pr) }
                         if let uncommitted { uncommitted }
                     }
@@ -1384,6 +1385,28 @@ private struct UncommittedCounts: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Uncommitted: \(additions) added, \(deletions) removed")
+    }
+}
+
+/// The Linear ticket an agent was started from, in a small capsule.
+private struct TicketChip: View {
+    let ticket: CompanionTicket
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "ticket")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(PhoneTheme.inkMuted)
+            Text(verbatim: ticket.identifier)
+                .font(.caption.weight(.medium).monospacedDigit())
+                .foregroundStyle(PhoneTheme.ink.opacity(0.85))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(PhoneTheme.inkMuted.opacity(0.14), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "Linear ticket \(ticket.identifier)"))
     }
 }
 
