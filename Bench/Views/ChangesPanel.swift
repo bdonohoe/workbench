@@ -150,8 +150,8 @@ struct ChangesList<FileMenu: View>: View {
     /// The Claude action buttons under the branch: Commit, Push, Open PR,
     /// and any you added. Shown when `runAction` is set.
     var actions: [ClaudeAction] = []
-    /// The pull request already open for this branch, which turns Open PR
-    /// into a link to it.
+    /// The pull request for this branch. It gets its own row under Remote,
+    /// a link to it on GitHub, and takes Open PR's place.
     var pullRequest: PullRequestInfo?
     /// Merge is waiting for this pull request's checks to pass.
     var isWaitingToMerge = false
@@ -319,6 +319,58 @@ struct ChangesList<FileMenu: View>: View {
                 }
                 .help(snapshot.upstream.map { "Tracking \($0)" } ?? "This branch has no upstream yet")
             }
+            if let pr = pullRequest {
+                GridRow {
+                    RowLabel("PR")
+                    Button { NSWorkspace.shared.open(pr.url) } label: {
+                        HStack(spacing: 3) {
+                            Text(verbatim: "#\(pr.number)").fontWeight(.medium)
+                            Image(systemName: "arrow.up.right").font(.ui(size: 8, weight: .semibold))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.link)
+                    .accessibilityLabel("Open pull request \(pr.number) on GitHub")
+                    pullRequestStatus(pr)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .help("#\(pr.number) \(pr.title). Click the number to open it on GitHub.")
+            }
+        }
+    }
+
+    /// "2 of 3 checks passed", "checks failing", "merged": where the pull
+    /// request stands, with the same mark the sidebar uses.
+    private func pullRequestStatus(_ pr: PullRequestInfo) -> some View {
+        let text: String
+        var symbol: (name: String, color: Color)?
+        switch pr.state {
+        case .merged:
+            text = "merged"
+            symbol = ("checkmark.circle.fill", .purple)
+        case .closed:
+            text = "closed"
+        case .open, .draft:
+            let prefix = pr.state == .draft ? "draft, " : ""
+            symbol = PullRequestDisplay.checksSymbol(pr.checks)
+            switch pr.checks {
+            case .none: text = pr.state == .draft ? "draft" : "open"
+            case .pending:
+                text = prefix + (pr.totalCount > 0 ? "\(pr.passedCount) of \(pr.totalCount) checks passed" : "checks running")
+            case .passing: text = prefix + "checks passed"
+            case .failing: text = prefix + "checks failing"
+            }
+        }
+        return HStack(spacing: 4) {
+            if let symbol {
+                Image(systemName: symbol.name)
+                    .font(.ui(size: 9, weight: .semibold))
+                    .foregroundStyle(symbol.color)
+            }
+            Text(text)
+                .foregroundStyle(pr.checks == .failing && pr.state != .merged && pr.state != .closed
+                                 ? AnyShapeStyle(Theme.Status.failed) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
         }
     }
 
@@ -384,8 +436,8 @@ struct ChangesList<FileMenu: View>: View {
 
     /// The Claude actions as items for the actions row. Commit greys out on
     /// a clean tree and Push when everything's pushed. Open PR hides on the
-    /// base branch and becomes a link to the pull request once there is
-    /// one. Merge shows only for an open pull request, and follows its checks.
+    /// base branch and once there is a pull request, which the PR row
+    /// links to. Merge shows only for an open pull request, and follows its checks.
     private func actionItems(run: @escaping (String) -> String?) -> [ActionItem] {
         actions.compactMap { action in
             let prompt = action.filledPrompt(branch: snapshot.branch, base: shortBase, pullRequest: pullRequest?.number)
@@ -394,11 +446,8 @@ struct ChangesList<FileMenu: View>: View {
             case .merge:
                 guard let pr = pullRequest, pr.state == .open || pr.state == .draft else { return nil }
                 return mergeItem(action, id: id, pr: pr, prompt: prompt, run: run)
-            case .pullRequest where pullRequest != nil:
-                let pr = pullRequest!
-                return ActionItem(id: id, title: pr.state == .merged ? "PR Merged" : "View PR", symbol: action.symbol,
-                                  help: "#\(pr.number) \(pr.title)") { NSWorkspace.shared.open(pr.url) }
-            case .pullRequest where snapshot.branch == nil || snapshot.branch == shortBase:
+            // Once there's a pull request, the PR row above links to it.
+            case .pullRequest where pullRequest != nil || snapshot.branch == nil || snapshot.branch == shortBase:
                 return nil
             default:
                 return ActionItem(id: id, title: action.name, symbol: action.symbol, help: "Asks the agent: \(prompt)",
