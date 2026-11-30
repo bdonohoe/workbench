@@ -54,6 +54,10 @@ struct AppActions {
             store.showsTickets = false
             return
         }
+        if store.showsUsage {
+            store.showsUsage = false
+            return
+        }
         guard store.selectedRemote == nil, let project = store.selectedProject else { return }
         if store.showsStartPage(project) {
             store.closeStartPage(project.id)

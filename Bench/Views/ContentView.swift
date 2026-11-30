@@ -94,7 +94,7 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(2))
                 for section in SettingsSection.allCases {
                     store.settingsSection = section
-                    try? await Task.sleep(for: .seconds(section == .usage ? 25 : 1.5))
+                    try? await Task.sleep(for: .seconds(1.5))
                     guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                     view.cacheDisplay(in: view.bounds, to: rep)
@@ -257,7 +257,7 @@ struct ContentView: View {
                 if ProcessInfo.processInfo.environment["BENCH_FEEDBACK_OPEN"] != nil {
                     openWindow(id: "feedback")
                 }
-                // BENCH_OPEN_SECTION=usage (or any Settings section) opens it at launch.
+                // BENCH_OPEN_SECTION=<a Settings section> opens it at launch.
                 if let section = ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"].flatMap(SettingsSection.init(rawValue:)) {
                     store.settingsSection = section
                 }
@@ -346,6 +346,13 @@ struct ContentView: View {
                 VStack(spacing: 0) {
                     PlainMainBand()
                     TicketsPage()
+                }
+                .background(TerminalTheme.shared.canvas)
+                .ignoresSafeArea(.container, edges: .top)
+            } else if store.showsUsage {
+                VStack(spacing: 0) {
+                    PlainMainBand()
+                    UsageView()
                 }
                 .background(TerminalTheme.shared.canvas)
                 .ignoresSafeArea(.container, edges: .top)

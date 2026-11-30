@@ -17,6 +17,7 @@ final class AppStore {
             // Picking a project (click, ⌘1–9, a notification) leaves the Overview.
             showsOverview = false
             showsTickets = false
+            showsUsage = false
             settingsSection = nil
             selectedRemote = nil
             sidebarHost = nil
@@ -41,6 +42,7 @@ final class AppStore {
             if selectedRemote != nil {
                 showsOverview = false
                 showsTickets = false
+                showsUsage = false
                 settingsSection = nil
             }
         }
@@ -114,6 +116,7 @@ final class AppStore {
             if showsOverview {
                 settingsSection = nil
                 showsTickets = false
+                showsUsage = false
             }
         }
     }
@@ -122,6 +125,7 @@ final class AppStore {
         didSet {
             if showsTickets {
                 showsOverview = false
+                showsUsage = false
                 settingsSection = nil
             }
         }
@@ -150,6 +154,7 @@ final class AppStore {
             if settingsSection != nil {
                 showsOverview = false
                 showsTickets = false
+                showsUsage = false
             }
         }
     }
@@ -162,15 +167,29 @@ final class AppStore {
         nil
         #endif
     }
-    /// True while Settings is open on Usage, with token use and API-price
-    /// estimates.
-    var showsUsage: Bool {
-        get { settingsSection == .usage }
-        set { settingsSection = newValue ? .usage : (settingsSection == .usage ? nil : settingsSection) }
+    /// True while Usage fills the main area, with token use and API-price
+    /// estimates. A page of its own, like the Overview, not part of
+    /// Settings.
+    var showsUsage = AppStore.opensOnUsage {
+        didSet {
+            if showsUsage {
+                showsOverview = false
+                showsTickets = false
+                settingsSection = nil
+            }
+        }
     }
-    /// True while a page that isn't a project (Overview, Tickets or
+    /// BENCH_OPEN_USAGE=1 opens on Usage, for checking layouts.
+    private static var opensOnUsage: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["BENCH_OPEN_USAGE"] != nil
+        #else
+        false
+        #endif
+    }
+    /// True while a page that isn't a project (Overview, Tickets, Usage or
     /// Settings) is showing.
-    var showsPage: Bool { showsOverview || showsTickets || settingsSection != nil }
+    var showsPage: Bool { showsOverview || showsTickets || showsUsage || settingsSection != nil }
     /// True while the selected project's Past Sessions popover is open.
     var showsHistory = false
     /// The file a review tab was last asked to scroll to. Not saved.
