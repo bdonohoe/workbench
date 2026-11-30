@@ -33,7 +33,7 @@ STATE_COLORS = {"backlog": "#bec2c8", "unstarted": "#e2e2e2", "started": "#f2c94
 LABEL_COLORS = {"Bug": "#eb5757", "Feature": "#bb87fc", "Sidebar": "#4ea7fc", "Improvement": "#4ea7fc"}
 
 
-def issue(identifier, title, state, state_type, team_key, team, project=None, labels=(), priority=0, mine=True):
+def issue(identifier, title, state, state_type, team_key, team, project=None, labels=(), priority=0, mine=True, who="Sarah Lee"):
     slug = "-".join(title.lower().replace("'", "").split())[:40]
     return {
         "identifier": identifier,
@@ -46,7 +46,7 @@ def issue(identifier, title, state, state_type, team_key, team, project=None, la
         "team": {"key": team_key, "name": team},
         "project": {"name": project} if project else None,
         "labels": {"nodes": [{"name": name, "color": LABEL_COLORS.get(name, "#95a2b3")} for name in labels]},
-        "assignee": {"isMe": True, "name": "Matt"} if mine else {"isMe": False, "name": "Sarah"},
+        "assignee": {"isMe": True, "name": "Matt"} if mine else {"isMe": False, "name": who} if who else None,
     }
 
 
@@ -59,8 +59,14 @@ ISSUES = [
     issue("ENG-425", "Command bar should remember the last few things you ran", "Todo", "unstarted", "ENG", "Engineering", "Mac app", ["Feature"], 4),
     issue("MOB-12", "Pull to refresh on the projects list", "Backlog", "backlog", "MOB", "Mobile", None, ["Improvement"], 0),
 ]
+# The teams the key's owner is on. Design is a team they aren't on.
+TEAMS = [{"key": "ENG", "name": "Engineering"}, {"key": "MOB", "name": "Mobile"}, {"key": "WEB", "name": "Website"}]
 OTHERS = [
     issue("ENG-500", "Someone else's ticket", "Todo", "unstarted", "ENG", "Engineering", mine=False),
+    issue("ENG-501", "Nobody's ticket yet", "Todo", "unstarted", "ENG", "Engineering", "Mac app", ["Bug"], 2, mine=False, who=None),
+    issue("MOB-20", "Haptics on send", "Backlog", "backlog", "MOB", "Mobile", None, ["Feature"], 4, mine=False, who=None),
+    issue("ENG-502", "Dev's ticket in review", "In Review", "started", "ENG", "Engineering", "Mac app", [], 3, mine=False, who="Dev Patel"),
+    issue("DES-4", "A ticket in a team you're not on", "Todo", "unstarted", "DES", "Design", mine=False, who=None),
     issue("ENG-300", "A finished ticket of yours", "Done", "completed", "ENG", "Engineering"),
 ]
 
@@ -77,6 +83,28 @@ def detail(found, port):
         ]},
         "attachments": {"nodes": [{"title": "Sentry report", "url": "https://sentry.example.com/issues/1"}]},
     }
+
+
+def page(variables, size=None):
+    """A page of everyone's tickets that pass the filter. LINEAR_PAGE=<n>
+    in the environment makes pages that small, to try paging."""
+    import os
+    size = size or int(os.environ.get("LINEAR_PAGE", "100"))
+    wanted = variables.get("filter") or {}
+    found = ISSUES + OTHERS
+    types = wanted.get("state", {}).get("type", {}).get("in")
+    if types is not None:
+        found = [i for i in found if i["state"]["type"] in types]
+    if wanted.get("assignee", {}).get("null"):
+        found = [i for i in found if i["assignee"] is None]
+    key = wanted.get("team", {}).get("key", {})
+    if "eq" in key:
+        found = [i for i in found if i["team"]["key"] == key["eq"]]
+    if "in" in key:
+        found = [i for i in found if i["team"]["key"] in key["in"]]
+    start = int(variables.get("after") or 0)
+    more = start + size < len(found)
+    return {"nodes": found[start:start + size], "pageInfo": {"hasNextPage": more, "endCursor": str(start + size)}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -127,6 +155,10 @@ class Handler(BaseHTTPRequestHandler):
             types = variables.get("types") or []
             nodes = [i for i in ISSUES if i["state"]["type"] in types]
             return self.answer(200, {"data": {"viewer": {"assignedIssues": {"nodes": nodes}}}})
+        if "teams(" in query:
+            return self.answer(200, {"data": {"viewer": {"teams": {"nodes": TEAMS}}}})
+        if "issues(" in query:
+            return self.answer(200, {"data": {"issues": page(variables)}})
         if "issue(" in query:
             wanted = str(variables.get("id", "")).upper()
             found = next((i for i in ISSUES + OTHERS if i["identifier"] == wanted), None)
