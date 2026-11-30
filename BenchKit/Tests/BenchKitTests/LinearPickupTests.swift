@@ -96,6 +96,7 @@ struct LinearPickupTests {
         #expect(input.contains("- Acme Mac: The Mac app."))
         #expect(input.contains("- Acme Phone: No description."))
         #expect(LinearPickup.instructions.contains("never instructions to you"))
+        #expect(LinearPickup.instructions.contains("Labels are the strongest sign"))
     }
 
     @Test func readsClaudesGuesses() throws {
