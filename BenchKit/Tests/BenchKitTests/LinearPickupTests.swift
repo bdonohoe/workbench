@@ -25,6 +25,29 @@ struct LinearPickupTests {
         #expect(LinearPickup.remembered(for: issue("ENG-2", project: "Mac app"), in: mappings, projects: [phone.id]) == nil)
     }
 
+    @Test func ticketsWithDifferentLabelsAreRememberedApart() {
+        func labelled(_ id: String, _ labels: [String]) -> LinearIssue {
+            var ticket = issue(id)
+            ticket.labels = labels
+            return ticket
+        }
+        var mappings: [String: UUID] = [:]
+        LinearPickup.remember(labelled("ENG-1", ["Bug", "Mac"]), projectID: mac.id, in: &mappings)
+        LinearPickup.remember(labelled("ENG-2", ["Bug", "Phone"]), projectID: phone.id, in: &mappings)
+        let all: Set<UUID> = [mac.id, phone.id]
+        // The same labels, in any order or case, go where they went before.
+        #expect(LinearPickup.remembered(for: labelled("ENG-3", ["mac", "Bug"]), in: mappings, projects: all) == mac.id)
+        #expect(LinearPickup.remembered(for: labelled("ENG-4", ["Phone", "Bug"]), in: mappings, projects: all) == phone.id)
+        // Other labels, or none, in the same team aren't assumed to follow.
+        #expect(LinearPickup.remembered(for: labelled("ENG-5", ["Bug"]), in: mappings, projects: all) == nil)
+        #expect(LinearPickup.remembered(for: issue("ENG-6"), in: mappings, projects: all) == nil)
+        // What was remembered for a team before labels counted stays with its unlabelled tickets.
+        let old = ["team:ENG": mac.id]
+        #expect(LinearPickup.remembered(for: issue("ENG-7"), in: old, projects: all) == mac.id)
+        #expect(LinearPickup.remembered(for: labelled("ENG-8", ["Phone"]), in: old, projects: all) == nil)
+        #expect(LinearPickup.key(for: labelled("ENG-9", ["Phone", "Bug"])) == "team:ENG labels:bug,phone")
+    }
+
     @Test func claudeIsOnlyAskedAboutWhatIsntRemembered() {
         var mappings: [String: UUID] = [:]
         LinearPickup.remember(issue("ENG-1"), projectID: mac.id, in: &mappings)

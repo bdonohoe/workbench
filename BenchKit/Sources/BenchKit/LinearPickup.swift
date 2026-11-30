@@ -30,12 +30,18 @@ public enum LinearPickup {
     // MARK: Remembered projects
 
     /// What a ticket's project is remembered under: its Linear project
-    /// when it has one, else its team. A team can span several
+    /// when it has one, else its team, with its labels. A team can span several
     /// repositories, so a ticket in a Linear project never falls back to
     /// what its team's other tickets were matched to.
+    ///
+    /// Its labels are part of it too. A label often names the app a
+    /// ticket is for, so tickets with different labels are remembered
+    /// apart, and one ticket never decides where a whole team's go.
     public static func key(for issue: LinearIssue) -> String {
-        if let project = issue.project, !project.isEmpty { return "project:\(issue.teamKey)/\(project)" }
-        return "team:\(issue.teamKey)"
+        var key = "team:\(issue.teamKey)"
+        if let project = issue.project, !project.isEmpty { key = "project:\(issue.teamKey)/\(project)" }
+        let labels = Set(issue.labels.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        return labels.isEmpty ? key : key + " labels:" + labels.sorted().joined(separator: ",")
     }
 
     /// The project tickets like this one went to before, if it's still around.
