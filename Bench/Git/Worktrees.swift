@@ -62,7 +62,7 @@ nonisolated enum Worktrees {
         // Don't quietly recreate a folder that's gone, like one on a drive
         // that isn't plugged in.
         if let chosenFolder, !FileManager.default.fileExists(atPath: chosenFolder.path) {
-            throw Failure(message: "The folder for new worktrees, \(chosenFolder.path), isn't there. Choose another in Settings > General.")
+            throw Failure(message: "The folder for new worktrees, \(chosenFolder.path), isn't there. Choose another in Settings > Agents.")
         }
         let folder = folder(forRepo: repo, branch: branch)
         if FileManager.default.fileExists(atPath: folder.path) {

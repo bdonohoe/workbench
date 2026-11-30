@@ -14,7 +14,7 @@ import Foundation
 /// tab starts again with Claude resuming its conversation, rather than
 /// closing.
 ///
-/// Off unless turned on as Keep Working in Settings › General, which sets
+/// Off unless turned on as Keep Working in Settings › Agents, which sets
 /// `keepsClaudeSessionsAlive`.
 enum SessionKeeper {
     static let enabledKey = "keepsClaudeSessionsAlive"

@@ -184,7 +184,7 @@ struct TicketsPage: View {
         if !model.isConnected {
             TicketsNote(symbol: "ticket", title: "Connect Linear",
                         message: "See the tickets assigned to you here and start agents on them. It takes a personal API key with Read access.",
-                        actionTitle: "Open Settings") { store.settingsSection = .accounts }
+                        actionTitle: "Open Settings") { store.settingsSection = .integrations }
         } else if model.issues.isEmpty {
             if let problem = model.loadProblem {
                 TicketsNote(symbol: "exclamationmark.triangle", title: "Couldn't Ask Linear", message: problem,

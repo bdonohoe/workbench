@@ -79,7 +79,7 @@ struct OnboardingView: View {
     /// What's missing, in words, for the Continue warning.
     private var setupWarning: (title: String, message: String) {
         let check = SetupCheck.shared
-        let later = "You can finish setting it up later in Settings > Setup."
+        let later = "You can finish setting it up later in Settings > Setup & Updates."
         let gitMissing = check.toolItems.contains { item in item.id == "git" && { if case .missing = item.status { true } else { false } }() }
         let noAgent = check.readyAgents.isEmpty
         if noAgent, gitMissing {

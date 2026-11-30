@@ -2,9 +2,11 @@ import BenchKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-/// The parts of Settings, in the order the sidebar lists them.
+/// The pages of Settings, in the order the sidebar lists them.
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case general, appearance, claude, accounts, usage, shortcuts, dictation, iphone, setup, updates
+    case general, appearance, sidebar, notifications
+    case claude, accounts, integrations, shortcuts, dictation
+    case iphone, setup
 
     var id: String { rawValue }
 
@@ -12,14 +14,15 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .appearance: "Appearance"
+        case .sidebar: "Sidebar & Menu Bar"
+        case .notifications: "Notifications"
         case .claude: "Agents"
         case .accounts: "Accounts"
-        case .usage: "Usage"
+        case .integrations: "Integrations"
         case .shortcuts: "Shortcuts"
         case .dictation: "Dictation"
         case .iphone: "Remote Access"
-        case .setup: "Setup"
-        case .updates: "Updates"
+        case .setup: "Setup & Updates"
         }
     }
 
@@ -27,37 +30,62 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .appearance: "paintpalette"
+        case .sidebar: "sidebar.left"
+        case .notifications: "bell"
         case .claude: "sparkle"
         case .accounts: "person.2"
-        case .usage: "chart.bar"
+        case .integrations: "puzzlepiece.extension"
         case .shortcuts: "bolt"
         case .dictation: "mic"
         case .iphone: "dot.radiowaves.left.and.right"
         case .setup: "checklist"
-        case .updates: "arrow.down.circle"
         }
     }
 
     /// The line under the page's title.
     var subtitle: String {
         switch self {
-        case .general: "How Workbench keeps your projects and agents tidy, and your work going."
+        case .general: "The editor your projects open in, what Workbench shares, and moving your setup to another Mac."
         case .appearance: "Colors, fonts, and text size. The preview shows your choices as you make them."
-        case .claude: "Claude Code and Codex: which you use, how their tabs open, and what they write for you in the background."
+        case .sidebar: "How your projects are sorted, and what the sidebar and the menu bar show while you work."
+        case .notifications: "How Workbench gets your attention when an agent finishes or needs you, here and on your iPhone."
+        case .claude: "Claude Code and Codex: which you use, how their tabs open, and how their work is kept going and tidied up."
         case .accounts: "The accounts your agents sign in with. Give a project its own, like a work account for work projects."
-        case .usage: ""
+        case .integrations: "Other services Workbench can read from, so agents can start from work you already have."
         case .shortcuts: "One-click tabs for commands you run often, and one-click messages to your agent."
         case .dictation: "Talk instead of typing in a chat's message box. What you say never leaves this Mac."
         case .iphone: "See your sessions and answer your agents from your iPhone, iPad, or another Mac."
-        case .setup: "The tools Workbench uses, and whether this Mac has them."
-        case .updates: "Which version you have, and how updates arrive."
+        case .setup: "Which version you have, how updates arrive, and the tools Workbench uses."
+        }
+    }
+}
+
+/// The headings the sidebar sorts Settings' pages under.
+enum SettingsHeading: String, CaseIterable, Identifiable {
+    case workbench, agents, mac
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .workbench: "Workbench"
+        case .agents: "Agents"
+        case .mac: "This Mac"
+        }
+    }
+
+    var sections: [SettingsSection] {
+        switch self {
+        case .workbench: [.general, .appearance, .sidebar, .notifications]
+        case .agents: [.claude, .accounts, .integrations, .shortcuts, .dictation]
+        case .mac: [.iphone, .setup]
         }
     }
 }
 
 // MARK: - Sidebar
 
-/// Settings' sections in the sidebar, in place of the projects while
+/// Settings' pages in the sidebar, in place of the projects while
 /// Settings is open, with Back at the top.
 struct SettingsSidebar: View {
     @Environment(AppStore.self) private var store
@@ -72,10 +100,19 @@ struct SettingsSidebar: View {
                 .font(.ui(size: 20, weight: .semibold))
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
-                .padding(.bottom, 12)
-            ForEach(SettingsSection.allCases) { section in
-                SidebarNavRow(title: section.title, symbol: section.symbol, isSelected: store.settingsSection == section) {
-                    store.settingsSection = section
+                .padding(.bottom, 4)
+            ForEach(SettingsHeading.allCases) { heading in
+                Text(heading.title)
+                    .font(.ui(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 12)
+                    .padding(.bottom, 3)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(heading.sections) { section in
+                    SidebarNavRow(title: section.title, symbol: section.symbol, isSelected: store.settingsSection == section) {
+                        store.settingsSection = section
+                    }
                 }
             }
             Spacer()
@@ -125,9 +162,7 @@ struct SettingsPage: View {
     let section: SettingsSection
 
     var body: some View {
-        if section == .usage {
-            UsageView()
-        } else if section == .appearance {
+        if section == .appearance {
             AppearanceSettingsPage(section: section)
         } else {
             ScrollView {
@@ -154,14 +189,17 @@ struct SettingsPage: View {
         switch section {
         case .general: GeneralSettings()
         case .appearance: EmptyView()
+        case .sidebar: SidebarSettings()
+        case .notifications: NotificationSettings()
         case .claude: ClaudeSettings()
         case .accounts: ClaudeAccountsSettings()
-        case .usage: EmptyView()
+        case .integrations: LinearSettings()
         case .shortcuts: ShortcutsSettings()
         case .dictation: DictationSettings()
         case .iphone: CompanionSettings()
-        case .setup: SetupSettings()
-        case .updates: UpdateSettings()
+        case .setup:
+            UpdateSettings()
+            SetupSettings()
         }
     }
 }
@@ -302,21 +340,35 @@ extension SettingsRow where Accessory == AnyView {
 // MARK: - General
 
 private struct GeneralSettings: View {
+    @AppStorage(Analytics.optedOutKey) private var analyticsOptedOut = false
+
+    var body: some View {
+        SettingsGroup(title: "Editor") {
+            EditorRow()
+        }
+        SettingsGroup(title: "Privacy") {
+            SettingsRow("Share anonymous usage data",
+                        detail: "Counts of what you use and crash reports. Never your code or prompts.",
+                        more: "Counts of what you use, like agent tabs opened or agents started, and a report when the app crashes, with a random ID that isn't linked to you. Never your code, prompts, file or project names, or location.",
+                        isOn: Binding(get: { !analyticsOptedOut }, set: { Analytics.isOptedOut = !$0 }))
+        }
+        MoveSettingsGroup()
+    }
+}
+
+// MARK: - Sidebar & Menu Bar
+
+private struct SidebarSettings: View {
     @Environment(AppStore.self) private var store
-    @AppStorage(WorktreeCleaner.autoCleanKey) private var autoClean = false
-    @AppStorage(Worktrees.chosenFolderKey) private var worktreesFolder = ""
-    @AppStorage(Worktrees.trashKey) private var trashesWorktrees = false
     @AppStorage(PlanUsageMonitor.shownKey) private var showsPlanUsage = true
     @AppStorage(MacActivity.shownKey) private var showsMacActivity = true
     @AppStorage(SimulatorWatch.shownKey) private var showsSimulators = true
     @AppStorage(PlanUsageMonitor.paceKey) private var showsPace = true
-    @AppStorage(Analytics.optedOutKey) private var analyticsOptedOut = false
     @AppStorage(MenuBarItem.shownKey) private var showsMenuBarIcon = false
     @AppStorage(LiveActivitySetting.key) private var showsLiveActivity = false
 
     var body: some View {
-        KeepWorkingSettings()
-        SettingsGroup(title: "Sidebar") {
+        SettingsGroup(title: "Projects") {
             SettingsRow(title: "Group projects",
                         detail: "Sort projects by when you last used them, or into groups you name.",
                         more: "By Activity sorts the sidebar into Pinned, Active, Recent, and Inactive from when you last used each project. Custom Groups lets you make your own named groups, like a backend and its app together. Your iPhone shows the same groups.") {
@@ -331,28 +383,6 @@ private struct GeneralSettings: View {
             if store.grouping == .activity {
                 SidebarTimesRows()
             }
-        }
-        SettingsGroup(title: "Agents") {
-            SettingsRow("Clean up merged agents automatically",
-                        detail: "Deletes a merged agent's worktree and branch when nothing would be lost.",
-                        more: "When an agent's pull request merges, its worktree and its local branch are deleted, but only when nothing would be lost. Otherwise the agent shows a Clean Up button.",
-                        isOn: $autoClean)
-            SettingsRow("Move removed worktrees to the Trash",
-                        detail: "Keeps a removed agent's folder in the Trash until you empty it.",
-                        more: "Cleaning up or discarding an agent deletes its worktree folder right away, which frees the space. Turn this on to send the folder to the Trash instead, where it stays (and takes up room) until you empty it.",
-                        isOn: $trashesWorktrees)
-            SettingsRow(title: "Where new worktrees go", detail: worktreesFolderDetail) {
-                HStack(spacing: 8) {
-                    if !worktreesFolder.isEmpty {
-                        Button("Use Default") { worktreesFolder = "" }
-                    }
-                    Button("Choose…") { chooseWorktreesFolder() }
-                }
-                .fixedSize()
-            }
-        }
-        SettingsGroup(title: "Editor") {
-            EditorRow()
         }
         SettingsGroup(title: "Mac Activity") {
             SettingsRow("Show CPU and memory in the sidebar",
@@ -373,6 +403,10 @@ private struct GeneralSettings: View {
                         detail: "A tick on each ring: an arc past its tick is going faster than the window.",
                         isOn: $showsPace)
                 .disabled(!showsPlanUsage)
+            SettingsRow(title: "Usage and costs",
+                        detail: "What your sessions would cost at API prices, by day, model, and project. Also under View, or with ⇧⌘U.") {
+                Button("Open Usage") { store.showsUsage = true }
+            }
         }
         SettingsGroup(title: "Menu Bar") {
             SettingsRow("Show Workbench in the menu bar",
@@ -386,13 +420,57 @@ private struct GeneralSettings: View {
                             isOn: $showsLiveActivity)
             }
         }
-        SettingsGroup(title: "Privacy") {
-            SettingsRow("Share anonymous usage data",
-                        detail: "Counts of what you use and crash reports. Never your code or prompts.",
-                        more: "Counts of what you use, like agent tabs opened or agents started, and a report when the app crashes, with a random ID that isn't linked to you. Never your code, prompts, file or project names, or location.",
-                        isOn: Binding(get: { !analyticsOptedOut }, set: { Analytics.isOptedOut = !$0 }))
+    }
+}
+
+// MARK: - Notifications
+
+private struct NotificationSettings: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Companion.self) private var companion
+
+    var body: some View {
+        SoundSettings()
+        if companion.isEnabled {
+            PhoneNotificationSettings()
+        } else {
+            SettingsGroup(title: "On Your iPhone") {
+                SettingsRow(title: "Notify my iPhone",
+                            detail: "Your phone can tell you when an agent needs you or finishes. Turn on Remote Access and pair your phone first.") {
+                    Button("Open Remote Access") { store.settingsSection = .iphone }
+                }
+            }
         }
-        MoveSettingsGroup()
+    }
+}
+
+/// The worktrees agents on a branch work in: when they're cleaned up,
+/// and where they go.
+private struct WorktreeSettings: View {
+    @AppStorage(WorktreeCleaner.autoCleanKey) private var autoClean = false
+    @AppStorage(Worktrees.chosenFolderKey) private var worktreesFolder = ""
+    @AppStorage(Worktrees.trashKey) private var trashesWorktrees = false
+
+    var body: some View {
+        SettingsGroup(title: "Worktrees") {
+            SettingsRow("Clean up merged agents automatically",
+                        detail: "Deletes a merged agent's worktree and branch when nothing would be lost.",
+                        more: "When an agent's pull request merges, its worktree and its local branch are deleted, but only when nothing would be lost. Otherwise the agent shows a Clean Up button.",
+                        isOn: $autoClean)
+            SettingsRow("Move removed worktrees to the Trash",
+                        detail: "Keeps a removed agent's folder in the Trash until you empty it.",
+                        more: "Cleaning up or discarding an agent deletes its worktree folder right away, which frees the space. Turn this on to send the folder to the Trash instead, where it stays (and takes up room) until you empty it.",
+                        isOn: $trashesWorktrees)
+            SettingsRow(title: "Where new worktrees go", detail: worktreesFolderDetail) {
+                HStack(spacing: 8) {
+                    if !worktreesFolder.isEmpty {
+                        Button("Use Default") { worktreesFolder = "" }
+                    }
+                    Button("Choose…") { chooseWorktreesFolder() }
+                }
+                .fixedSize()
+            }
+        }
     }
 
     private var worktreesFolderDetail: String {
@@ -751,6 +829,8 @@ private struct ClaudeSettings: View {
                 .accessibilityElement(children: .combine)
             }
         }
+        KeepWorkingSettings()
+        WorktreeSettings()
         SettingsGroup(title: "Written by Your Agent",
                       footer: "These run the agent you chose for new tabs in the background, with no tools and nothing saved to your past sessions. They use a small, fast model and count toward Usage.") {
             SettingsRow("Recaps when an agent finishes",
@@ -1008,7 +1088,6 @@ private struct CompanionSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            notifications
         }
         Color.clear
             .frame(height: 0)
@@ -1033,18 +1112,6 @@ private struct CompanionSettings: View {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         companion.regenerateToken()
-    }
-
-    /// Asks first: this deletes Workbench's copy of the key, and Apple only
-    /// lets a key be downloaded once.
-    private func confirmRemoveKey() {
-        let alert = NSAlert()
-        alert.messageText = "Remove the key file?"
-        alert.informativeText = "Workbench deletes its copy of your APNs key and sends notifications through its own push service instead. To use the key again you'll need the .p8 file you downloaded from Apple."
-        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        companion.push.removeKey()
     }
 
     @ViewBuilder private var pairing: some View {
@@ -1092,12 +1159,19 @@ private struct CompanionSettings: View {
         }
     }
 
-    private var notifications: some View {
+}
+
+/// Notifications on your phone: whether they're ready, a test, and your
+/// own push key if you've set one up.
+private struct PhoneNotificationSettings: View {
+    @Environment(Companion.self) private var companion
+
+    var body: some View {
         @Bindable var push = companion.push
         // Your own key only works for a phone app built by your developer
         // team, so its fields stay out of the way unless you've set one up.
         let showsKey = push.hasKeyFile || UserDefaults.standard.bool(forKey: "showsPushSetup")
-        return SettingsGroup(title: "Notifications",
+        return SettingsGroup(title: "On Your iPhone",
                              footer: push.usesRelay
                                 ? "Workbench tells your phone when an agent needs you, when it finishes, and when checks and deploys finish, for the projects you choose. Before you step away, right-click a project in the sidebar and choose Send Notifications to iPhone. Notifications go through Workbench's push service on their way to Apple. Nothing is stored."
                                 : "Workbench only notifies your phone about projects you choose: right-click one in the sidebar and choose Send Notifications to iPhone. Notifications go straight from this Mac to Apple, signed with your APNs key. To make one: Certificates, Identifiers & Profiles › Keys › add a key with Apple Push Notifications service, then download the .p8 file.") {
@@ -1146,6 +1220,18 @@ private struct CompanionSettings: View {
                 }
             }
         }
+    }
+
+    /// Asks first: this deletes Workbench's copy of the key, and Apple only
+    /// lets a key be downloaded once.
+    private func confirmRemoveKey() {
+        let alert = NSAlert()
+        alert.messageText = "Remove the key file?"
+        alert.informativeText = "Workbench deletes its copy of your APNs key and sends notifications through its own push service instead. To use the key again you'll need the .p8 file you downloaded from Apple."
+        alert.addButton(withTitle: "Remove").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        companion.push.removeKey()
     }
 }
 

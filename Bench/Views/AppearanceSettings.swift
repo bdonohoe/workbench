@@ -64,7 +64,6 @@ private struct AppearanceSettings: View {
             }
         }
         MotionSettings()
-        SoundSettings()
         SettingsGroup(title: "App Icon") {
             AppIconSettingsRow()
         }
@@ -105,7 +104,7 @@ private struct MotionSettings: View {
 }
 
 /// Workbench's two sounds, which one each is, and a way to hear them.
-private struct SoundSettings: View {
+struct SoundSettings: View {
     @AppStorage(Chime.enabledKey) private var playsSounds = false
 
     var body: some View {

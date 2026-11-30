@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The accounts Workbench can start each agent with, which projects use
 /// each, and a guided way to add another. Claude Code's come first, then
-/// Codex's once it's turned on (`CodexAccountsGroup`), then Linear.
+/// Codex's once it's turned on (`CodexAccountsGroup`).
 struct ClaudeAccountsSettings: View {
     @Environment(AppStore.self) private var store
     @State private var adding = false
@@ -40,8 +40,6 @@ struct ClaudeAccountsSettings: View {
         if CodexAccountsGroup.isShown {
             CodexAccountsGroup()
         }
-        // Right under the agents' own accounts, above the per-project list.
-        LinearSettings()
         if accounts.hasSeveral || CodexAccountsGroup.hasChoice {
             ProjectAccounts()
         }
