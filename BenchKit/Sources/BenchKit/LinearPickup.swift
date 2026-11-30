@@ -53,6 +53,23 @@ public enum LinearPickup {
         mappings[key(for: issue)] = projectID
     }
 
+    // MARK: Labels that name a project
+
+    /// The project a ticket's labels name, like an "Acme Mac" label with
+    /// an Acme Mac project. Case, spaces and punctuation don't count, so
+    /// "acme-mac" names it too. Labels naming two projects, or two
+    /// projects sharing the name, settle nothing.
+    public static func labelled(_ issue: LinearIssue, among projects: [SplitProject]) -> UUID? {
+        let labels = Set(issue.labels.map(plain).filter { !$0.isEmpty })
+        guard !labels.isEmpty else { return nil }
+        let named = projects.filter { labels.contains(plain($0.name)) }
+        return named.count == 1 ? named[0].id : nil
+    }
+
+    private static func plain(_ name: String) -> String {
+        String(name.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+
     // MARK: Claude's guess
 
     public static let instructions = #"""
@@ -123,8 +140,10 @@ public enum LinearPickup {
         return guesses
     }
 
-    /// The tickets as cards: a remembered project first, then Claude's
-    /// guess, then nothing, which the card asks you about.
+    /// The tickets as cards: a remembered project first, then the one
+    /// its labels name, then Claude's guess, then nothing, which the card
+    /// asks you about. What's remembered comes before the labels so that
+    /// moving a ticket to another project sticks for tickets like it.
     public static func cards(for issues: [LinearIssue], mappings: [String: UUID], guesses: [String: Guess],
                              projects: [SplitProject]) -> [PickupTicket] {
         let known = Set(projects.map(\.id))
@@ -136,6 +155,9 @@ public enum LinearPickup {
             if projects.count == 1, let only = projects.first {
                 return PickupTicket(issue: issue, projectID: only.id)
             }
+            if let named = labelled(issue, among: projects) {
+                return PickupTicket(issue: issue, projectID: named)
+            }
             if let guess = guesses[issue.identifier] {
                 return PickupTicket(issue: issue, projectID: guess.projectID,
                                     unsure: guess.projectID == nil ? guess.unsure ?? "Not sure which project this belongs to." : nil)
@@ -144,11 +166,12 @@ public enum LinearPickup {
         }
     }
 
-    /// The tickets nothing is remembered for, which Claude is asked about.
+    /// The tickets nothing is remembered for and no label settles, which
+    /// Claude is asked about.
     public static func unmatched(_ issues: [LinearIssue], mappings: [String: UUID], projects: [SplitProject]) -> [LinearIssue] {
         guard projects.count > 1 else { return [] }
         let known = Set(projects.map(\.id))
-        return issues.filter { remembered(for: $0, in: mappings, projects: known) == nil }
+        return issues.filter { remembered(for: $0, in: mappings, projects: known) == nil && labelled($0, among: projects) == nil }
     }
 
     // MARK: Checking

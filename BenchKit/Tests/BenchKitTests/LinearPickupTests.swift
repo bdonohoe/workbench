@@ -48,6 +48,35 @@ struct LinearPickupTests {
         #expect(LinearPickup.key(for: labelled("ENG-9", ["Phone", "Bug"])) == "team:ENG labels:bug,phone")
     }
 
+    @Test func aLabelThatNamesAProjectSettlesIt() {
+        func labelled(_ id: String, _ labels: [String]) -> LinearIssue {
+            var ticket = issue(id)
+            ticket.labels = labels
+            return ticket
+        }
+        let both = [mac, phone]
+        #expect(LinearPickup.labelled(labelled("ENG-1", ["Bug", "Acme Mac"]), among: both) == mac.id)
+        // Case, spaces and punctuation don't count.
+        #expect(LinearPickup.labelled(labelled("ENG-2", ["acme-phone"]), among: both) == phone.id)
+        #expect(LinearPickup.labelled(labelled("ENG-3", ["AcmeMac"]), among: both) == mac.id)
+        // No label names one, labels name two, or two projects share the name: not settled.
+        #expect(LinearPickup.labelled(labelled("ENG-4", ["Bug", "Acme"]), among: both) == nil)
+        #expect(LinearPickup.labelled(labelled("ENG-5", ["Acme Mac", "Acme Phone"]), among: both) == nil)
+        #expect(LinearPickup.labelled(labelled("ENG-6", ["Acme Mac"]), among: [mac, SplitProject(id: UUID(), name: "acme mac", summary: "")]) == nil)
+        #expect(LinearPickup.labelled(issue("ENG-7"), among: both) == nil)
+        #expect(LinearPickup.labelled(labelled("ENG-8", ["!!"]), among: [mac, SplitProject(id: UUID(), name: "??", summary: "")]) == nil)
+
+        // Claude isn't asked about a ticket its labels settle, and its guess doesn't count.
+        let issues = [labelled("ENG-1", ["Bug", "Acme Mac"]), labelled("ENG-4", ["Bug"])]
+        #expect(LinearPickup.unmatched(issues, mappings: [:], projects: both).map(\.identifier) == ["ENG-4"])
+        let guesses: [String: LinearPickup.Guess] = ["ENG-1": .init(projectID: phone.id, unsure: nil), "ENG-4": .init(projectID: phone.id, unsure: nil)]
+        #expect(LinearPickup.cards(for: issues, mappings: [:], guesses: guesses, projects: both).map(\.projectID) == [mac.id, phone.id])
+        // Where tickets with those labels went last time wins over the label.
+        var mappings: [String: UUID] = [:]
+        LinearPickup.remember(issues[0], projectID: phone.id, in: &mappings)
+        #expect(LinearPickup.cards(for: issues, mappings: mappings, guesses: [:], projects: both)[0].projectID == phone.id)
+    }
+
     @Test func claudeIsOnlyAskedAboutWhatIsntRemembered() {
         var mappings: [String: UUID] = [:]
         LinearPickup.remember(issue("ENG-1"), projectID: mac.id, in: &mappings)
