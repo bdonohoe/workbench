@@ -79,9 +79,11 @@ struct SidebarView: View {
                     IPhoneAppCard()
                     UpdateReadyButton()
                     SidebarMeters()
-                    VersionFooter()
                 }
             }
+            // Under the list, not floating on it: in small grey type, the
+            // build line couldn't be read with project rows showing through.
+            VersionFooter()
         }
     }
 
