@@ -349,7 +349,9 @@ struct DayView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(event.row.isClosed == true)
+        // Nothing to open. Not disabled, which would fade the news itself.
+        .allowsHitTesting(event.row.isClosed != true)
+        .accessibilityRemoveTraits(event.row.isClosed == true ? .isButton : [])
         .accessibilityHint(event.row.isClosed == true ? "" : "Opens the project")
     }
 
