@@ -50,6 +50,25 @@ final class Navigator {
         inspectorDepth = nil
     }
 
+    /// Goes from one of a project's tabs to another. On the phone's stack
+    /// the new one takes the old one's place, so Back still goes where it
+    /// did before.
+    func switchTab(projectID: UUID, sessionID: UUID, isSplit: Bool) {
+        guard !isSplit, !path.isEmpty else { return open(projectID: projectID, sessionID: sessionID) }
+        var path = path
+        path.removeLast()
+        path.append(SessionRoute(projectID: projectID, sessionID: sessionID))
+        // In one step and without sliding: it's the same place, not a
+        // screen further.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { self.path = path }
+        selected = projectID
+        selectedSession = sessionID
+        detailPath = NavigationPath()
+        inspectorDepth = nil
+    }
+
     /// Picks a project in the iPad's sidebar.
     func select(_ projectID: UUID) {
         selected = projectID
@@ -118,6 +137,10 @@ extension EnvironmentValues {
     /// the bottom of the iPad's detail stack, where there's nothing to go
     /// back to, so a screen with its own header shows this instead of Back.
     @Entry var toggleSidebar: (() -> Void)?
+
+    /// True where projects sit in a sidebar beside the chat (a wide iPad
+    /// window, an open iPhone Duo turned sideways), not in one stack.
+    @Entry var isSplitLayout = false
 
     /// True where the system runs its bar down the side of the screen: an
     /// iPhone Duo that's closed, or open and turned sideways. Never true on

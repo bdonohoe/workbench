@@ -165,6 +165,7 @@ struct ProjectsView: View {
                 }
             }
         }
+        .environment(\.isSplitLayout, isSplit)
         .tint(PhoneTheme.ink)
     }
 
@@ -1778,7 +1779,7 @@ extension View {
     /// The screens a project leads to, for whichever stack shows them.
     func projectRoutes() -> some View {
         navigationDestination(for: UUID.self) { ProjectScreen(projectID: $0) }
-            .navigationDestination(for: SessionRoute.self) { SessionView(projectID: $0.projectID, sessionID: $0.sessionID) }
+            .navigationDestination(for: SessionRoute.self) { SessionView(projectID: $0.projectID, sessionID: $0.sessionID).id($0.sessionID) }
             .navigationDestination(for: ChangesRoute.self) { ChangesView(projectID: $0.projectID) }
             .navigationDestination(for: DiffRoute.self) { DiffScreen(projectID: $0.projectID, change: $0.change) }
             .navigationDestination(for: CommitRoute.self) { CommitScreen(route: $0) }

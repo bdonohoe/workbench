@@ -19,9 +19,11 @@ struct ProjectScreen: View {
                 // The Mac is out of reach: queue prompts for when it's back.
                 OfflineProjectView(projectID: projectID)
             } else if let sessionID, project.sessions.contains(where: { $0.id == sessionID }) {
-                SessionView(projectID: projectID, sessionID: sessionID)
+                // Each tab is a screen of its own: without the id, switching
+                // tabs kept the last one's draft and conversation.
+                SessionView(projectID: projectID, sessionID: sessionID).id(sessionID)
             } else if project.sessions.count == 1, let session = project.sessions.first {
-                SessionView(projectID: projectID, sessionID: session.id)
+                SessionView(projectID: projectID, sessionID: session.id).id(session.id)
             } else if project.sessions.isEmpty {
                 ProjectStartView(project: project)
                 .navigationTitle(project.name)
@@ -30,13 +32,13 @@ struct ProjectScreen: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(project.sessions) { session in
-                            NavigationLink(value: SessionRoute(projectID: projectID, sessionID: session.id)) {
+                        ForEach(project.sessions.tabs) { tab in
+                            NavigationLink(value: SessionRoute(projectID: projectID, sessionID: tab.id)) {
                                 HStack(spacing: 12) {
-                                    ActivityMark(activity: session.activity, size: 16)
+                                    ActivityMark(activity: tab.activity, size: 16)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(session.title).font(.system(.body, design: .rounded, weight: .semibold)).foregroundStyle(PhoneTheme.ink)
-                                        Text(session.actionText ?? session.question ?? session.summary ?? PhoneTheme.label(for: session.activity))
+                                        Text(tab.name).font(.system(.body, design: .rounded, weight: .semibold)).foregroundStyle(PhoneTheme.ink)
+                                        Text(tab.detail ?? PhoneTheme.label(for: tab.activity))
                                             .font(.subheadline).foregroundStyle(PhoneTheme.inkMuted).lineLimit(1)
                                     }
                                     Spacer()
@@ -102,6 +104,7 @@ struct SessionView: View {
     /// only the name and status.
     @Environment(\.hasVerticalBar) private var hasVerticalBar
     @Environment(\.toggleSidebar) private var toggleSidebar
+    @Environment(\.isSplitLayout) private var isSplitLayout
     /// What was just sent and when. Dictation that's still running when
     /// you send puts its text back in the field a moment later.
     @State private var lastSent: (text: String, at: Date)?
@@ -147,6 +150,7 @@ struct SessionView: View {
             SessionHeader(project: project, session: session, icon: client.icons[project.parentID ?? project.id],
                           buttonsInBar: hasVerticalBar, inTitleRow: headerInBar, request: $modelRequest,
                           switching: $switchingModel,
+                          switchTab: { navigator.switchTab(projectID: projectID, sessionID: $0, isSplit: isSplitLayout) },
                           switchModel: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
                           setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) })
         } else {
@@ -696,6 +700,8 @@ private struct SessionHeader: View {
     @Binding var request: ModelRequest?
     /// The model being switched to. The message box shows it.
     @Binding var switching: ModelChoice?
+    /// Shows another of the project's tabs here.
+    let switchTab: (UUID) -> Void
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
 
@@ -716,10 +722,17 @@ private struct SessionHeader: View {
                 if !buttonsInBar { SessionBackButton() }
                 CompanionProjectIcon(project: project, icon: icon, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(project.isWorktree ? (project.branch ?? project.name) : project.name)
-                        .font(.system(.body, design: .rounded, weight: .semibold))
-                        .foregroundStyle(PhoneTheme.ink)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(project.isWorktree ? (project.branch ?? project.name) : project.name)
+                            .font(.system(.body, design: .rounded, weight: .semibold))
+                            .foregroundStyle(PhoneTheme.ink)
+                            .lineLimit(1)
+                        // Beside the name, which every placement of the
+                        // header has.
+                        if project.sessions.count > 1 {
+                            TabSwitcher(tabs: project.sessions.tabs, current: session.id, switchTab: switchTab)
+                        }
+                    }
                     if inTitleRow {
                         // No second row in the bar's title row: the status
                         // stays under the name there.
@@ -796,6 +809,111 @@ private struct SessionHeader: View {
         case .attention: "Needs attention"
         case .idle: "Idle"
         }
+    }
+}
+
+/// Which of the project's tabs this is, and a list of them to switch from.
+/// The home list only has rows for busy tabs, so with one of those this is
+/// the way to an idle one.
+private struct TabSwitcher: View {
+    let tabs: [SessionTab]
+    let current: UUID
+    let switchTab: (UUID) -> Void
+    @State private var isShown = false
+    /// The tab picked, switched to once the list is gone: switching takes
+    /// this header away, and the list can't close without it.
+    @State private var picked: UUID?
+
+    private var position: Int { (tabs.firstIndex { $0.id == current } ?? 0) + 1 }
+
+    var body: some View {
+        Button { isShown = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.on.square")
+                Text("\(position)/\(tabs.count)").monospacedDigit()
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(PhoneTheme.inkMuted)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(PhoneTheme.ink.opacity(0.07), in: .capsule)
+            .fixedSize()
+            .touchArea(horizontal: 6, vertical: 11)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Tabs")
+        .accessibilityValue("\(tabs.first { $0.id == current }?.name ?? "Tab"), \(position) of \(tabs.count)")
+        .accessibilityHint("Switches to another tab in this project")
+        .popover(isPresented: $isShown, arrowEdge: .top) {
+            TabSwitcherList(tabs: tabs, current: current) { id in
+                if id != current { picked = id }
+                isShown = false
+            }
+            .presentationCompactAdaptation(.popover)
+            .onDisappear {
+                if let picked { switchTab(picked) }
+                picked = nil
+            }
+        }
+    }
+}
+
+private struct TabSwitcherList: View {
+    let tabs: [SessionTab]
+    let current: UUID
+    let pick: (UUID) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            rows
+            ScrollView { rows }
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 420)
+        .presentationBackground(PhoneTheme.surface)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                Button { pick(tab.id) } label: { row(tab) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab.id == current ? .isSelected : [])
+            }
+        }
+        .padding(8)
+    }
+
+    private func row(_ tab: SessionTab) -> some View {
+        HStack(spacing: 10) {
+            ActivityMark(activity: tab.activity, size: 14)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.name)
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(PhoneTheme.ink)
+                    .lineLimit(1)
+                Text([PhoneTheme.label(for: tab.activity), tab.detail].compactMap(\.self).joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(PhoneTheme.inkMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if tab.id == current {
+                Image(systemName: "checkmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PhoneTheme.accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(tab.id == current ? PhoneTheme.ink.opacity(0.06) : .clear,
+                    in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.control, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
