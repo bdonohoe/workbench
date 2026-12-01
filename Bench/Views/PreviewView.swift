@@ -323,23 +323,43 @@ final class BrowserPage: NSObject, WKNavigationDelegate {
 private struct BrowserWebView: NSViewRepresentable {
     let page: BrowserPage
 
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
+    func makeNSView(context: Context) -> Container {
+        let container = Container()
         attach(to: container)
         return container
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
+    func updateNSView(_ container: Container, context: Context) {
         attach(to: container)
     }
 
-    private func attach(to container: NSView) {
+    private func attach(to container: Container) {
         let webView = page.webView
         guard webView.superview !== container else { return }
         container.subviews.forEach { $0.removeFromSuperview() }
-        webView.frame = container.bounds
-        webView.autoresizingMask = [.width, .height]
+        webView.autoresizingMask = []
         container.addSubview(webView)
+        container.fit()
+    }
+
+    /// Keeps the web view filling it, but only once it has a size of its
+    /// own. A container starts out empty, and sizing the page to nothing
+    /// and back would tell it the window had been resized.
+    final class Container: NSView {
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            fit()
+        }
+
+        override func layout() {
+            super.layout()
+            fit()
+        }
+
+        func fit() {
+            guard !bounds.isEmpty else { return }
+            for view in subviews where view.frame != bounds { view.frame = bounds }
+        }
     }
 }
 
@@ -483,6 +503,8 @@ struct PreviewView: View {
         finding = false
         findResult = nil
         page.clearFind()
+        // The keys go back to the page, as they do when Safari's bar closes.
+        page.webView.window?.makeFirstResponder(page.webView)
     }
 
     private func message(symbol: String, title: String, detail: String, @ViewBuilder action: () -> some View) -> some View {
