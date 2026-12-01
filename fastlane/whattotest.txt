@@ -1,4 +1,12 @@
-New in this build: the Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low if you close agents as you finish with them. This part needs the next Workbench update on your Mac (newer than 0.11.1), and it can't bring back agents you closed before updating your Mac.
+New in this build: you can see when Claude loads a skill, and you can get to a project's idle tabs. Both work with any Mac.
+
+• Skills get their own line. When Claude loads one of your skills, the chat says "Loaded skill" with the skill's name. It used to be folded in with the other steps, so you couldn't really tell a skill you installed was being used.
+
+• Switch tabs from a session. If a project has more than 1 tab, there's a small switcher beside the project's name at the top of a session. Before this, once any tab in a project was busy the home list only showed the busy ones, so there was no way to get to an idle tab. Back still takes you to the list.
+
+Things to look for: a skill that loads with no line or no name, a tab switcher that's missing with 2 or more tabs open, and a tab that opens the wrong session.
+
+Also new in 1.2.6: the Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low if you close agents as you finish with them. This part needs the next Workbench update on your Mac (newer than 0.11.1), and it can't bring back agents you closed before updating your Mac.
 
 • Closed agents. If you closed 2 or more, they share a row in the timeline. Tap it to see each one. They're also in Latest, but there's nothing left to open, so tapping them there does nothing.
 
@@ -12,20 +20,12 @@ Also new in 1.2.6: more of Linear on the phone, and Markdown files that actually
 
 • Pick up more than your own tickets. Pick Up Tickets now has a menu at the top for whose tickets to show: Assigned to You, Unassigned in Your Teams, or one of your teams. Lists that aren't only yours say who has each ticket, a long list gets a search field, and it remembers what you picked last time.
 
-• Start one agent from a ticket. The New Agent page has a Ticket row. Pick one of your tickets and the agent starts from it, on the branch Linear suggests. You can still type something to add, but you don't have to.
+• Start one agent from a ticket. The New Agent page has a Ticket row. Pick one of your tickets and the agent starts from it, on the branch Linear suggests. Nothing is ever changed in Linear.
 
 • See which ticket an agent is on. An agent started from a ticket shows it (like ENG-412) on its row in the project list and at the top of its session. The session's menu also has "Open ENG-412 in Linear".
 
 • Markdown previews. Open a Markdown file in Files and it's drawn the way the chat draws replies, with a Preview and Source switch at the top if you want the raw text.
 
-Same as before, nothing is ever changed in Linear.
-
 Things to look for: a ticket list that stays on "Asking Linear", a teammate's or unassigned ticket that won't start, a Ticket row that never loads, an agent started from a ticket with no ticket on its row, and Markdown that draws wrong or feels slow on a long file.
 
-New in 1.2.6: pick up your Linear tickets from the phone. It needs Workbench 0.11 or later on your Mac, with Linear connected there.
-
-• Pick Up Tickets. When your Mac has Linear connected (Settings > Accounts > Linear), a ticket button appears beside "Tell your agents what to do". Tap it to see the Linear tickets assigned to you, tick the ones to work on, check each one's project and branch, then start an agent for each on your Mac. Tickets that already have an agent say "Agent running". Nothing is ever changed in Linear.
-
-• Brain Dump. A request that names one of your tickets, like "do ENG-412", starts from that ticket and says so on its card.
-
-Things to look for here: a ticket button that doesn't appear after connecting Linear on the Mac (reconnect the phone once), tickets matched to the wrong project, a list that stays on "Asking Linear", and agents that don't start.
+And the start of it all in 1.2.6: with Linear connected on your Mac (Settings > Accounts > Linear), a ticket button appears beside "Tell your agents what to do". Tick the tickets to work on, check each one's project and branch, and an agent starts for each on your Mac. A Brain Dump request that names a ticket, like "do ENG-412", starts from that ticket too.

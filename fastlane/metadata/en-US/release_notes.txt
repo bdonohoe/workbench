@@ -1,8 +1,17 @@
-SEE YOUR DAY
-There's a new Overview of the day your agents have had. Tap the chart button at the top of the project list. It shows four totals for the day: how long agents worked, how many prompts you sent, the lines they wrote and removed, and how long they waited on you.
+LINEAR TICKETS
+You can pick up your Linear tickets from the phone. Connect Linear in Workbench on your Mac (Settings > Accounts > Linear) and a ticket button appears beside "Tell your agents what to do". Tick the tickets you want worked on, check each one's project and branch, and an agent starts for each on your Mac.
 
-Under that is a timeline with a row for each project. Bars show when its agents were working, amber shows when they were stopped on a question for you, and a green dot marks where work finished. Below the timeline are the latest things that finished or needed you, and where the time went by project.
+The menu at the top picks whose tickets to show: Assigned to You, Unassigned in Your Teams, or one of your teams. The New Agent page has a Ticket row too, for starting 1 agent from 1 ticket. An agent started from a ticket shows it (like ENG-412) on its row and at the top of its session, with a link to open it in Linear.
 
-Switch between Today and Yesterday at the top, and tap a project to open it.
+Nothing is ever changed in Linear. This needs Workbench 0.11.1 or later on your Mac.
 
-The Overview needs Workbench 0.10.3 or later on your Mac. The button appears once your Mac has it.
+MARKDOWN PREVIEWS
+Open a Markdown file in Files and it's drawn the way the chat draws replies. There's a Preview and Source switch at the top if you want the raw text.
+
+A BETTER OVERVIEW
+The Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low. The project count is right now too, and a new info button at the top explains what goes into the numbers. Closed agents and the project count need the next Workbench update on your Mac.
+
+ALSO NEW
+• If a project has more than 1 tab, you can switch between them from the top of a session.
+• When Claude loads a skill, the chat shows a line with the skill's name.
+• Tapping a notification no longer closes the app.
