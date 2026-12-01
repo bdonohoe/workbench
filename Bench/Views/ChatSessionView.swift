@@ -711,8 +711,9 @@ struct ChatChecklistBar: View {
             .help(expanded ? "Hide the checklist" : "Show every step")
             .accessibilityLabel("Checklist, \(items.doneCount) of \(items.count) steps done")
         }
-        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
+        // Clipped before the glass, whose shadow reaches past the shape.
         .clipShape(RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
+        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
     }
 }
 
@@ -774,8 +775,9 @@ struct ChatAgentsBar: View {
             .help(expanded ? "Hide the agents" : "Show each agent")
             .accessibilityLabel(running.isEmpty ? "Agents done" : "\(running.count) agents working")
         }
-        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
+        // Clipped before the glass, whose shadow reaches past the shape.
         .clipShape(RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
+        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
         .animation(.snappy(duration: 0.25), value: agents)
     }
 }
