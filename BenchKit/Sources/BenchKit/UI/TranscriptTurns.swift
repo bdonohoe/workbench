@@ -512,6 +512,9 @@ private struct ImageViewer: View {
         }
         .opacity(onClose == nil || appeared ? 1 : 0)
         .overlay(alignment: .bottom) { hint }
+        // The backdrop is black whatever the appearance, so the glass over
+        // it is the dark kind, and its white symbols show.
+        .environment(\.colorScheme, .dark)
         .animation(.smooth(duration: 0.25), value: isLoadingFull)
         // Over a window, take the keyboard from whatever is behind, so
         // Escape closes the picture and typing doesn't land in a terminal.
