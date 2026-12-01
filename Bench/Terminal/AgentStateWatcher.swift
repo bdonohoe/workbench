@@ -283,14 +283,15 @@ final class AgentStateWatcher {
 /// pull request's checks finished (clicking opens the PR).
 /// Something worth telling the phone about.
 enum RemoteEvent {
-    case waiting(project: String, tabID: UUID, projectID: UUID, question: String?)
+    /// `allowOrDeny` when a yes or no answers it, so the phone can offer both.
+    case waiting(project: String, tabID: UUID, projectID: UUID, question: String?, allowOrDeny: Bool)
     case finished(project: String, tabID: UUID, projectID: UUID, summary: String?)
     case checks(project: String, projectID: UUID, pr: PullRequestInfo)
     case deploy(project: String, projectID: UUID, deploy: DeployInfo)
 
     var projectID: UUID {
         switch self {
-        case .waiting(_, _, let id, _), .finished(_, _, let id, _), .checks(_, let id, _), .deploy(_, let id, _): id
+        case .waiting(_, _, let id, _, _), .finished(_, _, let id, _), .checks(_, let id, _), .deploy(_, let id, _): id
         }
     }
 }
@@ -302,6 +303,8 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
     var openTab: ((UUID, UUID) -> Void)?
     var openOverview: (() -> Void)?
     var openQueuedPrompts: (() -> Void)?
+    /// Opens a session on another Mac: its host, project and session.
+    var openRemote: ((String, UUID, UUID) -> Void)?
     private var askedPermission = false
 
     override init() {
@@ -318,8 +321,8 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
         return center
     }
 
-    func notifyWaiting(project: String, tabID: UUID, projectID: UUID, agent: String, question: String? = nil) {
-        remote?(.waiting(project: project, tabID: tabID, projectID: projectID, question: question))
+    func notifyWaiting(project: String, tabID: UUID, projectID: UUID, agent: String, question: String? = nil, allowOrDeny: Bool = false) {
+        remote?(.waiting(project: project, tabID: tabID, projectID: projectID, question: question, allowOrDeny: allowOrDeny))
         let center = center()
         let content = UNMutableNotificationContent()
         content.title = "\(agent) needs you"
@@ -328,6 +331,18 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.userInfo = ["tab": tabID.uuidString, "project": projectID.uuidString]
         // Reusing the tab's id replaces an older alert for the same tab.
         center.add(UNNotificationRequest(identifier: tabID.uuidString, content: content, trigger: nil))
+    }
+
+    /// An agent on another Mac is waiting on you. Tapping it opens that
+    /// session here.
+    func notifyRemoteWaiting(mac: String, host: String, alert: RemoteAttention.Alert) {
+        let content = UNMutableNotificationContent()
+        content.title = "\(alert.agent) needs you on \(mac)"
+        content.body = alert.question.map { "\(alert.project): \($0)" } ?? "Waiting for your permission in \(alert.project)."
+        content.sound = .default
+        content.userInfo = ["remoteHost": host, "project": alert.projectID.uuidString, "session": alert.sessionID.uuidString]
+        // Reusing the session's id replaces an older alert for it.
+        center().add(UNNotificationRequest(identifier: alert.sessionID.uuidString, content: content, trigger: nil))
     }
 
     /// Claude finished while you were away. Only the phone hears about
@@ -421,6 +436,12 @@ final class AgentNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
         if let url = (info["url"] as? String).flatMap(URL.init(string:)) {
             await MainActor.run { ArtifactLinks.open(url) }
+            return
+        }
+        if let host = info["remoteHost"] as? String,
+           let project = (info["project"] as? String).flatMap(UUID.init(uuidString:)),
+           let session = (info["session"] as? String).flatMap(UUID.init(uuidString:)) {
+            await MainActor.run { openRemote?(host, project, session) }
             return
         }
         guard let tab = (info["tab"] as? String).flatMap(UUID.init(uuidString:)),

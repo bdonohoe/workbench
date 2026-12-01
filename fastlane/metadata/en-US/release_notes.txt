@@ -1,12 +1,8 @@
-CODEX SESSIONS
-If you run Codex in Workbench 0.10 on your Mac, its sessions show up here as Codex: their name in the list and the chat, their permission cards, and their own models and effort levels when you switch models.
+SEE YOUR DAY
+There's a new Overview of the day your agents have had. Tap the chart button at the top of the project list. It shows four totals for the day: how long agents worked, how many prompts you sent, the lines they wrote and removed, and how long they waited on you.
 
-WORKBENCH'S OWN COLORS
-The plain System look now uses Workbench's blue (mint in dark mode) instead of Claude's orange, from the very first screen.
+Under that is a timeline with a row for each project. Bars show when its agents were working, amber shows when they were stopped on a question for you, and a green dot marks where work finished. Below the timeline are the latest things that finished or needed you, and where the time went by project.
 
-READY FOR IPHONE DUO
-In a chat, Back, Changes and the menu sit in the bar down the side of the screen when the Duo is closed, or open and turned sideways. The welcome and pairing screens are centered on an open Duo, and a diff's colors run to the edge of the screen.
+Switch between Today and Yesterday at the top, and tap a project to open it.
 
-MORE
-A one-line command no longer gets a permission card seven lines tall.
-The welcome screen shows the app's real icon.
+The Overview needs Workbench 0.10.3 or later on your Mac. The button appears once your Mac has it.

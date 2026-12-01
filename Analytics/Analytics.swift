@@ -68,6 +68,9 @@ enum Analytics {
         case claudeAccountChosen = "claude_account_chosen"
         case tabViewSwitched = "tab_view_switched"
         case tabsSplit = "tabs_split"
+        /// The Overview page was opened (property `from`: sidebar, rail,
+        /// menu, command_bar, menu_bar or notification).
+        case overviewOpened = "overview_opened"
         case artifactOpened = "artifact_opened"
         case artifactTargetChosen = "artifact_target_chosen"
         case agentStarted = "agent_started"
@@ -76,6 +79,14 @@ enum Analytics {
         case iphoneEnabled = "iphone_enabled"
         case iphonePaired = "iphone_paired"
         case remoteMacAdded = "remote_mac_added"
+        /// The Workbench relay was turned on or off (property `on`).
+        case relayToggled = "relay_toggled"
+        /// Once a day on a Mac with the relay on: how much went through it
+        /// (connections, messages and bytes each way). Counts only.
+        case relayUsage = "relay_usage"
+        /// At most once a day for each way a client reached a Mac
+        /// (property `path`: tailscale, local or relay).
+        case connectionPath = "connection_path"
         case feedbackSent = "feedback_sent"
         case claudeModelUsed = "claude_model_used"
         case modelSwitched = "model_switched"
@@ -90,6 +101,7 @@ enum Analytics {
         case toolAnswered = "tool_answered"
         case questionAnswered = "question_answered"
         case notificationOpened = "notification_opened"
+        case notificationAnswered = "notification_answered"
     }
 
     private static var started = false
@@ -114,6 +126,15 @@ enum Analytics {
         guard started else { return }
         noteVersion()
         capture(.appLaunched, properties)
+    }
+
+    /// Notes how a client reached a Mac ("tailscale", "local" or "relay"),
+    /// at most once a day for each way.
+    static func connectionPath(_ name: String) {
+        let key = "analytics.connectionPath.\(name)", today = Int(Date.now.timeIntervalSince1970 / 86_400)
+        guard UserDefaults.standard.integer(forKey: key) != today else { return }
+        UserDefaults.standard.set(today, forKey: key)
+        capture(.connectionPath, ["path": name])
     }
 
     static func capture(_ event: Event, _ properties: [String: Any] = [:]) {

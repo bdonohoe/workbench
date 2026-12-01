@@ -26,6 +26,8 @@ final class Navigator {
     var pendingURL: URL?
     /// True while the Send Tasks sheet is up.
     var showsSendTasks = false
+    /// True while the Pick Up Tickets sheet is up.
+    var showsPickUpTickets = false
     /// What the iPad's inspector last opened in the middle pane, and how
     /// deep the stacks were then, so the next file replaces it instead of
     /// piling up.

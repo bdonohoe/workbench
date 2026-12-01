@@ -64,9 +64,9 @@ nonisolated enum SettingsTransfer {
                                "chatTextFont", "chatCodeFont", "chatTextScale", "interfaceTextScale"]
             case .settings: ["newClaudeTabsShowChat", "claudeCommand", "recaps.enabled", "keepsClaudeSessionsAlive",
                              "resumesClaudeTabsAtLaunch", "autoCleanMergedWorktrees", "worktreesFolder",
-                             "trashRemovedWorktrees",
+                             "trashRemovedWorktrees", "editorBundleID",
                              "installsUpdatesWhenIdle", "monthlyBudget", "planUsageShown", "planUsagePace",
-                             "showsMacActivity", "showsSimulators", "analyticsOptedOut", "fileViewWraps", "inspectorMode",
+                             "showsMacActivity", "showsSimulators", "showsMenuBarIcon", "showsLiveActivity", "analyticsOptedOut", "fileViewWraps", "inspectorMode",
                              "inspectorShowsFiles", "usage.days", "usage.showsTokens",
                              "dictation.enabled", "dictation.key", "dictation.fixesTerms"]
             case .accounts, .pairedMacs: []

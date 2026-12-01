@@ -21,14 +21,20 @@ public struct DraftTask: Identifiable, Codable, Sendable, Hashable {
     public var prompt: String
     public var source: String
     public var branch: String
+    /// One of your Linear tickets, when the request named it ("do
+    /// ENG-412"). The agent then starts from the ticket, on its branch,
+    /// with the prompt added under it.
+    public var ticket: LinearIssue?
 
-    public init(id: UUID = UUID(), projectID: UUID? = nil, unsure: String? = nil, prompt: String = "", source: String = "", branch: String = "") {
+    public init(id: UUID = UUID(), projectID: UUID? = nil, unsure: String? = nil, prompt: String = "", source: String = "", branch: String = "",
+                ticket: LinearIssue? = nil) {
         self.id = id
         self.projectID = projectID
         self.unsure = unsure
         self.prompt = prompt
         self.source = source
         self.branch = branch
+        self.ticket = ticket
     }
 }
 

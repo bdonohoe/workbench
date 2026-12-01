@@ -210,6 +210,17 @@ private struct TaskCard: View {
                     .focused($focus, equals: .prompt)
                     // The editor insets its text; line it up with the rest.
                     .padding(.horizontal, -5)
+                if let ticket = task.ticket {
+                    Label {
+                        Text(verbatim: "Starts from \(ticket.identifier): \(ticket.title)")
+                            .lineLimit(1)
+                    } icon: {
+                        Image(systemName: "ticket")
+                    }
+                    .font(.ui(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("The agent reads this Linear ticket first, on the branch Linear suggests. Your words are added under it.")
+                }
                 TaskSourceLine(source: task.source)
                     .font(.ui(size: 11))
             }
@@ -311,7 +322,7 @@ private struct TaskCard: View {
 
 /// A plain text editor that grows with its text instead of scrolling, so a
 /// prompt always shows in full.
-private struct GrowingTextEditor: View {
+struct GrowingTextEditor: View {
     @Binding var text: String
     let placeholder: String
 

@@ -24,6 +24,7 @@ struct KeyboardShortcutsView: View {
                 Key(action: "Next session needing you", keys: "⌘J"),
                 Key(action: "Overview", keys: "⇧⌘O"),
                 Key(action: "Add a project", keys: "⌘O"),
+                Key(action: "Open the project in your editor", keys: "⇧⌘E"),
                 Key(action: "New tab", keys: "⌘T"),
                 Key(action: "New agent tab", keys: "⌘T twice"),
                 Key(action: "New shell tab", keys: "⇧⌘T"),
@@ -57,6 +58,7 @@ struct KeyboardShortcutsView: View {
             ]),
             Group(title: "Changes and files", keys: [
                 Key(action: "Show or hide Changes", keys: "⌥⌘0"),
+                Key(action: "Open the pull request", keys: "⇧⌘G"),
                 Key(action: "Next and previous change", keys: "⌃⌥↓ and ⌃⌥↑"),
                 Key(action: "Find in a file", keys: "⌘F"),
             ]),

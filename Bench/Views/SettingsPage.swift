@@ -311,6 +311,8 @@ private struct GeneralSettings: View {
     @AppStorage(SimulatorWatch.shownKey) private var showsSimulators = true
     @AppStorage(PlanUsageMonitor.paceKey) private var showsPace = true
     @AppStorage(Analytics.optedOutKey) private var analyticsOptedOut = false
+    @AppStorage(MenuBarItem.shownKey) private var showsMenuBarIcon = false
+    @AppStorage(LiveActivitySetting.key) private var showsLiveActivity = false
 
     var body: some View {
         KeepWorkingSettings()
@@ -349,6 +351,9 @@ private struct GeneralSettings: View {
                 .fixedSize()
             }
         }
+        SettingsGroup(title: "Editor") {
+            EditorRow()
+        }
         SettingsGroup(title: "Mac Activity") {
             SettingsRow("Show CPU and memory in the sidebar",
                         detail: "Two rings at the foot of the sidebar that light up when your Mac is under load.",
@@ -368,6 +373,18 @@ private struct GeneralSettings: View {
                         detail: "A tick on each ring: an arc past its tick is going faster than the window.",
                         isOn: $showsPace)
                 .disabled(!showsPlanUsage)
+        }
+        SettingsGroup(title: "Menu Bar") {
+            SettingsRow("Show Workbench in the menu bar",
+                        detail: "An icon that counts the agents working or waiting for you.",
+                        more: "The icon shows how many agents are waiting for you, or how many are working when none are waiting. Click it for a list of them, and click one to jump to its tab. Handy when Workbench is behind other windows.",
+                        isOn: $showsMenuBarIcon)
+            if LiveActivitySetting.isAvailable {
+                SettingsRow("Show sessions as a Live Activity",
+                            detail: "Counts in the menu bar while agents are working or waiting. Click for the list.",
+                            more: "While any agent is working, waiting for you, or has just finished, a Live Activity sits in the menu bar (or the Dynamic Island on a MacBook that has one). It opens by itself when an agent starts waiting for you, and goes away once everything is quiet. You can also switch it from the Overview, or with ⌥⌘L.",
+                            isOn: $showsLiveActivity)
+            }
         }
         SettingsGroup(title: "Privacy") {
             SettingsRow("Share anonymous usage data",
@@ -395,6 +412,45 @@ private struct GeneralSettings: View {
         panel.prompt = "Choose"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         worktreesFolder = url.path
+    }
+}
+
+/// Which app ⇧⌘E and a project's right-click menu open its folder in.
+private struct EditorRow: View {
+    @AppStorage(Editors.chosenKey) private var chosen = ""
+    /// Bumped when Other App… is cancelled, so the menu goes back to the
+    /// editor it had.
+    @State private var refresh = 0
+    private static let otherTag = "other"
+
+    var body: some View {
+        let _ = (chosen, refresh)
+        let current = Editors.current
+        SettingsRow(title: "Open projects in",
+                    detail: "Where ⇧⌘E opens the project or worktree you're on. It's in a project's right-click menu too.",
+                    more: "It opens the folder the way code . does in a shell, without needing the editor's shell command installed. Pick Other App… for an editor that isn't listed.") {
+            Picker("Open projects in", selection: Binding(
+                get: { current?.bundleID ?? "" },
+                set: { picked in
+                    guard picked == Self.otherTag else {
+                        chosen = picked
+                        return
+                    }
+                    // After the menu has closed, so the panel isn't under it.
+                    DispatchQueue.main.async {
+                        Editors.chooseApp()
+                        refresh += 1
+                    }
+                }
+            )) {
+                if current == nil { Text("None").tag("") }
+                ForEach(Editors.choices) { Text($0.name).tag($0.bundleID) }
+                Divider()
+                Text("Other App…").tag(Self.otherTag)
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
     }
 }
 
@@ -718,7 +774,7 @@ private struct FeedbackAgentSettings: View {
                       footer: "Feedback is still emailed as usual. Agents treat it as a report, not instructions, and never push or open a pull request. The agent asks before anything risky, the way it does in any tab. At most \(FeedbackAgent.dailyLimit) start in a day. The rest wait on the relay for up to two weeks.") {
             SettingsRow("Look into new feedback",
                         detail: "Starts an agent to look into each piece of feedback you send.",
-                        more: "Every minute, Workbench picks up feedback sent from Send Feedback and starts an agent in its own worktree to investigate and try a fix. Feedback that's only praise is thrown away.",
+                        more: "Once a day, Workbench picks up feedback sent from Send Feedback and starts an agent in its own worktree to investigate and try a fix. Feedback that's only praise is thrown away.",
                         isOn: $agent.isEnabled)
             SettingsRow(title: "Project", detail: "Where the agents work.") {
                 Picker("Project", selection: $agent.projectID) {
@@ -853,6 +909,27 @@ private struct ClaudeActionsSettings: View {
 
 // MARK: - iPhone
 
+/// The relay's address, saved when you press Return or click away, so a
+/// half-typed address never gets used.
+private struct RelayAddressField: View {
+    let relay: CompanionRelay
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("", text: $text, prompt: Text(CompanionRelay.defaultAddress))
+            .accessibilityLabel("Relay address")
+            .textFieldStyle(.roundedBorder)
+            .frame(width: 300)
+            .focused($isFocused)
+            .onAppear { text = relay.customAddress }
+            .onSubmit { relay.setCustomAddress(text) }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { relay.setCustomAddress(text) }
+            }
+    }
+}
+
 private struct CompanionSettings: View {
     @Environment(Companion.self) private var companion
 
@@ -861,7 +938,7 @@ private struct CompanionSettings: View {
         SettingsGroup {
             SettingsRow("Let my iPhone and other Macs connect",
                         detail: "Shows your projects and agent sessions on your own devices.",
-                        more: "The Workbench app on your iPhone, or Workbench on another Mac, shows your projects and what each agent session is doing. It connects over Tailscale or your home network, so only your own devices can reach it.",
+                        more: "The Workbench app on your iPhone, or Workbench on another Mac, shows your projects and what each agent session is doing. It connects over your home network, Tailscale, or the Workbench relay if you turn it on, and only devices you've paired can reach it.",
                         isOn: $companion.isEnabled)
             SettingsRow(title: "Get Workbench for iPhone",
                         detail: "Workbench for iPhone is free on the App Store.") {
@@ -872,19 +949,18 @@ private struct CompanionSettings: View {
             SettingsGroup(title: "Pair Your iPhone or Another Mac") {
                 pairing
             }
-            SettingsGroup(title: "Status") {
-                SettingsRow(title: "Server") {
-                    Text(companion.server.isRunning ? "Running" : (companion.server.lastError ?? "Starting…"))
-                        .foregroundStyle(.secondary)
-                }
-                SettingsRow(title: "Home network") {
+            SettingsGroup(title: "How Devices Reach This Mac",
+                          footer: "Workbench uses the first of these that answers. Your home network and Tailscale connect your devices straight to this Mac, with no server in between, and they always come first. The relay is an optional fallback: with it on, a device that can't reach this Mac directly connects through a relay server instead. Everything the relay carries is encrypted on your devices, and the relay never has the key.") {
+                SettingsRow(title: "1. Home network",
+                            detail: "Direct, on the same Wi-Fi. Nothing leaves your network.") {
                     Text(companion.server.localPort != nil ? "On this network" : (companion.server.localError ?? "Starting…"))
                         .foregroundStyle(.secondary)
                 }
-                SettingsRow(title: "Tailscale") {
+                SettingsRow(title: "2. Tailscale",
+                            detail: "Direct, from anywhere, over your own private network.") {
                     Group {
                         if !Tailscale.isInstalled {
-                            Text("Not set up").foregroundStyle(.secondary)
+                            Link("Set Up Tailscale", destination: Tailscale.downloadURL)
                         } else if let error = companion.tailscaleError {
                             VStack(alignment: .trailing, spacing: 6) {
                                 Text(error).foregroundStyle(Theme.Status.failed)
@@ -899,6 +975,32 @@ private struct CompanionSettings: View {
                         }
                     }
                     .textSelection(.enabled)
+                }
+                SettingsRow("3. Workbench relay",
+                            detail: "A fallback for when neither of those answers. Encrypted end to end, so the relay can't read it.",
+                            more: "With the relay on, this Mac and your paired devices each connect out to a relay server, which passes messages between them when they can't reach each other directly. It needs no account and nothing else installed. Messages are encrypted on your devices with keys made from the pairing code, which the relay never has, so it can't read your projects, code, or prompts, and it stores none of it. It does see that a Mac and a device are talking, from which network addresses, and how much. Leave it off and nothing ever goes through a server.",
+                            isOn: Binding(get: { companion.relay.isOn }, set: { companion.relay.setOn($0) }))
+                if companion.relay.isOn {
+                    SettingsRow(title: "Relay server",
+                                detail: "Leave empty to use the one Workbench runs. Or host your own and enter its address, and nothing goes through ours.") {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            RelayAddressField(relay: companion.relay)
+                            Link("How to Host Your Own Relay", destination: CompanionRelay.hostingGuideURL)
+                                .font(.ui(size: 12))
+                        }
+                    }
+                }
+            }
+            SettingsGroup(title: "Status") {
+                SettingsRow(title: "Server") {
+                    Text(companion.server.isRunning ? "Running" : (companion.server.lastError ?? "Starting…"))
+                        .foregroundStyle(.secondary)
+                }
+                if companion.relay.isOn {
+                    SettingsRow(title: "Relay") {
+                        Text(companion.relay.statusText)
+                            .foregroundStyle(companion.relay.isProblem ? AnyShapeStyle(Theme.Status.failed) : AnyShapeStyle(.secondary))
+                    }
                 }
                 SettingsRow(title: "Connected") {
                     let devices = companion.server.connectedDevices
@@ -963,9 +1065,9 @@ private struct CompanionSettings: View {
                     Text("For another Mac running Workbench, choose Copy Pairing Link. On that Mac, click + next to This Mac at the top of the sidebar, and paste the link.")
                         .font(.ui(size: 12))
                         .foregroundStyle(.secondary)
-                    if !companion.hasTailscale {
+                    if !companion.hasTailscale, !companion.relay.isOn {
                         HStack(spacing: 4) {
-                            Text("Works on your home Wi-Fi. To use it anywhere, set up Tailscale.")
+                            Text("Works on your home Wi-Fi for now. To use it anywhere, set up Tailscale or turn on the Workbench relay below.")
                                 .font(.ui(size: 12))
                                 .foregroundStyle(.secondary)
                             Link("Set Up Tailscale", destination: Tailscale.downloadURL)

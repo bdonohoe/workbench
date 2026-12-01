@@ -1,4 +1,5 @@
 import AppKit
+import BenchKit
 import SwiftUI
 
 /// What the menu bar and the ⌘K command bar both do, kept in one place so
@@ -68,13 +69,27 @@ struct AppActions {
         return project.fileURL(of: tab)
     }
 
+    /// The file tab in front in a project on another Mac, if that's
+    /// what's showing.
+    private var currentRemoteFile: RemoteFileDrafts.File? {
+        guard !store.showsPage, let remote = store.selectedRemote, let macs = RemoteFileDrafts.shared.macs,
+              case .file(let path) = macs.openTabs[RemoteMacs.key(host: remote.host, projectID: remote.projectID)]
+        else { return nil }
+        return .init(host: remote.host, projectID: remote.projectID, path: path)
+    }
+
     /// Whether ⌘S has anything to write.
     var canSaveFile: Bool {
-        currentFile.map(FileDrafts.shared.isEdited) ?? false
+        if let currentRemoteFile { return RemoteFileDrafts.shared.isEdited(currentRemoteFile) }
+        return currentFile.map(FileDrafts.shared.isEdited) ?? false
     }
 
     /// Saves the edits in the current file tab.
     func saveFile() {
+        if let currentRemoteFile {
+            RemoteFileDrafts.shared.save(currentRemoteFile)
+            return
+        }
         guard let currentFile else { return }
         FileDrafts.shared.saveOrExplain(currentFile)
     }
@@ -160,6 +175,32 @@ struct AppActions {
         Toasts.shared.show("Address Copied", symbol: "link")
     }
 
+    /// The pull request for the project on screen, here or on another Mac.
+    func pullRequestURL(in pullRequests: PullRequests, macs: RemoteMacs) -> URL? {
+        if let remote = store.selectedRemote {
+            return macs.client(for: remote.host)?.snapshot?.projects.first { $0.id == remote.projectID }?.pullRequest?.url
+        }
+        return store.selectedProjectID.flatMap { pullRequests.info[$0]?.url }
+    }
+
+    /// The menu and ⌘K title, with the number like the right-click menu's.
+    func pullRequestTitle(in pullRequests: PullRequests, macs: RemoteMacs) -> String {
+        let number: Int?
+        if let remote = store.selectedRemote {
+            number = macs.client(for: remote.host)?.snapshot?.projects.first { $0.id == remote.projectID }?.pullRequest?.number
+        } else {
+            number = store.selectedProjectID.flatMap { pullRequests.info[$0]?.number }
+        }
+        return number.map { "Open Pull Request #\($0)" } ?? "Open Pull Request"
+    }
+
+    /// Opens the project's pull request in the browser, like the sidebar's
+    /// Open Pull Request.
+    func openPullRequest(in pullRequests: PullRequests, macs: RemoteMacs) {
+        guard let url = pullRequestURL(in: pullRequests, macs: macs) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     /// Opens a new shell beside the current tab.
     func split(_ axis: TabSplit.Axis) {
         guard canSplit, let project = store.selectedProject, let tab = project.selectedTab else { return }
@@ -187,6 +228,22 @@ struct AppActions {
         store.switchPane()
     }
 
+    /// The folder of the project or worktree on screen, for opening it in
+    /// your editor. Projects on another Mac have none here.
+    private var folderOnScreen: URL? {
+        guard store.selectedRemote == nil, !store.showsPage else { return nil }
+        return store.selectedProject?.url
+    }
+
+    var canOpenInEditor: Bool { folderOnScreen != nil }
+
+    /// Opens the project or worktree on screen in the editor picked in
+    /// Settings > General.
+    func openInEditor() {
+        guard let folderOnScreen else { return }
+        Editors.open(folderOnScreen)
+    }
+
     func openSettings() {
         store.settingsSection = store.settingsSection ?? .general
     }
@@ -194,7 +251,7 @@ struct AppActions {
     /// With another Mac's project on screen, the tasks go to that Mac.
     func startSendTasks() { store.startSendTasks(remoteHost: store.selectedRemote?.host) }
 
-    func showOverview() { store.showsOverview = true }
+    func showOverview(from source: AppStore.OverviewSource) { store.showOverview(from: source) }
 
     func showUsage() { store.showsUsage = true }
 
@@ -221,7 +278,7 @@ struct AppActions {
 
     /// The actions the command bar lists, in menu order. Ones the menu
     /// would disable right now (nothing selected) are left out.
-    var commandBarActions: [CommandBarAction] {
+    func commandBarActions(pullRequests: PullRequests, macs: RemoteMacs) -> [CommandBarAction] {
         let hasProject = store.hasProjectOnScreen
         var actions: [CommandBarAction] = []
         if hasProject {
@@ -247,14 +304,31 @@ struct AppActions {
             }
             actions.append(CommandBarAction(id: "new-agent", title: "New Agent on a Branch…", symbol: "arrow.triangle.branch",
                                             shortcut: "⇧⌘N", keywords: ["worktree", "branch"]) { store.startNewAgent() })
+            if let url = pullRequestURL(in: pullRequests, macs: macs) {
+                actions.append(CommandBarAction(id: "open-pull-request", title: pullRequestTitle(in: pullRequests, macs: macs), symbol: "arrow.triangle.pull",
+                                                shortcut: "⇧⌘G", keywords: ["pr", "github", "browser", "review"]) { NSWorkspace.shared.open(url) })
+            }
+            if canOpenInEditor {
+                actions.append(CommandBarAction(id: "open-in-editor", title: Editors.menuTitle, symbol: "chevron.left.forwardslash.chevron.right",
+                                                shortcut: "⇧⌘E", keywords: ["editor", "code", "ide", "worktree", "folder"]) { openInEditor() })
+            }
         }
         actions.append(CommandBarAction(id: "send-tasks", title: "Brain Dump…",
                                         symbol: "brain", shortcut: "⌥⌘N",
                                         keywords: ["send tasks", "agents", "worktree", "split", "several projects"]) { startSendTasks() })
+        actions.append(CommandBarAction(id: "pick-up-tickets", title: "Pick Up Linear Tickets…",
+                                        symbol: "ticket",
+                                        keywords: ["linear", "tickets", "issues", "agents", "assigned", "backlog"]) { store.showsPickUpTickets = true })
         actions.append(CommandBarAction(id: "add-project", title: "Add Project…", symbol: "folder.badge.plus",
                                         shortcut: "⌘O", keywords: ["open", "folder"]) { ProjectPicker.present(store: store) })
         actions.append(CommandBarAction(id: "overview", title: "Overview", symbol: "square.grid.2x2",
-                                        keywords: ["sessions", "dashboard"]) { showOverview() })
+                                        keywords: ["sessions", "dashboard"]) { showOverview(from: .commandBar) })
+        if LiveActivitySetting.isAvailable {
+            let isOn = LiveActivitySetting.isOn
+            actions.append(CommandBarAction(id: "live-activity", title: isOn ? "Hide Live Activity" : "Show Live Activity",
+                                            symbol: "menubar.rectangle", shortcut: "⌥⌘L",
+                                            keywords: ["menu bar", "dynamic island", "sessions", "dashboard"]) { LiveActivitySetting.isOn = !isOn })
+        }
         actions.append(CommandBarAction(id: "next-needing-you", title: "Next Session Needing You", symbol: "bell",
                                         shortcut: "⌘J", keywords: ["waiting", "attention"]) { jumpToNextNeedingYou() })
         if store.selectedProjectID != nil {

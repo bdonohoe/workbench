@@ -34,6 +34,8 @@ public enum CompanionFeature {
     public static let planUsage = "planUsage"
     /// The pages Claude published for a project, to list and open.
     public static let artifacts = "artifacts"
+    /// The day's agent work as a timeline (`ClientMessage.day`).
+    public static let day = "day"
     /// The slash commands a project's Claude Code offers, to suggest while typing.
     public static let slashCommands = "slashCommands"
     /// Pictures in transcripts as small copies, with the whole picture
@@ -60,10 +62,19 @@ public enum CompanionFeature {
     /// The phone can reach the Mac over the home network, found with
     /// Bonjour and checked against the certificate pinned in the pairing.
     public static let localNetwork = "localNetwork"
+    /// The client can reach the Mac through the Workbench relay, and wants
+    /// to hear where (`ServerMessage.relay`).
+    public static let relay = "relay"
     /// Everything in a project's right-click menu on the Mac, for another
     /// Mac's sidebar: renaming, icons, hidden worktrees, removing, phone
     /// notifications, and which Claude account it uses.
     public static let projectMenu = "projectMenu"
+    /// Saving a text file another Mac edited (`ClientMessage.writeFile`).
+    public static let editFiles = "editFiles"
+    /// Adding a folder on the Mac as a project from another Mac, with a
+    /// look through its folders to pick one (`ClientMessage.browseFolder`
+    /// and `addProject`).
+    public static let addProject = "addProject"
 }
 
 /// A terminal theme's two main colors, which the rest of a theme is built
@@ -510,6 +521,11 @@ public struct CompanionProject: Codable, Sendable, Hashable, Identifiable {
     public var notifiesPhone: Bool?
     /// The Claude account its new tabs use, from `ProjectsSnapshot.claudeAccounts`.
     public var claudeAccountID: UUID?
+    /// Lines added and removed that aren't committed yet, staged or not,
+    /// as of the Mac's last read of the repo. Nil before it has read it,
+    /// and from older Macs.
+    public var uncommittedAdditions: Int?
+    public var uncommittedDeletions: Int?
 
     public var isWorktree: Bool { parentID != nil }
 
@@ -520,7 +536,10 @@ public struct CompanionProject: Codable, Sendable, Hashable, Identifiable {
                 deploy: CompanionDeploy? = nil, defaultBranch: String? = nil, cleanup: CompanionCleanup? = nil,
                 shortcuts: [CompanionShortcut]? = nil, isGit: Bool? = nil,
                 hasCustomName: Bool? = nil, hasCustomIcon: Bool? = nil, hasHiddenWorktrees: Bool? = nil,
-                notifiesPhone: Bool? = nil, claudeAccountID: UUID? = nil) {
+                notifiesPhone: Bool? = nil, claudeAccountID: UUID? = nil,
+                uncommittedAdditions: Int? = nil, uncommittedDeletions: Int? = nil) {
+        self.uncommittedAdditions = uncommittedAdditions
+        self.uncommittedDeletions = uncommittedDeletions
         self.isGit = isGit
         self.hasCustomName = hasCustomName
         self.hasCustomIcon = hasCustomIcon
@@ -726,6 +745,8 @@ public enum ClientMessage: Codable, Sendable {
     case setProjectActive(projectID: UUID, active: Bool)
     /// The pages Claude published for a project. Needs the artifacts feature.
     case artifacts(projectID: UUID)
+    /// What the agents did today (0) or yesterday (1). Needs the day feature.
+    case day(daysBack: Int)
     /// The slash commands Claude Code offers in a project. Needs the slashCommands feature.
     case slashCommands(projectID: UUID)
     /// The kinds of notifications this phone doesn't want, by its push
@@ -744,6 +765,17 @@ public enum ClientMessage: Codable, Sendable {
     /// Start an agent for each task, as checked on the phone. Needs the
     /// sendTasks feature.
     case startTasks([DraftTask])
+    /// The Linear tickets assigned to whoever connected Linear on the
+    /// Mac. Needs the linearTickets feature.
+    case linearTickets
+    /// Work out which project each of these tickets belongs to, by
+    /// identifier, without starting anything. Needs the linearTickets
+    /// feature.
+    case matchTickets([String])
+    /// Start an agent for each ticket, as checked on the phone. The Mac
+    /// reads each ticket from Linear again itself. Needs the linearTickets
+    /// feature.
+    case startTickets([PickupTicket])
     /// Compare a project's changes against this branch, or nil for the
     /// default branch. Needs the branchControls feature.
     case setBaseRef(projectID: UUID, ref: String?)
@@ -793,12 +825,26 @@ public enum ClientMessage: Codable, Sendable {
     /// Switch Claude Code's permission mode, a `PermissionMode` raw value.
     /// Only to a Mac whose sessions report `permissionMode`.
     case setPermissionMode(sessionID: UUID, mode: String)
+    /// Replace a text file in the project with this, from another Mac's
+    /// file tab. Only for a file the list offers. Answered with `fileSaved`.
+    case writeFile(projectID: UUID, path: String, text: String)
+    /// The folders inside a folder on the Mac, to pick a project from. Nil
+    /// is the home folder, and a leading `~` means it too. Answered with
+    /// `folder`.
+    case browseFolder(path: String?)
+    /// Add this folder on the Mac as a project. Answered with `projectAdded`.
+    case addProject(path: String)
 }
 
 /// Mac to phone.
 public enum ServerMessage: Codable, Sendable {
     /// The token was accepted.
     case welcome(macName: String, protocolVersion: Int, features: [String]? = nil, appVersion: String? = nil)
+    /// The Mac's room on the relay, or nil when it has none. Sent after the
+    /// welcome to clients that asked for `CompanionFeature.relay`, and again
+    /// whenever it changes, so a device paired before the Mac turned the
+    /// relay on doesn't have to scan again.
+    case relay(RelayEndpoint?)
     /// The whole sidebar, sent on hello and whenever anything changes.
     case projects(ProjectsSnapshot)
     /// Sidebar icons as PNG data, sent on hello and when they change.
@@ -847,6 +893,7 @@ public enum ServerMessage: Codable, Sendable {
     case planUsage(PlanUsage?)
     /// A project's published pages, newest update first.
     case artifacts(projectID: UUID, links: [ArtifactLink])
+    case day(CompanionDay)
     /// A project's slash commands.
     case slashCommands(projectID: UUID, commands: [SlashCommand])
     /// The Usage page's numbers, or nil when there's nothing yet. Sent to
@@ -861,9 +908,24 @@ public enum ServerMessage: Codable, Sendable {
     /// Which of the tasks sent with `ClientMessage.startTasks` didn't
     /// start, by task id, and why. Empty means every agent started.
     case tasksStarted(failures: [UUID: String])
+    /// Your Linear tickets, for `ClientMessage.linearTickets`.
+    case linearTickets(LinearTicketList)
+    /// The tickets with a project each, for `ClientMessage.matchTickets`.
+    case ticketsMatched(TicketMatchResult)
+    /// Which of the tickets sent with `ClientMessage.startTickets` didn't
+    /// start, by ticket identifier, and why. Empty means every agent
+    /// started.
+    case ticketsStarted(failures: [String: String])
     /// A watched session's side question as it's answered, or nil once
     /// it's closed. Sent to clients with the sideQuestions feature.
     case sideQuestion(sessionID: UUID, question: SideQuestion?)
+    /// The answer to `writeFile`: it's on disk, or `problem` says why not.
+    case fileSaved(projectID: UUID, path: String, problem: String?)
+    /// The answer to `browseFolder`.
+    case folder(FolderListing)
+    /// The answer to `addProject`: the project, new or already there, or
+    /// `problem` says why not.
+    case projectAdded(path: String, projectID: UUID?, problem: String?)
 }
 
 /// A past conversation, as Bench's Past Sessions popover lists it.

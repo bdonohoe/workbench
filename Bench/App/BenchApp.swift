@@ -30,7 +30,7 @@ struct BenchApp: App {
     @State private var requests: ProjectRequests
     @State private var feedbackAgent: FeedbackAgent
     @State private var offlineQueue: OfflineQueue
-    @State private var remoteMacs = RemoteMacs()
+    @State private var remoteMacs: RemoteMacs
     @State private var whatsNew = WhatsNew()
 
     init() {
@@ -78,6 +78,10 @@ struct BenchApp: App {
         }
         if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_EMPTY_STATES"] {
             EmptyStatesPreview.render(to: URL(fileURLWithPath: folder))
+            exit(0)
+        }
+        if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_PICKUP_SHEET"] {
+            PickUpTicketsSheetPreview.render(to: URL(fileURLWithPath: folder))
             exit(0)
         }
         if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_SENDTASKS_SHEET"] {
@@ -164,6 +168,30 @@ struct BenchApp: App {
         store.tabIsWorking = { [weak terminals] id in terminals?.tabIsWorking(id) ?? false }
         _store = State(initialValue: store)
         _terminals = State(initialValue: terminals)
+        let macs = RemoteMacs()
+        _remoteMacs = State(initialValue: macs)
+        // An agent on another Mac needs you: the same tone and banner as
+        // one on this Mac, by the same rules (see `setClaudeState`).
+        macs.onWaiting = { [weak store, weak terminals, weak macs] host, alert in
+            guard let store, let terminals, let macs else { return }
+            let key = RemoteMacs.key(host: host, projectID: alert.projectID)
+            let open = macs.openTabs[key]
+            let isLooking = NSApp.isActive && !store.showsPage
+                && store.selectedRemote == RemoteSelection(host: host, projectID: alert.projectID)
+                && (open == nil || open == .session(alert.sessionID))
+            if !isLooking { Chime.play(.needsYou) }
+            if !NSApp.isActive {
+                terminals.notifier.notifyRemoteWaiting(mac: macs.name(for: host), host: host, alert: alert)
+                NSApp.requestUserAttention(.informationalRequest)
+            }
+        }
+        macs.onWaitingEnded = { [weak terminals] sessionID in terminals?.notifier.clear(tabID: sessionID) }
+        terminals.notifier.openRemote = { [weak store, weak macs] host, projectID, sessionID in
+            guard let store, let macs, macs.client(for: host) != nil else { return }
+            macs.openTabs[RemoteMacs.key(host: host, projectID: projectID)] = .session(sessionID)
+            store.selectedRemote = RemoteSelection(host: host, projectID: projectID)
+            NSApp.activate()
+        }
         let pullRequests = PullRequests()
         pullRequests.onChecksFinished = { [weak terminals] projectID, project, pr, waiting in
             terminals?.notifier.notifyChecks(project: project, projectID: projectID, pr: pr, waitingToMerge: waiting)
@@ -258,6 +286,7 @@ struct BenchApp: App {
         _requests = State(initialValue: requests)
         AppDelegate.terminals = terminals
         AppDelegate.store = store
+        AppDelegate.icons = icons
         _updater = State(initialValue: Updater(terminals: terminals))
         // Before any tab starts, so kept tabs know whether to join a session.
         SessionKeeper.prepare()
@@ -369,7 +398,7 @@ struct BenchApp: App {
         // No toolbar: the columns draw the top band themselves (WindowChrome).
         .windowStyle(.hiddenTitleBar)
         .commands {
-            BenchCommands(store: store, terminals: terminals, macs: remoteMacs, previews: previews)
+            BenchCommands(store: store, terminals: terminals, macs: remoteMacs, previews: previews, pullRequests: pullRequests)
             UpdateCommands(updater: updater)
         }
 
@@ -407,7 +436,11 @@ struct BenchApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var terminals: TerminalManager?
     static weak var store: AppStore?
+    static weak var icons: ProjectIcons?
     private var menuBarItem: MenuBarItem?
+    /// A `MenuBarActivity`, on macOS 27.3 and later. Untyped so it can be
+    /// stored on older systems too.
+    private var menuBarActivity: AnyObject?
     /// Set once you've already agreed to a restart, so quitting doesn't ask again.
     static var skipsQuitConfirmation = false
 
@@ -415,14 +448,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppIconManager.shared.applyAtLaunch()
         HangWatchdog.shared.start()
         Dictation.shared.start()
-        if let store = Self.store, let terminals = Self.terminals {
-            menuBarItem = MenuBarItem(store: store, terminals: terminals)
+        syncMenuBarItem()
+        // The setting can change from Settings or from an imported settings
+        // file, so the icon follows the preference itself.
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncMenuBarItem() }
         }
+    }
+
+    /// Shows or hides the menu bar icon to match its setting.
+    @MainActor
+    private func syncMenuBarItem() {
+        let wanted = MenuBarItem.isShown
+        if wanted, menuBarItem == nil, let store = Self.store, let terminals = Self.terminals {
+            menuBarItem = MenuBarItem(store: store, terminals: terminals)
+        } else if !wanted, let item = menuBarItem {
+            item.remove()
+            menuBarItem = nil
+        }
+        #if compiler(>=6.4.4)
+        if #available(macOS 27.3, *) {
+            let wanted = MenuBarActivity.isShown
+            if wanted, menuBarActivity == nil, let store = Self.store, let terminals = Self.terminals {
+                menuBarActivity = MenuBarActivity(store: store, terminals: terminals, icons: Self.icons)
+            } else if !wanted, let activity = menuBarActivity as? MenuBarActivity {
+                activity.remove()
+                menuBarActivity = nil
+            }
+        }
+        #endif
     }
 
     /// Closing the window leaves Workbench running, as Mac apps do. Its
     /// terminals belong to TerminalManager, not the window, so they keep
-    /// going; the Dock icon or the menu bar item brings the window back.
+    /// going; the Dock icon (or the menu bar icon, if it's on) brings the window back.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -430,6 +489,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // came, an update's relaunch included: they'd be gone for good.
         let drafts = FileDrafts.shared
         guard drafts.confirmLosing(drafts.edited) else { return .terminateCancel }
+        let remoteDrafts = RemoteFileDrafts.shared
+        guard remoteDrafts.confirmLosing(remoteDrafts.edited, quitting: true) else { return .terminateCancel }
         guard !Self.skipsQuitConfirmation, let terminals = Self.terminals else { return .terminateNow }
         let kept = terminals.tabsKeptThroughQuit()
         guard terminals.quitInterruptsWork(keeping: kept) else { return .terminateNow }
@@ -454,6 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let terminals = Self.terminals { RestartRecovery.shared.recordQuit(terminals: terminals) }
         // Keep Working was turned off while some tabs were kept.
         SessionKeeper.endForQuit()
+        #if compiler(>=6.4.4)
+        if #available(macOS 27.3, *) { (menuBarActivity as? MenuBarActivity)?.endForQuit() }
+        #endif
     }
 
     /// What a quit or restart would stop, by name, and what happens after.
@@ -483,9 +547,11 @@ struct BenchCommands: Commands {
     let terminals: TerminalManager
     let macs: RemoteMacs
     let previews: PreviewPages
+    let pullRequests: PullRequests
     @Environment(\.openWindow) private var openWindow
     @AppStorage(SidebarLayout.key) private var sidebarLayout = SidebarLayout.standard
     @AppStorage(SessionKeeper.enabledKey) private var keepsWorking = false
+    @AppStorage(LiveActivitySetting.key) private var showsLiveActivity = false
     /// True while a chat is on screen. Otherwise the text size items stay
     /// off, so the terminal gets ⌘+, ⌘− and ⌘0 for its own font.
     @FocusedValue(\.showsChat) private var showsChat
@@ -529,9 +595,17 @@ struct BenchCommands: Commands {
                 .disabled(!store.hasProjectOnScreen)
             Button("Brain Dump…") { actions.startSendTasks() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+            Button("Pick Up Linear Tickets…") { store.showsPickUpTickets = true }
             Divider()
             Button("Add Project…") { ProjectPicker.present(store: store) }
                 .keyboardShortcut("o")
+            Button {
+                actions.openInEditor()
+            } label: {
+                EditorMenuTitle()
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(!actions.canOpenInEditor)
         }
         // With Keep Working on, a plain quit leaves Claude tabs running.
         CommandGroup(after: .appTermination) {
@@ -572,9 +646,16 @@ struct BenchCommands: Commands {
             Picker("Group Projects", selection: Binding(get: { store.grouping }, set: { store.grouping = $0 })) {
                 ForEach(SidebarGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            if LiveActivitySetting.isAvailable {
+                Toggle("Live Activity in Menu Bar", isOn: $showsLiveActivity)
+                    .keyboardShortcut("l", modifiers: [.command, .option])
+            }
             Divider()
             Button(store.showsChanges ? "Hide Changes" : "Show Changes") { store.showsChanges.toggle() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
+            Button(actions.pullRequestTitle(in: pullRequests, macs: macs)) { actions.openPullRequest(in: pullRequests, macs: macs) }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(actions.pullRequestURL(in: pullRequests, macs: macs) == nil)
             Button {
                 actions.toggleChat()
             } label: {
@@ -601,7 +682,7 @@ struct BenchCommands: Commands {
             Button("Unsplit") { actions.unsplit() }
                 .disabled(!actions.isSplit)
             Divider()
-            Button("Overview") { actions.showOverview() }
+            Button("Overview") { actions.showOverview(from: .menu) }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             Button("Usage and Costs") { actions.showUsage() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
@@ -726,6 +807,17 @@ private struct ChatMenuTitle: View {
 
     var body: some View {
         Text(store.selectedProject?.selectedTab?.showsChat == true ? "Show Terminal" : "Show as Chat")
+    }
+}
+
+/// "Open in Visual Studio Code", or whichever editor Settings has. A view
+/// of its own so the name follows the setting.
+private struct EditorMenuTitle: View {
+    @AppStorage(Editors.chosenKey) private var chosen = ""
+
+    var body: some View {
+        let _ = chosen
+        Text(Editors.menuTitle)
     }
 }
 

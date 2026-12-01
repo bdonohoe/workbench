@@ -283,6 +283,12 @@ struct ContentView: View {
             QueuedPromptsSheet()
         }
         .sheet(isPresented: Binding(
+            get: { store.showsPickUpTickets },
+            set: { store.showsPickUpTickets = $0 }
+        )) {
+            PickUpTicketsSheet()
+        }
+        .sheet(isPresented: Binding(
             get: { store.showsSendTasks },
             set: { store.showsSendTasks = $0 }
         )) {

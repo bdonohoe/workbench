@@ -64,6 +64,11 @@ final class CompanionServer {
     /// Set by the companion, which keeps the push tokens.
     @ObservationIgnored var onRegisterPush: ((_ token: String, _ device: String, _ sealed: Bool) -> Void)?
     @ObservationIgnored var onRegisterDashboard: ((_ token: String, _ ended: Bool) -> Void)?
+    /// This Mac's room on the relay, or nil when the relay is off. Set by
+    /// the companion.
+    @ObservationIgnored var relayEndpoint: (() -> RelayEndpoint?)?
+    /// Counts of what went through the relay, for the daily usage total.
+    @ObservationIgnored var onRelayUsage: ((RelayUsage) -> Void)?
     @ObservationIgnored var onNotificationPrefs: ((_ token: String, _ muted: [CompanionNotificationKind]) -> Void)?
     /// The usage and summary last sent, and when usage was last re-read.
     @ObservationIgnored private var lastUsage: CompanionUsage?
@@ -72,7 +77,12 @@ final class CompanionServer {
     @ObservationIgnored private var pendingSideQuestions: Set<UUID> = []
 
     private final class Client {
-        let connection: NWConnection
+        /// The socket, for a client that connected straight to this Mac.
+        let connection: NWConnection?
+        /// The sealed connection, for one that came through the relay.
+        let relay: RelayHostConnection?
+        /// Messages on their way out through the relay, in order.
+        private var relayOutgoing: AsyncStream<Data>.Continuation?
         /// Came in on the home network listener rather than through Tailscale.
         let isLocal: Bool
         /// The remote host, which the throttle goes by.
@@ -95,8 +105,32 @@ final class CompanionServer {
         /// frame's pictures takes a moment, and a frame with none mustn't
         /// overtake one with some.
         private var transcriptChain: Task<Void, Never>?
+        init(relay: RelayHostConnection, sent: @escaping @Sendable (Int) -> Void) {
+            connection = nil
+            self.relay = relay
+            isLocal = false
+            address = "relay"
+            // One task sends everything, so messages keep their order.
+            let (stream, outgoing) = AsyncStream<Data>.makeStream()
+            relayOutgoing = outgoing
+            Task {
+                for await data in stream {
+                    if (try? await relay.send(data)) != nil { sent(data.count) }
+                }
+            }
+        }
+
+        func sendThroughRelay(_ data: Data) { relayOutgoing?.yield(data) }
+
+        func close() {
+            connection?.cancel()
+            relayOutgoing?.finish()
+            if let relay { Task { await relay.close() } }
+        }
+
         init(connection: NWConnection, isLocal: Bool) {
             self.connection = connection
+            relay = nil
             self.isLocal = isLocal
             if case .hostPort(let host, _) = connection.endpoint {
                 address = "\(host)"
@@ -126,13 +160,21 @@ final class CompanionServer {
         }
     }
 
+    /// What this Mac offers right now: everything in `features`, plus
+    /// picking up Linear tickets while Linear is connected here, so a
+    /// phone doesn't offer it on a Mac that can't.
+    static var offered: [String] {
+        features + (LinearAccount.shared.isConnected ? [CompanionFeature.linearTickets] : [])
+    }
+
     /// What this Mac offers beyond the protocol version.
-    static let features = [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.theme, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.projectMenu, CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.slashCommands,
+    static let features = [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.theme, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.projectMenu, CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.slashCommands,
                            CompanionFeature.notificationPrefs, CompanionFeature.usage,
                            CompanionFeature.imagePreviews, CompanionFeature.paging, CompanionFeature.sendTasks,
                            CompanionFeature.branchControls, CompanionFeature.agentLifecycle, CompanionFeature.shortcuts, CompanionFeature.dashboard,
                            CompanionFeature.codeReview, CompanionFeature.keepalive, CompanionFeature.offlineQueue,
-                           CompanionFeature.localNetwork, CompanionFeature.sideQuestions]
+                           CompanionFeature.localNetwork, CompanionFeature.sideQuestions, CompanionFeature.editFiles, CompanionFeature.addProject,
+                           CompanionFeature.relay]
 
     /// The port this server listens on: the app's, unless a test picks
     /// a free one of its own.
@@ -341,9 +383,48 @@ final class CompanionServer {
         }
     }
 
+    /// Takes a device that came through the relay. Its pairing code was
+    /// already checked by the relay handshake, and its hello is checked
+    /// again like anyone's.
+    func accept(relay connection: RelayHostConnection) {
+        let client = Client(relay: connection, sent: { [weak self] bytes in
+            Task { @MainActor in self?.onRelayUsage?(.init(messagesOut: 1, bytesOut: bytes)) }
+        })
+        clients[ObjectIdentifier(client)] = client
+        onRelayUsage?(.init(connections: 1))
+        Task { [weak self, weak client] in
+            do {
+                for try await data in connection.messages {
+                    guard let self, let client else { return }
+                    self.onRelayUsage?(.init(messagesIn: 1, bytesIn: data.count))
+                    self.handle(data, from: client)
+                }
+            } catch {}
+            if let self, let client { self.remove(client) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak client] in
+            MainActor.assumeIsolated {
+                guard let self, let client, !client.isAuthorized else { return }
+                self.remove(client)
+            }
+        }
+    }
+
+    /// Tells every client that asked where this Mac's room on the relay
+    /// is now, or that it has none.
+    func relayChanged() {
+        let endpoint = relayEndpoint?()
+        for client in clients.values where client.isAuthorized && client.features.contains(CompanionFeature.relay) {
+            send(.relay(endpoint), to: client)
+        }
+    }
+
+    /// True when a device is connected through the relay right now.
+    var hasRelayClients: Bool { clients.values.contains { $0.relay != nil } }
+
     private func remove(_ client: Client) {
         guard clients.removeValue(forKey: ObjectIdentifier(client)) != nil else { return }
-        client.connection.cancel()
+        client.close()
         for monitor in client.watchingFiles.values { monitor.release() }
         client.watchingFiles = [:]
         sentFiles[ObjectIdentifier(client)] = nil
@@ -358,7 +439,7 @@ final class CompanionServer {
     }
 
     private func receive(_ client: Client) {
-        client.connection.receiveMessage { [weak self, weak client] data, context, _, error in
+        client.connection?.receiveMessage { [weak self, weak client] data, context, _, error in
             MainActor.assumeIsolated {
                 guard let self, let client else { return }
                 if error != nil {
@@ -416,7 +497,7 @@ final class CompanionServer {
                 Analytics.capture(.iphonePaired)
             }
             send(.welcome(macName: Host.current().localizedName ?? "Mac", protocolVersion: companionProtocolVersion,
-                          features: Self.features,
+                          features: Self.offered,
                           appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String), to: client)
             let icons = snapshots.iconData()
             lastIcons = icons
@@ -474,7 +555,10 @@ final class CompanionServer {
             }
         case .features(let wanted):
             guard client.isAuthorized else { return }
-            client.features = Set(wanted).intersection(Self.features)
+            client.features = Set(wanted).intersection(Self.offered)
+            if client.features.contains(CompanionFeature.relay) {
+                send(.relay(relayEndpoint?()), to: client)
+            }
             if client.features.contains(CompanionFeature.theme) {
                 send(.theme(snapshots.themeColors()), to: client)
             }
@@ -589,6 +673,23 @@ final class CompanionServer {
                     send(.fileCode(projectID: projectID, path: path, runs: runs), to: client)
                 }
             }
+        case .writeFile(let projectID, let path, let text):
+            guard client.isAuthorized, let monitor = snapshots.fileMonitor(projectID: projectID) else { return }
+            Task { [weak self, weak client] in
+                // The same files reading offers, and nothing a link in the
+                // project points to outside it.
+                var problem: String?
+                if await Self.isListed(path, in: monitor) {
+                    let root = monitor.root
+                    problem = await Task.detached(priority: .userInitiated) {
+                        Self.write(text, toPath: path, in: root)
+                    }.value
+                } else {
+                    problem = "It's no longer in the project."
+                }
+                guard let self, let client else { return }
+                send(.fileSaved(projectID: projectID, path: path, problem: problem), to: client)
+            }
         case .image(let imageID):
             guard client.isAuthorized else { return }
             let paths = client.watching.compactMap { snapshots.transcriptPath(tabID: $0) }
@@ -624,6 +725,14 @@ final class CompanionServer {
                 let commands = await SlashCommandLibrary.shared.load(path: path)
                 guard let self, let client else { return }
                 send(.slashCommands(projectID: projectID, commands: commands), to: client)
+            }
+        case .day(let daysBack):
+            guard client.isAuthorized else { return }
+            Task { [weak self, weak client] in
+                guard let self else { return }
+                let day = await DayActivity.shared.companionDay(daysBack: min(max(daysBack, 0), 7), store: snapshots.store, terminals: snapshots.terminals)
+                guard let client else { return }
+                send(.day(day), to: client)
             }
         case .artifacts(let projectID):
             guard client.isAuthorized, let path = snapshots.projectPath(projectID) else { return }
@@ -680,6 +789,27 @@ final class CompanionServer {
             guard client.isAuthorized else { return }
             snapshots.store.showHiddenWorktrees(of: id)
             tick()
+        case .browseFolder(let path):
+            guard client.isAuthorized else { return }
+            Task { [weak self, weak client] in
+                let listing = await Task.detached(priority: .userInitiated) {
+                    FolderListing.read(path, home: NSHomeDirectory())
+                }.value
+                guard let self, let client else { return }
+                send(.folder(listing), to: client)
+            }
+        case .addProject(let path):
+            guard client.isAuthorized else { return }
+            let full = FolderListing.expand(path, home: NSHomeDirectory())
+            // On its start page, as a project added there by hand would be
+            // without the agent tab: nothing starts until it's asked for.
+            switch snapshots.store.addProject(path: full, opensClaude: false, source: .otherMac) {
+            case .added(let project), .alreadyHere(let project):
+                tick()
+                send(.projectAdded(path: full, projectID: project.id, problem: nil), to: client)
+            case .notAFolder:
+                send(.projectAdded(path: full, projectID: nil, problem: "There's no folder at \(full) on this Mac."), to: client)
+            }
         case .removeProject(let id):
             guard client.isAuthorized, snapshots.store.project(id)?.isWorktree == false else { return }
             snapshots.store.removeProject(id)
@@ -766,6 +896,31 @@ final class CompanionServer {
         case .refreshChanges(let projectID):
             guard client.isAuthorized, client.features.contains(CompanionFeature.branchControls) else { return }
             snapshots.refreshNow(projectID: projectID)
+        case .linearTickets:
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            Task { [weak self, weak client] in
+                guard let store = self?.snapshots.store else { return }
+                let list = await TicketPickup.list(store: store)
+                if let self, let client { send(.linearTickets(list), to: client) }
+            }
+        case .matchTickets(let identifiers):
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            // Only real identifiers, and no more than a screenful.
+            let wanted = Array(Set(identifiers.compactMap(LinearIssue.identifier(from:))).prefix(50))
+            Task { [weak self, weak client] in
+                guard let store = self?.snapshots.store else { return }
+                let result = await TicketPickup.match(identifiers: wanted, store: store)
+                if let self, let client { send(.ticketsMatched(result), to: client) }
+            }
+        case .startTickets(let tickets):
+            guard client.isAuthorized, client.features.contains(CompanionFeature.linearTickets), LinearAccount.shared.isConnected else { return }
+            Task { [weak self, weak client] in
+                guard let self else { return }
+                let failures = await TicketPickup.start(Array(tickets.prefix(50)), store: snapshots.store, terminals: snapshots.terminals)
+                Analytics.capture(.agentStarted, ["kind": "linear_pickup", "count": tickets.count - failures.count, "from_phone": true, "from_linear": true])
+                if let client { send(.ticketsStarted(failures: failures), to: client) }
+                tick()
+            }
         case .startTasks(let tasks):
             guard client.isAuthorized, client.features.contains(CompanionFeature.sendTasks) else { return }
             Task { [weak self, weak client] in
@@ -775,6 +930,22 @@ final class CompanionServer {
                 if let client { send(.tasksStarted(failures: failures), to: client) }
                 tick()
             }
+        }
+    }
+
+    /// Replaces a project's text file for another Mac. Returns why it
+    /// couldn't, or nil once it's written.
+    nonisolated static func write(_ text: String, toPath path: String, in root: URL) -> String? {
+        let target = root.appendingPathComponent(path).resolvingSymlinksInPath()
+        let folder = root.resolvingSymlinksInPath().path
+        guard target.path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") else {
+            return "It's a link to a file outside the project."
+        }
+        do {
+            try FileDrafts.write(text, to: target)
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -909,9 +1080,13 @@ final class CompanionServer {
     private func send(data: Data, to client: Client) {
         // Binary, so neither end makes a UTF-8 string of a frame that can
         // run to megabytes. Clients have always taken both.
+        guard let connection = client.connection else {
+            client.sendThroughRelay(data)
+            return
+        }
         let metadata = NWProtocolWebSocket.Metadata(opcode: .binary)
         let context = NWConnection.ContentContext(identifier: "message", metadata: [metadata])
-        client.connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
+        connection.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { _ in })
     }
 
     /// Passes a tab's side question on to the clients watching it. While

@@ -15,7 +15,7 @@ struct BenchPhoneApp: App {
         // First, so a crash anywhere in launch is reported next time.
         Analytics.start()
         let client = CompanionClient(deviceName: UIDevice.current.name,
-                                     features: [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.theme, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.slashCommands, CompanionFeature.notificationPrefs, CompanionFeature.usage, CompanionFeature.imagePreviews, CompanionFeature.paging, CompanionFeature.sendTasks, CompanionFeature.agentLifecycle, CompanionFeature.shortcuts, CompanionFeature.branchControls, CompanionFeature.dashboard, CompanionFeature.codeReview, CompanionFeature.keepalive, CompanionFeature.sideQuestions])
+                                     features: [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.theme, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.day, CompanionFeature.slashCommands, CompanionFeature.notificationPrefs, CompanionFeature.usage, CompanionFeature.imagePreviews, CompanionFeature.paging, CompanionFeature.sendTasks, CompanionFeature.linearTickets, CompanionFeature.agentLifecycle, CompanionFeature.shortcuts, CompanionFeature.branchControls, CompanionFeature.dashboard, CompanionFeature.codeReview, CompanionFeature.keepalive, CompanionFeature.sideQuestions, CompanionFeature.relay])
         // The notification extension opens sealed notifications.
         client.opensSealedNotifications = true
         // Keeps each Mac's last project list, for when it's asleep.
@@ -24,8 +24,14 @@ struct BenchPhoneApp: App {
         _pairing = State(initialValue: pairing)
         Analytics.launched(["paired_macs": pairing.macs.count])
         client.onSend = { PhoneAnalytics.log($0) }
+        // The Mac says where its room on the relay is, so a pairing made
+        // before it turned the relay on doesn't need scanning again.
+        client.onRelayChange = { host, relay in pairing.setRelay(relay, for: host) }
         _client = State(initialValue: client)
         AppDelegate.client = client
+        // Here rather than when the first screen appears: a button on a
+        // notification can start the app with no screen at all.
+        AppDelegate.pairing = pairing
         #if DEBUG
         // The chat timing log to a file too, where a simulator's can be read.
         if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
@@ -45,6 +51,9 @@ struct BenchPhoneApp: App {
                 } else if let mode = ProcessInfo.processInfo.environment["BENCH_CHECKLIST_SAMPLE"] {
                     // Screenshots: the checklist bar, folded or ("open") open.
                     ChecklistPreview(expanded: mode == "open")
+                } else if let kind = ProcessInfo.processInfo.environment["BENCH_SURFACE_SAMPLE"] {
+                    // Screenshots: the Lock Screen dashboard, drawn in the app.
+                    SurfacePreview(kind: kind)
                 } else if ProcessInfo.processInfo.environment["BENCH_MARKDOWN_SAMPLE"] != nil {
                     // Screenshots: render the Markdown sample on its own.
                     ScrollView { MarkdownText(text: MarkdownText.sample).padding(16) }.background(PhoneTheme.canvas)
@@ -61,6 +70,8 @@ struct BenchPhoneApp: App {
                 }
                 #endif
             }
+            // Pairing took: the list is about to take the pair screen's place.
+            .sensoryFeedback(.success, trigger: pairing.info != nil) { old, new in !old && new }
             .environment(pairing)
             .environment(client)
             .environment(navigator)
@@ -86,6 +97,9 @@ struct BenchPhoneApp: App {
             }
             .onChange(of: client.status) { _, status in
                 if status == .connected { activities.resendTokens() }
+            }
+            .onChange(of: client.path) { _, path in
+                if let path { Analytics.connectionPath("\(path)") }
             }
             .onChange(of: client.started?.sessionID) { _, _ in
                 if let started = client.started {
@@ -116,13 +130,17 @@ struct BenchPhoneApp: App {
                 guard navigator.path.isEmpty, let name = ProcessInfo.processInfo.environment["BENCH_OPEN_PROJECT"],
                       let project = client.snapshot?.projects.first(where: { $0.name == name }) else { return }
                 navigator.open(projectID: project.id, sessionID: project.sessions.first?.id)
-                // BENCH_OPEN_SCREEN=changes|diff|commit|agent|files goes one screen
-                // further, and file:<path> opens that file.
+                // BENCH_OPEN_SCREEN=changes|diff|commit|agent|files|past goes one screen
+                // further, files:<folder> opens that folder, and file:<path>
+                // opens that file.
                 let screen = ProcessInfo.processInfo.environment["BENCH_OPEN_SCREEN"] ?? ""
                 switch screen {
                 case "changes", "diff", "commit": navigator.push(ChangesRoute(projectID: project.id))
                 case "agent": navigator.push(NewAgentRoute(projectID: project.id))
                 case "files": navigator.push(FilesRoute(projectID: project.id))
+                case "past": navigator.push(PastSessionsRoute(projectID: project.id))
+                case _ where screen.hasPrefix("files:"):
+                    navigator.push(FilesRoute(projectID: project.id, folder: String(screen.dropFirst(6))))
                 case _ where screen.hasPrefix("file:"):
                     navigator.push(FileRoute(projectID: project.id, path: String(screen.dropFirst(5))))
                 default: break
@@ -172,7 +190,9 @@ struct BenchPhoneApp: App {
                     navigator.pendingURL = nil
                 }
             }
+            .onChange(of: client.lastUpdate) { _, _ in WidgetFeed.update(from: client) }
             .onChange(of: pairing.info, initial: true) { _, info in
+                if info == nil, !pairing.isDemo { WidgetFeed.clear() }
                 queue.use(info)
                 if let info { client.connect(info) } else if !pairing.isDemo { client.disconnect() }
             }
@@ -198,7 +218,11 @@ struct BenchPhoneApp: App {
                     if let info = pairing.info { client.connect(info) }
                     // Sends prompts that didn't go out, and checks on the rest.
                     Task { await queue.refresh() }
-                case .background: if !pairing.isDemo { client.disconnect() }
+                case .background:
+                    // Before the connection closes, so the widgets start
+                    // from what you just saw.
+                    WidgetFeed.update(from: client, force: true)
+                    if !pairing.isDemo { client.disconnect() }
                 default: break
                 }
             }

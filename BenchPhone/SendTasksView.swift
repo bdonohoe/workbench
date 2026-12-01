@@ -328,6 +328,16 @@ private struct TaskCard: View {
                     .foregroundStyle(PhoneTheme.ink)
                     .focused($focus, equals: .prompt)
                 if !wide { branchField }
+                if let ticket = task.ticket {
+                    Label {
+                        Text(verbatim: "Starts from \(ticket.identifier): \(ticket.title)")
+                            .lineLimit(2)
+                    } icon: {
+                        Image(systemName: "ticket")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(PhoneTheme.inkMuted)
+                }
                 TaskSourceLine(source: task.source)
                     .font(.footnote)
             }
@@ -435,7 +445,7 @@ private struct ProjectIconGrid: View {
     }
 }
 
-private extension View {
+extension View {
     /// A surface with a hairline edge and no shadow.
     func flatCard(outline: Color, width: CGFloat = 1) -> some View {
         background(PhoneTheme.surface)

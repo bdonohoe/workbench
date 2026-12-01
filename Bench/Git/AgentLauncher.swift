@@ -54,6 +54,17 @@ enum AgentLauncher {
                 continue
             }
             do {
+                if let ticket = task.ticket {
+                    // The request named a Linear ticket: start from it,
+                    // with what was said added under it.
+                    let prepared = try await LinearAgent.prepare(ticket.identifier)
+                    try await LinearAgent.start(prepared, parent: parent, branch: task.branch.trimmingCharacters(in: .whitespaces),
+                                                base: await preferredBase(repo: parent.url),
+                                                prompt: LinearTask.prompt(for: prepared.issue, adding: task.prompt),
+                                                select: false, store: store, terminals: terminals)
+                    TicketPickup.remember(ticket, projectID: projectID)
+                    continue
+                }
                 try await start(parent: parent, branch: task.branch.trimmingCharacters(in: .whitespaces),
                                 base: await preferredBase(repo: parent.url), prompt: task.prompt.trimmingCharacters(in: .whitespacesAndNewlines),
                                 files: parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),

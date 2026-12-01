@@ -157,6 +157,9 @@ struct PhoneSettings: View {
                 ForEach(MacTheme.Source.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            .sensoryFeedback(.selection, trigger: theme.source)
+            .sensoryFeedback(.selection, trigger: theme.lightThemeID + theme.darkThemeID)
+            .sensoryFeedback(.selection, trigger: appIcon)
             if theme.source == .builtIn {
                 themeRow("Light Mode", BuiltInTheme.light, $theme.lightThemeID)
                 themeRow("Dark Mode", BuiltInTheme.dark, $theme.darkThemeID)
@@ -302,6 +305,7 @@ private struct MacRow: View {
         switch path {
         case .tailscale: "Connected over Tailscale"
         case .local: "Connected over your home network"
+        case .relay: "Connected through the Workbench relay"
         }
     }
 }
@@ -439,8 +443,8 @@ struct PhoneUsageScreen: View {
                 }
                 .padding(16)
             } else {
-                ContentUnavailableView("No usage yet", systemImage: "chart.bar.xaxis",
-                                       description: Text("Workbench on your Mac is still reading Claude Code's logs."))
+                EmptyStateScaffold(title: "No usage yet", message: "Workbench on your Mac is still reading Claude Code's logs.",
+                                   symbol: "chart.bar.xaxis")
                     .padding(.top, 80)
             }
         }

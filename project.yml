@@ -89,6 +89,12 @@ targets:
         # Dictation, when it's turned on in Settings. Tools run in a tab
         # that ask for the microphone show this too.
         NSMicrophoneUsageDescription: Workbench uses the microphone when you dictate a message. A tool running in one of your tabs may also ask for it.
+        # The sessions dashboard in the menu bar, on macOS 27.3 and later
+        # (MacActivity, and the BenchWidgets extension that draws it).
+        NSSupportsLiveActivities: true
+        # The app group the app shares with that extension, to hand it
+        # project icons (DashboardIcons). Mac app groups start with the team.
+        BenchAppGroup: $(DEVELOPMENT_TEAM).$(BENCH_BUNDLE_PREFIX).Bench
     dependencies:
       - package: BenchKit
       - package: Sparkle
@@ -106,6 +112,8 @@ targets:
         codeSign: true
         copy:
           destination: executables
+      # Draws the menu bar Live Activity. Lands in Contents/PlugIns.
+      - target: BenchWidgets
     # Writes the commit the app was built from into its Info.plist, as
     # BenchGitCommit, with a "+" when the tree had uncommitted changes.
     # The sidebar's foot shows it (AppVersion). Runs on every build: the
@@ -152,8 +160,8 @@ targets:
         # installs keep their settings and updates.
         PRODUCT_NAME: Workbench
         PRODUCT_MODULE_NAME: Bench
-        MARKETING_VERSION: "0.10.1"
-        CURRENT_PROJECT_VERSION: 69
+        MARKETING_VERSION: "0.11"
+        CURRENT_PROJECT_VERSION: 72
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -171,6 +179,45 @@ targets:
         DEAD_CODE_STRIPPING: YES
         OTHER_LDFLAGS: "-lc++"
         # libghostty is built for Apple silicon only.
+        ARCHS: arm64
+
+  # The Mac app's Live Activity: the sessions dashboard in the menu bar.
+  # Live Activities need macOS 27.3, and Xcode 27.3 to build them in. An
+  # older Xcode builds this with nothing in it, and on an older macOS the
+  # system never asks it for anything.
+  BenchWidgets:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: BenchMacWidgets
+      # The dashboard's drawing, shared with the phone's Lock Screen.
+      - path: BenchPhoneWidgets/DashboardViews.swift
+    dependencies:
+      - package: BenchKit
+    info:
+      path: BenchMacWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Workbench
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Where the app leaves project icons for the roster (DashboardIcons).
+        BenchAppGroup: $(DEVELOPMENT_TEAM).$(BENCH_BUNDLE_PREFIX).Bench
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).Bench.widgets
+        PRODUCT_NAME: BenchWidgets
+        # Widget extensions must be sandboxed, though the app isn't.
+        CODE_SIGN_ENTITLEMENTS: BenchMacWidgets/BenchMacWidgets.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        MARKETING_VERSION: "0.11"
+        CURRENT_PROJECT_VERSION: 72
+        SWIFT_VERSION: 6.0
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
         ARCHS: arm64
 
   # Tests for the Mac app's own model and companion code. BenchKit has its
@@ -233,6 +280,9 @@ targets:
     sources:
       - path: BenchPhone
       - path: Analytics
+      # The Lock Screen dashboard's and the widgets' drawing, which a debug
+      # build of the app can show for a look without the Lock Screen.
+      - path: BenchPhoneWidgets/DashboardViews.swift
       - path: bench-icon.icon
         buildPhase: resources
       # Icons people can switch to in Settings (AppIconChoice in BenchKit).
@@ -264,8 +314,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: BenchPhone/BenchPhone.entitlements
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         PRODUCT_NAME: Bench
-        MARKETING_VERSION: "1.2.3"
-        CURRENT_PROJECT_VERSION: 68
+        MARKETING_VERSION: "1.2.6"
+        CURRENT_PROJECT_VERSION: 78
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -310,8 +360,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.notifications
         PRODUCT_NAME: BenchPhoneNotifications
         CODE_SIGN_ENTITLEMENTS: BenchPhoneNotifications/BenchPhoneNotifications.entitlements
-        MARKETING_VERSION: "1.2.3"
-        CURRENT_PROJECT_VERSION: 68
+        MARKETING_VERSION: "1.2.6"
+        CURRENT_PROJECT_VERSION: 78
         SWIFT_VERSION: 6.0
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -332,14 +382,17 @@ targets:
         # Must match the app's, or App Store Connect warns about a mismatch.
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Where the app leaves what the widgets show (WidgetSnapshot in BenchKit).
+        BenchSharedKeychainGroup: $(AppIdentifierPrefix)$(BENCH_BUNDLE_PREFIX).BenchPhone.shared
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.widgets
         PRODUCT_NAME: BenchPhoneWidgets
-        MARKETING_VERSION: "1.2.3"
-        CURRENT_PROJECT_VERSION: 68
+        CODE_SIGN_ENTITLEMENTS: BenchPhoneWidgets/BenchPhoneWidgets.entitlements
+        MARKETING_VERSION: "1.2.6"
+        CURRENT_PROJECT_VERSION: 78
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES

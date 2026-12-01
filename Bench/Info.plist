@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BenchAppGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(BENCH_BUNDLE_PREFIX).Bench</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
@@ -26,6 +28,8 @@
 	<string>Workbench looks for your Mac on your home network when Tailscale isn't available.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Workbench uses the microphone when you dictate a message. A tool running in one of your tabs may also ask for it.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUFeedURL</key>

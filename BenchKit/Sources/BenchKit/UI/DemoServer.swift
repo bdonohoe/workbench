@@ -9,6 +9,9 @@ final class DemoServer {
 
     private var projects: [CompanionProject] = []
     private var transcripts: [UUID: [TranscriptMessage]] = [:]
+    /// A project's changes once a Commit, Push or Open PR has moved them
+    /// on from the samples.
+    private var git: [UUID: ChangesSnapshot] = [:]
     private var watching: Set<UUID> = []
     private var timer: Task<Void, Never>?
     private var step = 0
@@ -29,7 +32,7 @@ final class DemoServer {
         build()
         output(.welcome(macName: "Demo Mac", protocolVersion: companionProtocolVersion,
                         features: [CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.placement,
-                                   CompanionFeature.planUsage, CompanionFeature.artifacts,
+                                   CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.day,
                                    CompanionFeature.slashCommands, CompanionFeature.notificationPrefs,
                                    CompanionFeature.usage, CompanionFeature.codeReview, CompanionFeature.sideQuestions],
                         appVersion: "0.7.3"))
@@ -93,6 +96,8 @@ final class DemoServer {
             output(.slashCommands(projectID: id, commands: SlashCommand.builtIn + [
                 SlashCommand(name: "release", description: "Bump the version and publish a build", source: .project),
             ]))
+        case .day(let daysBack):
+            output(.day(demoDay(daysBack: daysBack)))
         case .artifacts(let id):
             output(.artifacts(projectID: id, links: id == recipes ? [
                 ArtifactLink(url: "https://claude.ai/artifact/demo-shopping", title: "Shopping list mockup",
@@ -100,13 +105,15 @@ final class DemoServer {
                 ArtifactLink(url: "https://claude.ai/artifact/demo-colors", title: "Dark mode color audit",
                              updated: .now.addingTimeInterval(-90_000), icon: "palette", sessionTitle: "Support dark mode"),
             ] : []))
-        case .resumeSession, .newClaudeTab, .newAgent, .splitTasks, .startTasks:
+        case .resumeSession, .newClaudeTab, .newAgent, .splitTasks, .startTasks, .linearTickets, .matchTickets, .startTickets:
             output(.problem("This is a demo, so it can't start sessions. Pair with Workbench on your Mac to do that for real."))
         case .reorderProjects(let ids):
             projects.sort { (ids.firstIndex(of: $0.id) ?? .max) < (ids.firstIndex(of: $1.id) ?? .max) }
             sendProjects()
         case .interrupt(let id):
             interrupt(id)
+        case .setPermissionMode(let id, let mode):
+            update(id) { $0.permissionMode = mode }
         case .askSideQuestion(let id, let questionID, let question):
             var asked = SideQuestion(id: questionID, question: question)
             output(.sideQuestion(sessionID: id, question: asked))
@@ -122,7 +129,7 @@ final class DemoServer {
             place(id) { $0.section = active ? .active : .inactive }
         case .hello, .ping, .unwatchChanges, .unwatchFiles, .registerPush, .notificationPrefs, .registerActivity, .registerActivityStart, .registerDashboard, .features, .takeBackQueue, .sendQueueNow, .image, .earlierTranscript, .setBaseRef, .refreshChanges, .closeSession, .removeAgent, .runShortcut, .stopShortcut, .dismissSideQuestion,
              .renameProject, .setProjectIcon, .showHiddenWorktrees, .removeProject, .hideExternalWorktree, .setNotifiesPhone,
-             .setClaudeAccount, .setPermissionMode:
+             .setClaudeAccount, .setPermissionMode, .writeFile, .browseFolder, .addProject:
             break
         }
     }
@@ -132,6 +139,7 @@ final class DemoServer {
     private func reply(to id: UUID, text: String) {
         output(.sent(sessionID: id, ok: true, problem: nil))
         append(id, .user, text)
+        if let action = ChangesAction.matching(prompt: text) { return act(action, in: id) }
         update(id) {
             $0.activity = .working
             $0.suggestion = nil
@@ -336,6 +344,38 @@ final class DemoServer {
         }
     }
 
+    /// A made-up working day, from 8 in the morning until now.
+    private func demoDay(daysBack: Int) -> CompanionDay {
+        let now = Date()
+        let today = Calendar.current.startOfDay(for: now)
+        let start = Calendar.current.date(byAdding: .day, value: -daysBack, to: today) ?? today
+        let end = daysBack == 0 ? now : start.addingTimeInterval(17.5 * 3600)
+        func at(_ hour: Double) -> Date { start.addingTimeInterval(hour * 3600) }
+        func row(_ id: UUID, _ name: String, work: [(Double, Double, String)], waits: [(Double, Double, String)] = [],
+                 finishes: [(Double, String)] = [], lines: (Int, Int) = (0, 0), working: Bool = false, waiting: Bool = false) -> CompanionDay.Row? {
+            var day = ProjectDay(id: id)
+            day.work = work.compactMap { DaySpan(kind: .working, start: at($0.0), end: at($0.1), text: $0.2).clipped(from: start, to: end) }
+                .filter { $0.start < end }
+            day.waits = waits.compactMap { DaySpan(kind: .waiting, start: at($0.0), end: at($0.1), text: $0.2).clipped(from: start, to: end) }
+                .filter { $0.start < end }
+            day.finishes = finishes.filter { at($0.0) <= end }.map { DayFinish(at: at($0.0), summary: $0.1) }
+            day.prompts = day.work.map { DayFinish(at: $0.start, prompt: $0.text) }
+            (day.linesAdded, day.linesRemoved) = lines
+            return day.isEmpty ? nil : CompanionDay.Row(name: name, day: day, isWorking: working && daysBack == 0, isWaiting: waiting && daysBack == 0)
+        }
+        let rows = [
+            row(recipes, "Recipes", work: [(8.3, 9.1, "Add a photo picker to the recipe editor"), (9.4, 10.2, "Crop photos to a square"), (12.7, 13.9, "Add tests for the picker")],
+                waits: [(9.1, 9.4, "Run the photo picker tests")], finishes: [(10.2, "Photos crop to a square, with a pinch to adjust."), (13.9, "Six new tests cover the picker, and all pass.")],
+                lines: (412, 96)),
+            row(website, "Website", work: [(9.7, 11.8, "Build the pricing page")], waits: [(10.1, 11.3, "Which layout should the pricing page use?")],
+                finishes: [(11.8, "The pricing page is up with three columns.")], lines: (268, 31)),
+            row(notes, "Field Notes", work: [(10.0, 10.8, "Fix duplicate notes after a sync conflict"), (11.5, 12.2, "Merge conflicted notes by edit time")],
+                finishes: [(12.2, "Conflicted notes now merge by edit time. Four new tests.")], lines: (182, 41)),
+            row(blog, "Blog", work: [(8.1, 8.7, "Add an RSS feed")], finishes: [(8.7, "The feed is at /feed.xml with full post text.")], lines: (96, 3)),
+        ].compactMap { $0 }
+        return CompanionDay(daysBack: daysBack, start: start, readAt: end, rows: rows, cost: daysBack == 0 ? 18.4 : nil)
+    }
+
     private func build() {
         let minute: TimeInterval = 60
         projects = [
@@ -349,7 +389,9 @@ final class DemoServer {
                     canReply: true, since: .now.addingTimeInterval(-6 * minute), checklist: Self.checklist(done: 2),
                     agents: [AgentStatus(toolUseID: "r7t", description: "Find where recipes are saved and synced", type: "Explore",
                                          isFinished: false, isRunning: true, action: "Reading CloudSync.swift", steps: 6,
-                                         startedAt: .now.addingTimeInterval(-50))])]),
+                                         startedAt: .now.addingTimeInterval(-50))],
+                    permissionMode: PermissionMode.acceptEdits.rawValue)],
+                uncommittedAdditions: 30, uncommittedDeletions: 1),
             CompanionProject(
                 id: shoppingAgent, name: "dark-mode", repoName: "recipes", path: "~/Code/recipes-agents/dark-mode",
                 branch: "agent/dark-mode", parentID: recipes, activity: .done,
@@ -367,7 +409,8 @@ final class DemoServer {
                              AgentStatus(toolUseID: "a2bt", description: "Check images and icons for dark variants", type: "Explore",
                                          isFinished: true, isRunning: false, steps: 9,
                                          startedAt: .now.addingTimeInterval(-39 * minute), finishedAt: .now.addingTimeInterval(-38 * minute - 40))],
-                    suggestion: "merge the PR")]),
+                    suggestion: "merge the PR")],
+                uncommittedAdditions: 124, uncommittedDeletions: 18),
             CompanionProject(
                 id: website, name: "Website", repoName: "website", path: "~/Code/website", branch: "pricing-page",
                 activity: .waiting,
@@ -375,7 +418,8 @@ final class DemoServer {
                     id: websiteSession, title: "Pricing page", activity: .waiting,
                     prompt: "Add a pricing page with the three plans, and link it from the nav.",
                     question: "Claude wants to run: npm run build", isAllowOrDeny: true, canReply: true,
-                    since: .now.addingTimeInterval(-2 * minute))]),
+                    since: .now.addingTimeInterval(-2 * minute), command: "npm run build")],
+                uncommittedAdditions: 1, uncommittedDeletions: 0),
             CompanionProject(
                 id: notes, name: "Field Notes", repoName: "field-notes", path: "~/Code/field-notes", branch: "main",
                 activity: .waiting,
@@ -388,11 +432,12 @@ final class DemoServer {
                     questions: [CompanionQuestion(
                         question: "What should an empty notebook export as?", header: "Empty export",
                         options: [.init(label: "A title page", description: "One page with the notebook's name and date."),
-                                  .init(label: "Nothing, with a message", description: "Skip the file and say the notebook is empty.")])])]),
+                                  .init(label: "Nothing, with a message", description: "Skip the file and say the notebook is empty.")])])],
+                uncommittedAdditions: 3, uncommittedDeletions: 1),
             CompanionProject(
                 id: blog, name: "Blog", repoName: "blog", path: "~/Code/blog", branch: "main", activity: .idle,
                 deploy: CompanionDeploy(state: .deploying, prNumber: 18, place: "blog / production", url: nil),
-                defaultBranch: "main"),
+                defaultBranch: "main", uncommittedAdditions: 9, uncommittedDeletions: 2),
         ]
 
         for index in projects.indices where !projects[index].isWorktree {
@@ -449,23 +494,103 @@ final class DemoServer {
     }
 
     private func changes(for id: UUID) -> ChangesSnapshot {
-        switch id {
+        if let moved = git[id] { return moved }
+        return switch id {
         case recipes:
             ChangesSnapshot(branch: "main", baseRef: "origin/main", unstaged: [
                 FileChange(path: "Recipes/Models/ShoppingList.swift", kind: .untracked, additions: 24, deletions: 0, section: .unstaged),
                 FileChange(path: "Recipes/Models/RecipeStore.swift", kind: .modified, additions: 6, deletions: 1, section: .unstaged),
-            ])
+            ], upstream: "origin/main", unpushed: 0, branches: ["main"])
         case shoppingAgent:
-            ChangesSnapshot(branch: "agent/dark-mode", baseRef: "origin/main", againstBase: [
+            // Work since the pull request went up, not committed yet.
+            ChangesSnapshot(branch: "agent/dark-mode", baseRef: "origin/main", unstaged: [
+                FileChange(path: "Recipes/Views/ShoppingListView.swift", kind: .modified, additions: 96, deletions: 14, section: .unstaged),
+                FileChange(path: "Recipes/Models/RecipeStore.swift", kind: .modified, additions: 28, deletions: 4, section: .unstaged),
+            ], againstBase: [
                 FileChange(path: "Recipes/Views/RecipeCard.swift", kind: .modified, additions: 4, deletions: 3, section: .againstBase),
             ], commits: [Commit(hash: "4f1c2a9e", shortHash: "4f1c2a9", subject: "Support dark mode", body: "",
-                                author: "Claude", date: .now.addingTimeInterval(-1600), additions: 4, deletions: 3)])
+                                author: "Claude", date: .now.addingTimeInterval(-1600), additions: 4, deletions: 3)],
+                            upstream: "origin/agent/dark-mode", unpushed: 0, branches: ["main"])
         case website:
             ChangesSnapshot(branch: "pricing-page", baseRef: "origin/main", unstaged: [
                 FileChange(path: "src/components/Nav.astro", kind: .modified, additions: 1, deletions: 0, section: .unstaged),
-            ])
+            ], branches: ["main"])
+        case notes:
+            ChangesSnapshot(branch: "main", baseRef: "origin/main", unstaged: [
+                FileChange(path: "FieldNotes/Exporter.swift", kind: .modified, additions: 3, deletions: 1, section: .unstaged),
+            ], upstream: "origin/main", unpushed: 0, branches: ["main"])
+        case blog:
+            ChangesSnapshot(branch: "main", baseRef: "origin/main", unstaged: [
+                FileChange(path: "posts/shopping-lists.md", kind: .modified, additions: 9, deletions: 2, section: .unstaged),
+            ], upstream: "origin/main", unpushed: 0, branches: ["main"])
         default:
-            ChangesSnapshot(branch: "main", baseRef: "origin/main")
+            ChangesSnapshot(branch: "main", baseRef: "origin/main", upstream: "origin/main", unpushed: 0, branches: ["main"])
+        }
+    }
+
+    /// Acts out a Commit, Push or Open PR from the Changes screen: the
+    /// session works for a moment, then the project's changes, counts and
+    /// pull request move on as they would on a Mac.
+    private func act(_ action: ChangesAction, in sessionID: UUID) {
+        guard let id = projects.first(where: { $0.sessions.contains { $0.id == sessionID } })?.id else { return }
+        let command = switch action {
+        case .commit: "git commit"
+        case .push: "git push"
+        case .pullRequest: "gh pr create"
+        }
+        update(sessionID) {
+            $0.activity = .working
+            $0.action = "Running \(command)"
+            $0.question = nil
+            $0.questions = nil
+            $0.isAllowOrDeny = false
+            $0.since = .now
+        }
+        later(3) { [self] in
+            var state = changes(for: id)
+            let branch = state.branch ?? "main"
+            var said = ""
+            // Open PR commits what's uncommitted and pushes first.
+            if action != .push, !(state.staged + state.unstaged).isEmpty {
+                let files = state.staged + state.unstaged
+                let subject = id == website ? "Link the pricing page from the nav" : "Polish the shopping list in dark mode"
+                state.commits.insert(Commit(hash: "9b3e7d1\(nextID)", shortHash: "9b3e7d1", subject: subject, body: "", author: "Claude",
+                                            date: .now, additions: files.reduce(0) { $0 + $1.additions },
+                                            deletions: files.reduce(0) { $0 + $1.deletions }), at: 0)
+                state.againstBase += files.filter { file in !state.againstBase.contains { $0.path == file.path } }.map {
+                    FileChange(path: $0.path, kind: $0.kind == .untracked ? .added : $0.kind,
+                               additions: $0.additions, deletions: $0.deletions, section: .againstBase)
+                }
+                state.staged = []
+                state.unstaged = []
+                state.unpushed = (state.unpushed ?? 0) + 1
+                said = "Committed as 9b3e7d1: \(subject). Nothing is pushed yet."
+            }
+            if action != .commit {
+                state.upstream = "origin/\(branch)"
+                state.unpushed = 0
+                said = "Pushed \(branch) to origin."
+            }
+            git[id] = state
+            output(.changes(projectID: id, snapshot: state))
+            if let index = projects.firstIndex(where: { $0.id == id }) {
+                projects[index].uncommittedAdditions = 0
+                projects[index].uncommittedDeletions = 0
+                if action == .pullRequest {
+                    let title = state.commits.first?.subject ?? branch
+                    projects[index].pullRequest = CompanionPullRequest(
+                        number: 43, title: title, url: URL(string: "https://github.com")!, state: .open, checks: .pending,
+                        passedCount: 0, totalCount: 3, failingNames: [])
+                    said = "Opened pull request #43, \(title). Its checks are running."
+                }
+            }
+            append(sessionID, .assistant, said)
+            update(sessionID) {
+                $0.activity = .done
+                $0.action = nil
+                $0.summary = said
+                $0.stoppedAt = .now
+            }
         }
     }
 
@@ -620,6 +745,32 @@ final class DemoServer {
     ]
 
     private static let fileTexts: [String: String] = [
+        "FieldNotes/Exporter.swift": """
+        @@ -12,3 +12,5 @@
+             func export(_ notebook: Notebook) -> Data {
+        -        let first = notebook.pages.first!
+        +        guard let first = notebook.pages.first else {
+        +            return emptyExport(for: notebook)
+        +        }
+                 return render(first, in: notebook)
+        """,
+        "posts/shopping-lists.md": """
+        @@ -1,6 +1,13 @@
+         # Shopping lists are here
+
+        -Recipes can now make a list for you.
+        -More soon.
+        +Recipes can now make a shopping list for you.
+        +
+        +- Add ingredients from any recipe
+        +- Check them off at the store
+        +- Lists sync between your devices
+        +
+        +Dark mode is next. It's in review now,
+        +and should be out this week.
+        +
+         Thanks for reading.
+        """,
         "README.md": "# Demo project\n\nThis is sample content from Workbench's demo. Pair with Workbench on your Mac to see your own projects here.\n",
         "Recipes/Views/ShoppingListView.swift": """
         import SwiftUI

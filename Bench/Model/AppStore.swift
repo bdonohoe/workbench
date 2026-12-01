@@ -110,6 +110,15 @@ final class AppStore {
     var showsOverview = false {
         didSet { if showsOverview { settingsSection = nil } }
     }
+    /// Where the Overview was opened from, for analytics.
+    enum OverviewSource: String {
+        case sidebar, rail, menu, commandBar = "command_bar", menuBar = "menu_bar", notification
+    }
+    /// Opens the Overview. Asking again while it's showing isn't counted.
+    func showOverview(from source: OverviewSource) {
+        if !showsOverview { Analytics.capture(.overviewOpened, ["from": source.rawValue]) }
+        showsOverview = true
+    }
     /// The Settings page's section while Settings fills the main area and
     /// its sections take over the sidebar. nil when it's closed.
     var settingsSection: SettingsSection? = AppStore.openingSection {
@@ -146,6 +155,8 @@ final class AppStore {
     var newAgentParentID: UUID?
     /// True while the Send Tasks sheet is open.
     var showsSendTasks = false
+    /// True while the Pick Up Tickets sheet is open.
+    var showsPickUpTickets = false
     /// Asks Settings > Claude Accounts to open its Add Account sheet.
     var addsClaudeAccount = false
     /// The other Mac the open Send Tasks sheet sends to, if any.
@@ -785,7 +796,7 @@ final class AppStore {
 
     /// How a project was added, for analytics.
     enum ProjectSource: String {
-        case welcome, drop, folderPicker = "folder_picker", benchCommand = "bench_command"
+        case welcome, drop, folderPicker = "folder_picker", benchCommand = "bench_command", otherMac = "other_mac"
     }
 
     enum AddOutcome {
@@ -939,6 +950,11 @@ final class AppStore {
         projects[index].hiddenWorktrees = nil
         save()
         onWorktreeLookNeeded?()
+    }
+
+    /// Notes the Linear ticket an agent was started from.
+    func setLinear(_ link: LinearLink?, for projectID: UUID) {
+        update(projectID) { $0.linear = link }
     }
 
     func setWorktreeSetup(files: [String], command: String?, for projectID: UUID) {
