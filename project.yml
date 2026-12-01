@@ -89,6 +89,14 @@ targets:
         # Dictation, when it's turned on in Settings. Tools run in a tab
         # that ask for the microphone show this too.
         NSMicrophoneUsageDescription: Workbench uses the microphone when you dictate a message. A tool running in one of your tabs may also ask for it.
+        # macOS holds Workbench responsible for what its tabs run, so a tool
+        # can only ask for Reminders if Workbench says why. Command line
+        # tools ask through EventKit, which needs just the text. AppleScript
+        # asks to control the Reminders app, which also needs the
+        # apple-events entitlement (Bench.entitlements). Without these macOS
+        # refuses without asking.
+        NSRemindersFullAccessUsageDescription: An agent or tool running in one of your Workbench tabs wants to see and change your reminders.
+        NSAppleEventsUsageDescription: An agent or tool running in one of your Workbench tabs wants to use AppleScript to control this app.
         # The sessions dashboard in the menu bar, on macOS 27.3 and later
         # (MacActivity, and the BenchWidgets extension that draws it).
         NSSupportsLiveActivities: true
