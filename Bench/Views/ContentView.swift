@@ -258,9 +258,12 @@ struct ContentView: View {
                     openWindow(id: "feedback")
                 }
                 // BENCH_OPEN_SECTION=<a Settings section> opens it at launch,
-                // and BENCH_OPEN_SECTION=usage opens Usage.
+                // and BENCH_OPEN_SECTION=usage or overview opens that page.
                 if ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"] == "usage" {
                     store.showsUsage = true
+                }
+                if ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"] == "overview" {
+                    store.showsOverview = true
                 }
                 if let section = ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"].flatMap(SettingsSection.init(rawValue:)) {
                     store.settingsSection = section
