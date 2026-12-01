@@ -886,9 +886,13 @@ private struct TabSwitcherList: View {
 
     private func row(_ tab: SessionTab) -> some View {
         HStack(spacing: 10) {
-            ActivityMark(activity: tab.activity, size: 14)
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            // Idle has no mark, but keeps the room for one so names line up.
+            ZStack {
+                Color.clear
+                ActivityMark(activity: tab.activity, size: 14)
+            }
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(tab.name)
                     .font(.system(.subheadline, design: .rounded, weight: .semibold))
