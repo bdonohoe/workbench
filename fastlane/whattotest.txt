@@ -1,4 +1,14 @@
-New in this build: more of Linear on the phone, and Markdown files that actually look like Markdown. The Linear parts need the newest Workbench on your Mac (newer than 0.11) with Linear connected there. With an older Mac they just won't show up. The Markdown preview works with any Mac.
+New in this build: the Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low if you close agents as you finish with them. This part needs the next Workbench update on your Mac (newer than 0.11.1), and it can't bring back agents you closed before updating your Mac.
+
+• Closed agents. If you closed 2 or more, they share a row in the timeline. Tap it to see each one. They're also in Latest, but there's nothing left to open, so tapping them there does nothing.
+
+• The project count is right. "Across 5 projects" used to count every agent as its own project (oops). Now agents count toward the project they belong to. This one needs the Mac update too.
+
+• How it's counted. Tap the new info button at the top of the Overview to see what goes into the numbers. You'll see this with any Mac that has the Overview, but what it says about closed agents is only true once your Mac is updated.
+
+Things to look for in the Overview: totals that drop when you close an agent, a closed agent that's missing or counted twice, a closed agents row that won't open, and text that's hard to read.
+
+Also new in 1.2.6: more of Linear on the phone, and Markdown files that actually look like Markdown. The Linear parts need the newest Workbench on your Mac (newer than 0.11) with Linear connected there. With an older Mac they just won't show up. The Markdown preview works with any Mac.
 
 • Pick up more than your own tickets. Pick Up Tickets now has a menu at the top for whose tickets to show: Assigned to You, Unassigned in Your Teams, or one of your teams. Lists that aren't only yours say who has each ticket, a long list gets a search field, and it remembers what you picked last time.
 
@@ -19,27 +29,3 @@ New in 1.2.6: pick up your Linear tickets from the phone. It needs Workbench 0.1
 • Brain Dump. A request that names one of your tickets, like "do ENG-412", starts from that ticket and says so on its card.
 
 Things to look for here: a ticket button that doesn't appear after connecting Linear on the Mac (reconnect the phone once), tickets matched to the wrong project, a list that stays on "Asking Linear", and agents that don't start.
-
-New in 1.2.5: an Overview of the day your agents have had. Tap the chart button at the top of the project list. It needs Workbench 0.10.3 or later on your Mac, and the button won't appear until your Mac has it.
-
-• Fixed: tapping a notification crashed the app. A tap now opens that project or agent, whether the app was already running or not. Please try it: tap a "needs you" or "finished" notification from the Lock Screen and from a banner.
-
-• Overview. Four totals for the day (time agents worked, prompts you sent, lines they wrote and removed, and how long they waited on you), then a timeline with a row for each project. Bars show when its agents worked, amber shows when they were stopped on a question for you, and a green dot marks where work finished. Under that: the latest things that finished or needed you, and where the time went by project. Switch between Today and Yesterday at the top. Tap a project to open it.
-
-Also in recent builds: reach your Mac from anywhere without Tailscale, through the Workbench relay. It needs the newest Workbench on your Mac, with "Use the Workbench relay" turned on in Settings > Remote Access. Also in this build: answering from notifications, widgets, and git actions from the phone. Several of these need the newest Workbench on your Mac. With an older Mac they simply won't appear.
-
-• The Workbench relay. Once your Mac has it turned on, open the app once on your home Wi-Fi or Tailscale so the phone learns about it (no need to scan again). After that it connects from anywhere. Your home network and Tailscale are still used first when they answer. Settings shows which way you're connected. Messages are sealed on your devices, so the relay can't read them.
-
-• Answer from a notification. Long press a "needs you" notification for Allow, Deny and Reply, or a "finished" one for Reply. The answer goes to your Mac without opening the app. Allow and Reply ask you to unlock first. If it can't be sent, a second notification tells you. (Needs the new Mac build.)
-
-• Widgets. Add "Sessions" to the Home Screen (small or medium) or the Lock Screen (round or wide). They show how many sessions need you and what's working. They only update while the app is open, and after 20 minutes they show "as of" the time they were last right.
-
-• Lock Screen dashboard. Working sessions show their checklist as step segments with a count like 2/5 (needs the new Mac build), and the dashboard now uses the theme you picked in the app. A dashboard that's already running keeps its old colors until you start a new one.
-
-• Uncommitted changes on rows. Done and quiet rows in the project list show lines added and removed. (Needs the new Mac build.)
-
-• Commit, Push and Open PR. The Changes screen has a bar at the bottom for the next step. It asks the project's agent to do it, shows how it's going, and ends with the result. Tap a pull request card to open it.
-
-• Fixed: on a narrow screen (an iPhone Duo's outer display) the model and permission pills pushed the whole chat off the left edge. The permission pill now shrinks to its symbol when there isn't room.
-
-Things to look for: a notification tap that closes the app or opens the wrong project, an Overview that stays on "Reading the day", bars or totals that don't match what your agents did, a timeline that's hard to read with many projects, slow or failed connections away from home with Tailscale off, a connection that stays on the relay when you're back home, notification buttons that don't show or don't reach the Mac, an Allow that answers the wrong question, widgets that stay empty after you've opened the app, dashboard colors that are hard to read on your wallpaper, and git actions that finish without saying how they went.
