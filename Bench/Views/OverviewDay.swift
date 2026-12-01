@@ -1,6 +1,14 @@
 import BenchKit
 import SwiftUI
 
+/// A project's or worktree's row in the day.
+struct DayRow: Identifiable {
+    let project: Project
+    let isClosed: Bool
+    let day: ProjectDay
+    var id: UUID { project.id }
+}
+
 /// The top of the Overview: the day your agents have had. A few totals, a
 /// timeline with a row per project, what's happened since you last looked,
 /// and where the time went.
@@ -23,10 +31,13 @@ struct OverviewDay: View {
         return Calendar.current.date(byAdding: .day, value: -daysBack, to: today) ?? today
     }
 
-    /// Projects with anything in the day, in sidebar order.
-    private var rows: [(project: Project, day: ProjectDay)] {
+    /// Projects with anything in the day, in sidebar order, with the agents
+    /// each has closed.
+    private var rows: [DayRow] {
         guard activity.day == dayStart else { return [] }
-        return store.projects.compactMap { project in activity.projects[project.id].map { (project, $0) } }
+        return store.dayProjects(since: dayStart).compactMap { entry in
+            activity.projects[entry.id].map { DayRow(project: entry.project, isClosed: entry.isClosed, day: $0) }
+        }
     }
 
     var body: some View {
@@ -52,7 +63,7 @@ struct OverviewDay: View {
         .task(id: daysBack) {
             UsageLedger.shared.refresh()
             while !Task.isCancelled {
-                await activity.refresh(day: dayStart, sources: store.projects.map { DayActivity.Source(id: $0.id, path: $0.path) }, live: daysBack == 0 ? DayActivity.live(store: store, terminals: terminals) : [:])
+                await activity.refresh(day: dayStart, sources: DayActivity.sources(store.dayProjects(since: dayStart)), live: daysBack == 0 ? DayActivity.live(store: store, terminals: terminals) : [:])
                 try? await Task.sleep(for: .seconds(15))
             }
         }
@@ -64,7 +75,16 @@ struct OverviewDay: View {
         project.isWorktree ? (project.branch ?? project.name) : project.name
     }
 
+    static func openHelp(_ project: Project, isClosed: Bool) -> String {
+        isClosed ? "\(label(project)) is closed. Open \(project.repoName)" : "Open \(project.name)"
+    }
+
     private func open(_ project: Project) {
+        // A closed agent's project is as close as you can get.
+        guard store.project(project.id) != nil else {
+            if let parentID = project.parentID, store.project(parentID) != nil { store.selectedProjectID = parentID }
+            return
+        }
         // The tab that needs you, or is working, when there is one.
         let tab = items.first { $0.project.id == project.id && $0.activity == .waiting }
             ?? items.first { $0.project.id == project.id && $0.activity != .idle }
@@ -91,10 +111,12 @@ struct OverviewDay: View {
 
     // MARK: Totals
 
-    private func tiles(_ rows: [(project: Project, day: ProjectDay)]) -> some View {
+    private func tiles(_ rows: [DayRow]) -> some View {
         let waiting = activity.waitingTime
         let prompts = activity.promptCount
-        let work = DayTile(caption: rows.count == 1 ? "of agent work in 1 project" : "of agent work across \(rows.count) projects") {
+        // An agent's row counts toward its project.
+        let projects = Set(rows.map { $0.project.parentID ?? $0.id }).count
+        let work = DayTile(caption: projects == 1 ? "of agent work in 1 project" : "of agent work across \(projects) projects") {
             Text(DayText.duration(activity.workingTime))
         }
         let asked = DayTile(caption: prompts == 1 ? "prompt from you" : "prompts from you") {
@@ -133,10 +155,11 @@ struct OverviewDay: View {
         var length: TimeInterval = 0
     }
 
-    private func events(_ rows: [(project: Project, day: ProjectDay)]) -> [Event] {
+    private func events(_ rows: [DayRow]) -> [Event] {
         let readAt = activity.readAt ?? .now
         var events: [Event] = []
-        for (project, day) in rows {
+        for row in rows {
+            let (project, day) = (row.project, row.day)
             // Work still going. Finished work is in the feed as its finish.
             if daysBack == 0, let span = day.work.last, readAt.timeIntervalSince(span.end) < 2,
                items.contains(where: { $0.project.id == project.id && $0.activity == .working }) {
@@ -158,7 +181,7 @@ struct OverviewDay: View {
         return events.sorted { $0.at > $1.at }
     }
 
-    private func feed(_ rows: [(project: Project, day: ProjectDay)]) -> some View {
+    private func feed(_ rows: [DayRow]) -> some View {
         let all = events(rows)
         let fresh = daysBack == 0 ? lastLooked.map { looked in all.filter { $0.at > looked } } ?? [] : []
         let shown = Array((fresh.isEmpty ? all : fresh).prefix(8))
@@ -213,12 +236,12 @@ struct OverviewDay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(event.text ?? "Open \(event.project.name)")
+        .help(event.text ?? Self.openHelp(event.project, isClosed: store.project(event.project.id) == nil))
     }
 
     // MARK: Where the day went
 
-    private func shares(_ rows: [(project: Project, day: ProjectDay)]) -> some View {
+    private func shares(_ rows: [DayRow]) -> some View {
         let sorted = rows.filter { $0.day.workingTime >= 30 }.sorted { $0.day.workingTime > $1.day.workingTime }
         let top = Array(sorted.prefix(5))
         let rest = sorted.dropFirst(5)
@@ -227,7 +250,8 @@ struct OverviewDay: View {
         return VStack(alignment: .leading, spacing: 10) {
             DayHeading("Where the day went")
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(top, id: \.project.id) { project, day in
+                ForEach(top) { row in
+                    let (project, day) = (row.project, row.day)
                     HStack(spacing: 10) {
                         ProjectIcon(project: project, image: icons.image(for: project), size: 16)
                         Text(OverviewDay.label(project))
@@ -266,7 +290,7 @@ struct OverviewDay: View {
         var parts: [String] = []
         if !rest.isEmpty {
             let time = DayText.duration(rest.reduce(0) { $0 + $1.workingTime })
-            parts.append(rest.count == 1 ? "1 more project adds \(time)." : "\(rest.count) more projects add \(time).")
+            parts.append(rest.count == 1 ? "1 more adds \(time)." : "\(rest.count) more add \(time).")
         }
         if cost >= 0.01 {
             let formatter = NumberFormatter()
@@ -286,13 +310,15 @@ struct OverviewDay: View {
 /// when they waited on you, and when they finished.
 private struct DayTimelinePanel: View {
     @Environment(ProjectIcons.self) private var icons
-    let rows: [(project: Project, day: ProjectDay)]
+    let rows: [DayRow]
     let dayStart: Date
     let isToday: Bool
     let readAt: Date
     let open: (Project) -> Void
 
     private static let labelWidth: CGFloat = 168
+    /// Closed agents share a row until you open it up.
+    @State private var showsClosed = false
 
     private var range: (start: Date, end: Date) {
         DayText.hours(spans: rows.flatMap { $0.day.work + $0.day.waits }, dayStart: dayStart, readAt: readAt, isToday: isToday)
@@ -306,23 +332,14 @@ private struct DayTimelinePanel: View {
                 Color.clear.frame(width: Self.labelWidth, height: 1)
                 axis(range: range, length: length)
             }
-            ForEach(rows, id: \.project.id) { project, day in
-                HStack(spacing: 0) {
-                    Button { open(project) } label: {
-                        HStack(spacing: 8) {
-                            ProjectIcon(project: project, image: icons.image(for: project), size: 16)
-                            Text(OverviewDay.label(project))
-                                .font(.ui(size: 13, weight: project.isWorktree ? .regular : .semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: Self.labelWidth, alignment: .leading)
-                    .help("Open \(project.name)")
-                    lane(day, range: range, length: length)
+            ForEach(rows.filter { !$0.isClosed }) { laneRow($0, range: range, length: length) }
+            let closed = rows.filter(\.isClosed)
+            if closed.count == 1 {
+                laneRow(closed[0], range: range, length: length)
+            } else if !closed.isEmpty {
+                closedRow(closed, range: range, length: length)
+                if showsClosed {
+                    ForEach(closed) { laneRow($0, range: range, length: length) }
                 }
             }
             HStack(spacing: 0) {
@@ -335,6 +352,58 @@ private struct DayTimelinePanel: View {
         .padding(.top, 14)
         .padding(.bottom, 14)
         .background(DayPanel())
+    }
+
+    private func laneRow(_ row: DayRow, range: (start: Date, end: Date), length: TimeInterval) -> some View {
+        HStack(spacing: 0) {
+            Button { open(row.project) } label: {
+                HStack(spacing: 8) {
+                    ProjectIcon(project: row.project, image: icons.image(for: row.project), size: 16)
+                    Text(OverviewDay.label(row.project))
+                        .font(.ui(size: 13, weight: row.project.isWorktree ? .regular : .semibold))
+                        .foregroundStyle(row.isClosed ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.labelWidth, alignment: .leading)
+            .help(OverviewDay.openHelp(row.project, isClosed: row.isClosed))
+            .accessibilityLabel(OverviewDay.label(row.project) + (row.isClosed ? ", closed" : ""))
+            lane(row.day, range: range, length: length)
+        }
+    }
+
+    private func closedRow(_ closed: [DayRow], range: (start: Date, end: Date), length: TimeInterval) -> some View {
+        HStack(spacing: 0) {
+            Button { showsClosed.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.ui(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showsClosed ? 90 : 0))
+                        .frame(width: 16)
+                    Text("\(closed.count) closed agents")
+                        .font(.ui(size: 13))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(width: Self.labelWidth, alignment: .leading)
+            .help(showsClosed ? "Show them as one row" : "Show each one")
+            .accessibilityValue(showsClosed ? "Expanded" : "Collapsed")
+            if showsClosed {
+                // Each is drawn in its own row below.
+                Spacer(minLength: 0).frame(height: 22)
+            } else {
+                lane(.combined(closed.map(\.day)), range: range, length: length,
+                     working: closed.reduce(0) { $0 + $1.day.workingTime }, waiting: closed.reduce(0) { $0 + $1.day.waitingTime })
+            }
+        }
     }
 
     private func axis(range: (start: Date, end: Date), length: TimeInterval) -> some View {
@@ -354,7 +423,9 @@ private struct DayTimelinePanel: View {
         .accessibilityHidden(true)
     }
 
-    private func lane(_ day: ProjectDay, range: (start: Date, end: Date), length: TimeInterval) -> some View {
+    /// `working` and `waiting` are the times to read out, when they aren't the day's own.
+    private func lane(_ day: ProjectDay, range: (start: Date, end: Date), length: TimeInterval,
+                      working: TimeInterval? = nil, waiting: TimeInterval? = nil) -> some View {
         GeometryReader { geo in
             let width = geo.size.width
             let x = { (date: Date) in width * min(1, max(0, date.timeIntervalSince(range.start) / length)) }
@@ -385,7 +456,7 @@ private struct DayTimelinePanel: View {
         }
         .frame(height: 22)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(DayText.duration(day.workingTime)) working, \(DayText.duration(day.waitingTime)) waiting on you")
+        .accessibilityLabel("\(DayText.duration(working ?? day.workingTime)) working, \(DayText.duration(waiting ?? day.waitingTime)) waiting on you")
     }
 
     private func bar(_ span: DaySpan, color: Color, x: (Date) -> CGFloat) -> some View {
@@ -496,5 +567,49 @@ struct DayHeading: View {
             .kerning(0.5)
             .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// An info button that says what the day's numbers count.
+struct DayExplanationButton: View {
+    @State private var isShown = false
+
+    var body: some View {
+        Button { isShown.toggle() } label: {
+            Image(systemName: "info.circle")
+                .font(.ui(size: 13))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("How this is counted")
+        .accessibilityLabel("How this is counted")
+        .popover(isPresented: $isShown, arrowEdge: .bottom) { DayExplanation() }
+    }
+}
+
+struct DayExplanation: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("How this is counted")
+                .font(.ui(size: 14, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            ForEach(DayText.explanation, id: \.title) { topic($0.title, $0.text) }
+            topic("Right now", "The cards at the bottom are only the sessions open now. Closing a tab or an agent takes its card away, but its work stays in the day.")
+        }
+        .padding(16)
+        .frame(width: 360, alignment: .leading)
+    }
+
+    private func topic(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.ui(size: 12, weight: .semibold))
+            Text(text)
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

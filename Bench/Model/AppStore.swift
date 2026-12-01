@@ -877,7 +877,13 @@ final class AppStore {
     /// Removes a project from Bench, along with its worktrees. Nothing on
     /// disk changes.
     func removeProject(_ id: UUID) {
-        let parentID = project(id)?.parentID
+        let removed = project(id)
+        let parentID = removed?.parentID
+        if let removed, let parentID {
+            noteClosed(removed, parentID: parentID)
+        } else {
+            closedWorktrees.removeAll { $0.parentID == id }
+        }
         projects.removeAll { $0.id == id || $0.parentID == id }
         pins.removeAll { $0.host == nil && $0.projectID == id }
         removeFromGroups(ActiveEntry(projectID: id).id)
@@ -889,6 +895,35 @@ final class AppStore {
             self.selectedProjectID = parentID ?? listedEntries.first { $0.host == nil }?.projectID ?? topLevelProjects.first?.id
         }
         save()
+    }
+
+    // MARK: Closed agents
+
+    /// Worktrees closed in the last week or so, whose work still counts in
+    /// the Overview. Their session files outlive them, but nothing else
+    /// says where to look.
+    private(set) var closedWorktrees: [ClosedWorktree] = []
+
+    /// As far back as a phone can ask for a day, and one more.
+    private static let closedWorktreesKept: TimeInterval = 8 * 86400
+
+    private func noteClosed(_ worktree: Project, parentID: UUID, now: Date = .now) {
+        // One made later in the same place has the same session files.
+        closedWorktrees.removeAll { $0.path == worktree.path || now.timeIntervalSince($0.closedAt) > Self.closedWorktreesKept }
+        closedWorktrees.append(ClosedWorktree(id: worktree.id, path: worktree.path, parentID: parentID,
+                                              branch: worktree.branch, closedAt: now))
+    }
+
+    /// Everything that can have work in a day: each project and its
+    /// worktrees in sidebar order, then the project's worktrees closed
+    /// since the day began. Ones closed before it did nothing in it.
+    func dayProjects(since dayStart: Date) -> [DayProject] {
+        let open = Set(projects.map { WorktreeList.resolved($0.path) })
+        let closed = closedWorktrees.filter { $0.closedAt >= dayStart && !open.contains(WorktreeList.resolved($0.path)) }
+        return topLevelProjects.flatMap { parent in
+            ([parent] + worktrees(of: parent.id)).map { DayProject(project: $0, isClosed: false) }
+                + closed.filter { $0.parentID == parent.id }.map { DayProject(project: $0.project(under: parent), isClosed: true) }
+        }
     }
 
     // MARK: Worktrees
@@ -1563,6 +1598,7 @@ final class AppStore {
         var dismissed: [UUID: Date]?
         var activeSince: [UUID: Date]?
         var groups: [ProjectGroup]?
+        var closedWorktrees: [ClosedWorktree]?
     }
 
     /// Where the saved state went when it couldn't be read at launch, so
@@ -1595,6 +1631,7 @@ final class AppStore {
         lastUsed = saved.lastUsed ?? [:]
         dismissed = saved.dismissed ?? [:]
         activeSince = saved.activeSince ?? [:]
+        closedWorktrees = saved.closedWorktrees ?? []
         groups = (saved.groups ?? []).map { group in
             var group = group
             group.entries = group.entries.filter { $0.host != nil || topLevel.contains($0.projectID) }
@@ -1617,7 +1654,8 @@ final class AppStore {
     private func save() {
         guard !isLoading else { return }
         let saved = Saved(projects: projects, selectedProjectID: selectedProjectID, pins: pins,
-                          lastUsed: lastUsed, dismissed: dismissed, activeSince: activeSince, groups: groups)
+                          lastUsed: lastUsed, dismissed: dismissed, activeSince: activeSince, groups: groups,
+                          closedWorktrees: closedWorktrees)
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
@@ -1627,6 +1665,34 @@ final class AppStore {
             NSLog("Bench: failed to save state: \(error)")
         }
     }
+}
+
+/// A worktree that's been closed, kept so the Overview can still find its work.
+struct ClosedWorktree: Codable, Hashable, Identifiable {
+    /// The id it had while it was open, which its waits are logged under.
+    var id: UUID
+    var path: String
+    var parentID: UUID
+    var branch: String?
+    var closedAt: Date
+
+    /// As it was in the sidebar, for drawing its row.
+    func project(under parent: Project) -> Project {
+        var project = Project(path: path)
+        project.id = id
+        project.parentID = parent.id
+        project.parentName = parent.name
+        project.branch = branch
+        return project
+    }
+}
+
+/// A project or worktree with a place in the Overview's day.
+struct DayProject: Identifiable {
+    var project: Project
+    /// It's been closed, so there's nothing of its own to open.
+    var isClosed: Bool
+    var id: UUID { project.id }
 }
 
 /// A project in the sidebar's Active section: one on this Mac, or one on a
