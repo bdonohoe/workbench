@@ -47,14 +47,22 @@ struct DictationSettings: View {
             SettingsGroup(title: "Cleanup",
                           footer: "Filler sounds like \"um\" are always left out, and spoken numbers are written as digits.") {
                 SettingsRow("Fix technical terms",
-                            detail: DictationCleanup.canFixTerms
-                                ? "Uses Apple Intelligence on this Mac to write \"get commit\" as \"git commit\" and \"jason\" as \"JSON\"."
-                                : "Needs Apple Intelligence, which isn't available on this Mac right now.",
+                            detail: fixTermsDetail,
                             more: "After the speech model, Apple's on-device language model corrects words that were clearly meant as programming terms. Its answer is only used when it kept the rest of your words as you said them. It adds a moment before the text appears.",
                             isOn: $dictation.fixesTerms)
                     .disabled(!DictationCleanup.canFixTerms)
             }
         }
+    }
+
+    private var fixTermsDetail: String {
+        if DictationCleanup.canFixTerms {
+            return "Uses Apple Intelligence on this Mac to write \"get commit\" as \"git commit\" and \"jason\" as \"JSON\"."
+        }
+        if #available(macOS 26, *) {
+            return "Needs Apple Intelligence, which isn't available on this Mac right now."
+        }
+        return "Needs Apple Intelligence on macOS 26 or later."
     }
 
     private var modelDetail: String {
