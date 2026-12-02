@@ -23,11 +23,14 @@ make build     # builds Workbench.app into build/
 make run       # builds and launches
 ```
 
-Requires Xcode 27 and xcodegen (`brew install xcodegen`).
+Requires Xcode 26 or later and xcodegen (`brew install xcodegen`). The
+iPhone app needs Xcode 27.
 
 Workbench runs on macOS 15 or later. Liquid Glass and dictation's
 technical-terms cleanup need macOS 26; on macOS 15 the glass is a frosted
-material and that cleanup step is skipped.
+material and that cleanup step is skipped. The sessions dashboard in the menu
+bar needs macOS 27.3, and Xcode 27.3 to build it; without them the rest
+builds and runs as usual.
 
 To sign with your own Apple developer team, copy
 `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and fill it in.
