@@ -52,6 +52,8 @@ modes from the chat don't work with Codex yet. See
 The sidebar shows `.bench/icon.png` from a project's folder (most image
 formats work). Right-click a project and pick **Ask Claude to Set Icon** to
 have Claude find or make one, or **Choose Icon…** to pick a file yourself.
+From a terminal, `bench icon <image file>` does the same, and
+`bench icon --reset` goes back to the automatic one.
 Without one, Workbench uses an Xcode `AppIcon` image or a web favicon/logo if it
 finds one, and falls back to the project's initial.
 
@@ -141,6 +143,7 @@ bench projects                        # Workbench's projects and agents
 bench add ~/Code/thing                # add a folder as a project
 bench rename "Recipes"                # rename this project in the sidebar
 bench pin                             # pin it (bench unpin to undo)
+bench icon logo.png                   # set its sidebar icon (--reset to undo)
 bench base develop                    # compare its changes against another branch
 ```
 

@@ -106,6 +106,7 @@ final class BenchCommandRunner {
         case "rename": try rename(call)
         case "pin": try pin(call, true)
         case "unpin": try pin(call, false)
+        case "icon": try icon(call)
         case "base": try await base(call)
         case "discard-feedback": try discard(call)
         default: throw Failure(status: .usage, text: BenchCommand.unknown(call.command.name))
@@ -878,6 +879,29 @@ final class BenchCommandRunner {
         let project = try project(root(of: home(call)))
         store.setPinned(project.id, pinned)
         return pinned ? "Pinned \(project.name)." : "Unpinned \(project.name)."
+    }
+
+    /// The icon belongs to the top-level project: an agent's row shows a
+    /// branch glyph, and its worktree's own `.bench` is never looked at.
+    private func icon(_ call: Call) throws -> String {
+        let project = try project(root(of: home(call)))
+        let icons = snapshots.icons
+        if call.arguments.has("reset") {
+            guard call.arguments.positional.isEmpty else { throw call.usage("Give an image file or --reset, not both.") }
+            guard ProjectIcons.customIcon(in: project.url) != nil else {
+                return "\(project.name) has no icon of its own, so it already shows the one Workbench finds for it."
+            }
+            try icons.resetIcon(for: project)
+            return "\(project.name) shows the icon Workbench finds for it again. Its old icon file is in the Trash."
+        }
+        guard let given = call.arguments.text() else { throw call.usage("Name an image file, or use --reset.") }
+        let expanded = (given as NSString).expandingTildeInPath
+        let file = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded).standardizedFileURL
+            : URL(fileURLWithPath: call.request.folder ?? project.path).appendingPathComponent(expanded).standardizedFileURL
+        if let problem = ProjectIcons.problem(with: file) { throw Self.fail(problem) }
+        try icons.setIcon(from: file, for: project)
+        let saved = ProjectIcons.customIcon(in: project.url)?.path ?? project.url.appendingPathComponent(ProjectIcons.folder).path
+        return "\(project.name) has a new icon in the sidebar. It's saved as \(saved)."
     }
 
     private func base(_ call: Call) async throws -> String {
