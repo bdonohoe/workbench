@@ -1,4 +1,6 @@
-New in this build: the whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. Works with any Mac.
+New in this build: a fix for the iPhone Duo's outer screen. The menu button and the usage pill at the top of home were pressed right up against the top edge when the phone was closed. They have room now. If you have a Duo, check home with it closed and let me know if anything else looks cramped.
+
+Also new in 1.2.7: the whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. Works with any Mac.
 
 • Home is just sessions. One row for each session that needs you, is working, or finished recently. No more Allow and Deny buttons in the list: tap the row to answer, or press and hold it to answer from the menu.
 
