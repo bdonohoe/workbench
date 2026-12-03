@@ -1,17 +1,24 @@
-LINEAR TICKETS
-You can pick up your Linear tickets from the phone. Connect Linear in Workbench on your Mac (Settings > Accounts > Linear) and a ticket button appears beside "Tell your agents what to do". Tick the tickets you want worked on, check each one's project and branch, and an agent starts for each on your Mac.
+A NEW LOOK
+The whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. This works with any Mac.
 
-The menu at the top picks whose tickets to show: Assigned to You, Unassigned in Your Teams, or one of your teams. The New Agent page has a Ticket row too, for starting 1 agent from 1 ticket. An agent started from a ticket shows it (like ENG-412) on its row and at the top of its session, with a link to open it in Linear.
+HOME IS JUST SESSIONS
+Home shows 1 row for each session that needs you, is working, or finished recently. The Allow and Deny buttons are gone from the list: tap a row to answer, or press and hold it to answer from the menu.
 
-Nothing is ever changed in Linear. This needs Workbench 0.11.1 or later on your Mac.
+There's 1 bar at the bottom now. Type in it to search your projects and sessions. If your Mac supports Brain Dump, the arrow sends what you typed there to start agents.
 
-MARKDOWN PREVIEWS
-Open a Markdown file in Files and it's drawn the way the chat draws replies. There's a Preview and Source switch at the top if you want the raw text.
+A MENU AND A PROJECTS SCREEN
+The button at the top left slides the screen over to show Settings, Projects, Today, Brain Dump, Pick Up Tickets, the Lock Screen toggle, your plan usage, and your other Macs. On an iPad it opens as a popover.
 
-A BETTER OVERVIEW
-The Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low. The project count is right now too, and a new info button at the top explains what goes into the numbers. Closed agents and the project count need the next Workbench update on your Mac.
+Projects with nothing going on moved off of home and into Projects in that menu. Pinning, reordering, swiping, and groups all work there like they did before. They also show up on home when you search, or when nothing is running.
+
+SIMPLER SESSIONS
+The top of a session is a back button, a pill with the project and what it's doing, and a button for Details. Details has the changes, the pull request, files, artifacts, the project's tabs, quick commands like Compact, shortcuts, and starting or closing agents.
+
+The message box is simpler too. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore (except Bypass, which still shows in red).
 
 ALSO NEW
-• If a project has more than 1 tab, you can switch between them from the top of a session.
-• When Claude loads a skill, the chat shows a line with the skill's name.
-• Tapping a notification no longer closes the app.
+• Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
+• On an iPhone Duo, the top of home isn't pressed up against the top edge of the outer screen anymore.
+• The menu fits on a short screen, like an iPhone Duo's inner display on its side.
+
+If there's something you used to do and can't find now, please let me know!
