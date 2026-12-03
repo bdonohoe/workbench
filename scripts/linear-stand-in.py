@@ -42,6 +42,8 @@ def issue(identifier, title, state, state_type, team_key, team, project=None, la
         "branchName": f"matt/{identifier.lower()}-{slug}",
         "priority": priority,
         "updatedAt": "2026-11-27T09:14:03.512Z",
+        # A different day for each, in no order the list already has.
+        "createdAt": f"2026-11-{int(identifier.split('-')[1]) % 28 + 1:02d}T10:00:00.000Z",
         "state": {"name": state, "type": state_type, "color": STATE_COLORS.get(state_type, "#95a2b3")},
         "team": {"key": team_key, "name": team},
         "project": {"name": project} if project else None,
@@ -102,6 +104,8 @@ def page(variables, size=None):
         found = [i for i in found if i["team"]["key"] == key["eq"]]
     if "in" in key:
         found = [i for i in found if i["team"]["key"] in key["in"]]
+    if variables.get("order") == "createdAt":
+        found = sorted(found, key=lambda i: i["createdAt"], reverse=True)
     start = int(variables.get("after") or 0)
     more = start + size < len(found)
     return {"nodes": found[start:start + size], "pageInfo": {"hasNextPage": more, "endCursor": str(start + size)}}

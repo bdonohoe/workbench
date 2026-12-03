@@ -6,6 +6,7 @@ private let assignedJSON = Data(#"""
 {"data": {"viewer": {"assignedIssues": {"nodes": [
   {"identifier": "ENG-412", "title": "Sidebar flickers on wake", "url": "https://linear.app/acme/issue/ENG-412/sidebar-flickers-on-wake",
    "branchName": "matt/eng-412-sidebar-flickers-on-wake", "priority": 2, "updatedAt": "2026-11-27T09:14:03.512Z",
+   "createdAt": "2026-11-02T08:00:00.000Z",
    "state": {"name": "In Progress", "type": "started", "color": "#f2c94c"}, "team": {"key": "ENG", "name": "Engineering"},
    "project": {"name": "Mac app"}, "labels": {"nodes": [{"name": "Bug", "color": "#eb5757"}, {"name": "Sidebar"}]}},
   {"identifier": "MOB-7", "title": "Add a dark mode toggle", "url": "https://linear.app/acme/issue/MOB-7/add-a-dark-mode-toggle",
@@ -29,6 +30,8 @@ struct LinearIssueTests {
         #expect(first.project == "Mac app")
         #expect(first.labels == ["Bug", "Sidebar"])
         #expect(first.updated != nil)
+        #expect(first.created == LinearAPI.date("2026-11-02T08:00:00.000Z"))
+        #expect(issues[1].created == nil)
         #expect(first.isMine == nil)
         #expect(issues[1].project == nil)
         #expect(issues[1].updated != nil)
@@ -205,6 +208,31 @@ struct LinearIssueTests {
         #expect(team.filter == ["state": open, "team": ["key": ["eq": "WEB"]]])
         #expect(team.after == "abc")
         #expect(try filter(.unassigned).after == nil)
+    }
+
+    @Test func newestFirstIgnoresStatusAndPutsUndatedTicketsLast() throws {
+        func made(_ identifier: String, _ day: Int?, _ type: String) -> LinearIssue {
+            LinearIssue(identifier: identifier, title: identifier, url: URL(string: "https://linear.app/x")!, branchName: "b",
+                        stateType: type, created: day.map { Date(timeIntervalSince1970: Double($0) * 86_400) })
+        }
+        let issues = [made("A-1", 3, "started"), made("A-2", nil, "started"), made("A-3", 9, "backlog"),
+                      made("A-4", 3, "unstarted"), made("A-5", nil, "backlog"), made("A-6", 5, "unstarted")]
+        #expect(LinearIssue.newestFirst(issues).map(\.identifier) == ["A-3", "A-6", "A-1", "A-4", "A-2", "A-5"])
+        #expect(LinearIssue.newestFirst([]).isEmpty)
+    }
+
+    @Test func aSortAsksLinearForTheTicketsItNeeds() throws {
+        let team = LinearTeam(key: "ENG", name: "Engineering")
+        func order(_ sort: LinearSort?) throws -> String? {
+            let data = try #require(sort.map { LinearAPI.scopedBody(team.scope, teams: [team], sort: $0) } ?? LinearAPI.scopedBody(team.scope, teams: [team]))
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return (body["variables"] as? [String: Any])?["order"] as? String
+        }
+        #expect(try order(nil) == "updatedAt")
+        #expect(try order(.status) == "updatedAt")
+        #expect(try order(.newest) == "createdAt")
+        #expect(LinearAPI.scopedQuery.contains("orderBy: $order"))
+        #expect(LinearSort(rawValue: "newest") == .newest)
     }
 
     @Test func aTeamsScopeIsTheSameWhateverTheTeamIsCalled() throws {

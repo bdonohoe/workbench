@@ -14,6 +14,8 @@ final class PickUpTicketsModel {
     var issues: [LinearIssue] = []
     /// Whose tickets the list shows. It's remembered between launches.
     private(set) var scope: LinearScope
+    /// How the list is ordered. It's remembered between launches.
+    private(set) var sort: LinearSort
     /// The teams you're on, for the scope's menu.
     var teams: [LinearTeam] = []
     /// True when Linear has more tickets in this scope than the list holds.
@@ -50,8 +52,16 @@ final class PickUpTicketsModel {
         UserDefaults.standard.data(forKey: scopeKey).flatMap { try? JSONDecoder().decode(LinearScope.self, from: $0) } ?? .assigned
     }
 
-    init(scope: LinearScope = PickUpTicketsModel.savedScope) {
+    private static let sortKey = "linearTicketsSort"
+
+    /// The order chosen last time, or Linear's own, under statuses.
+    static var savedSort: LinearSort {
+        UserDefaults.standard.string(forKey: sortKey).flatMap(LinearSort.init(rawValue:)) ?? .status
+    }
+
+    init(scope: LinearScope = PickUpTicketsModel.savedScope, sort: LinearSort = PickUpTicketsModel.savedSort) {
         self.scope = scope
+        self.sort = sort
     }
 
     /// The scopes on offer: yours, nobody's, then each team you're on.
@@ -73,7 +83,21 @@ final class PickUpTicketsModel {
         Task { await load(from: store) }
     }
 
-    var shown: [LinearIssue] { issues.filter { $0.matches(search) } }
+    /// Orders the list another way. A list too long to hold everything
+    /// asks Linear again, since the newest tickets and the ones changed
+    /// last aren't the same ones.
+    func setSort(_ new: LinearSort, store: AppStore) {
+        guard new != sort, step == .choose else { return }
+        sort = new
+        UserDefaults.standard.set(new.rawValue, forKey: Self.sortKey)
+        if hasMore { Task { await load(from: store) } }
+    }
+
+    /// What the filter leaves, in the order chosen.
+    var shown: [LinearIssue] {
+        let matching = issues.filter { $0.matches(search) }
+        return sort == .newest ? LinearIssue.newestFirst(matching) : matching
+    }
 
     /// What's shown, under its statuses in Linear's order.
     var groups: [LinearIssueGroup] { LinearIssue.grouped(shown) }
@@ -105,7 +129,7 @@ final class PickUpTicketsModel {
         loadGeneration += 1
         let current = loadGeneration
         isLoading = true
-        if issues.isEmpty { show(LinearIssues.cached(scope), store: store) }
+        if issues.isEmpty { show(LinearIssues.cached(scope, sort: sort), store: store) }
         if teams.isEmpty { teams = LinearIssues.cachedTeams }
         // The teams fill the menu, and say where to look for tickets
         // nobody has. The list is still worth showing without them.
@@ -115,7 +139,7 @@ final class PickUpTicketsModel {
         } else {
             Task { if case .success(let found) = await LinearIssues.teams() { teams = found } }
         }
-        let result = await LinearIssues.load(scope, teams: teams)
+        let result = await LinearIssues.load(scope, teams: teams, sort: sort)
         guard current == loadGeneration else { return }
         switch result {
         case .success(let loaded):

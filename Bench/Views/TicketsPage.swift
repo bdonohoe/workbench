@@ -4,9 +4,10 @@ import SwiftUI
 /// Linear tickets, filling the main area and laid out the way Linear
 /// lists them: under their statuses, one line each, with priority, labels
 /// and project. A menu by the title chooses whose: yours, the ones nobody
-/// has taken, or a whole team's. Tick the ones to work on and a bar offers
-/// to pick them up; a ticket that already has an agent takes you to it
-/// instead.
+/// has taken, or a whole team's, and another puts the newest first in one
+/// list instead. Tick the ones to work on and a bar offers to pick them
+/// up; a ticket that already has an agent takes you to it instead. A
+/// ticket's name opens it in Linear.
 struct TicketsPage: View {
     @Environment(AppStore.self) private var store
     @State private var model: PickUpTicketsModel
@@ -75,6 +76,7 @@ struct TicketsPage: View {
             }
             Spacer(minLength: 8)
             if model.isConnected {
+                sortMenu
                 if model.isLoading {
                     ProgressView().controlSize(.small)
                 } else {
@@ -100,7 +102,7 @@ struct TicketsPage: View {
         guard model.isConnected else { return "Linear" }
         let count = model.issues.count
         if count == 0 { return "" }
-        if model.hasMore { return "The \(count) changed most recently" }
+        if model.hasMore { return model.sort == .newest ? "The \(count) newest" : "The \(count) changed most recently" }
         return count == 1 ? "1 ticket" : "\(count) tickets"
     }
 
@@ -142,6 +144,44 @@ struct TicketsPage: View {
         .help("Choose whose tickets to show")
         .accessibilityLabel("Showing")
         .accessibilityValue(model.scope.title)
+    }
+
+    /// How the list is ordered: under statuses, or the newest first.
+    private var sortMenu: some View {
+        Menu {
+            ForEach(LinearSort.allCases, id: \.self) { sort in
+                Button {
+                    model.setSort(sort, store: store)
+                } label: {
+                    if sort == model.sort {
+                        Label(sort.title, systemImage: "checkmark")
+                    } else {
+                        Text(sort.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.ui(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(model.sort.title)
+                    .font(.ui(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.step != .choose)
+        .help("Choose how the tickets are ordered")
+        .accessibilityLabel("Sort")
+        .accessibilityValue(model.sort.title)
     }
 
     private var searchField: some View {
@@ -197,25 +237,24 @@ struct TicketsPage: View {
         } else if model.shown.isEmpty {
             TicketsNote(symbol: "magnifyingglass", title: "No Matches", message: "Nothing matches “\(model.search)”.")
         } else {
-            let groups = model.groups
+            let shown = model.shown
             // The widest ticket name, so every row's title starts in line.
-            let widest = model.shown.map(\.identifier).max { $0.count < $1.count } ?? ""
+            let widest = shown.map(\.identifier).max { $0.count < $1.count } ?? ""
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
-                    ForEach(groups) { group in
-                        Section {
-                            if !folded.contains(group.id) {
-                                ForEach(group.issues) { issue in
-                                    TicketRow(issue: issue, widest: widest, showsAssignee: model.scope != .assigned,
-                                              isChosen: model.chosen.contains(issue.identifier),
-                                              isRunning: model.running[issue.identifier] != nil,
-                                              toggle: { model.toggle(issue) },
-                                              open: { open(issue) })
+                    if model.sort == .newest {
+                        // One list, whatever the status: each row's circle says which.
+                        ForEach(shown) { row($0, widest: widest) }
+                    } else {
+                        ForEach(LinearIssue.grouped(shown)) { group in
+                            Section {
+                                if !folded.contains(group.id) {
+                                    ForEach(group.issues) { row($0, widest: widest) }
                                 }
-                            }
-                        } header: {
-                            TicketGroupHeader(group: group, isFolded: folded.contains(group.id)) {
-                                if !folded.insert(group.id).inserted { folded.remove(group.id) }
+                            } header: {
+                                TicketGroupHeader(group: group, isFolded: folded.contains(group.id)) {
+                                    if !folded.insert(group.id).inserted { folded.remove(group.id) }
+                                }
                             }
                         }
                     }
@@ -225,6 +264,15 @@ struct TicketsPage: View {
             }
             .disabled(model.step == .matching)
         }
+    }
+
+    private func row(_ issue: LinearIssue, widest: String) -> some View {
+        TicketRow(issue: issue, widest: widest, showsAssignee: model.scope != .assigned,
+                  showsCreated: model.sort == .newest,
+                  isChosen: model.chosen.contains(issue.identifier),
+                  isRunning: model.running[issue.identifier] != nil,
+                  toggle: { model.toggle(issue) },
+                  open: { open(issue) })
     }
 
     private var emptyTitle: String {
@@ -351,14 +399,17 @@ private struct TicketGroupHeader: View {
 
 /// One ticket on one line, in Linear's order: a tick, priority, the
 /// ticket's name, its status, the title, then labels, project and when it
-/// last changed. A ticket with an agent shows that instead of a tick, and
-/// a click goes to the agent.
+/// last changed (or, in a list with the newest first, when it was made).
+/// A ticket with an agent shows that instead of a tick, and a click goes
+/// to the agent. A click on the ticket's name opens it in Linear.
 private struct TicketRow: View {
     let issue: LinearIssue
     /// The widest ticket name in the list.
     let widest: String
     /// True in a list that isn't only yours, where who has it matters.
     var showsAssignee = false
+    /// True to date each ticket by when it was made, not when it changed.
+    var showsCreated = false
     let isChosen: Bool
     let isRunning: Bool
     let toggle: () -> Void
@@ -366,55 +417,49 @@ private struct TicketRow: View {
     @State private var isHovering = false
 
     var body: some View {
-        Button(action: isRunning ? open : toggle) {
-            HStack(spacing: 10) {
-                tick
-                LinearPriorityIcon(priority: issue.priority)
-                    .help(issue.priorityName.map { "\($0) priority" } ?? "No priority")
-                Text(verbatim: widest)
-                    .hidden()
-                    .overlay(alignment: .leading) { Text(verbatim: issue.identifier).foregroundStyle(.secondary) }
-                    .font(.ui(size: 12).monospacedDigit())
-                    .lineLimit(1)
-                    .fixedSize()
-                LinearStatusIcon(state: issue.state, type: issue.stateType, hex: issue.stateColor)
-                    .help(issue.state)
-                Text(issue.title)
-                    .font(.ui(size: 13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-                Spacer(minLength: 8)
-                if isRunning {
-                    HStack(spacing: 5) {
-                        Circle().fill(Theme.Status.working).frame(width: 6, height: 6)
-                        Text("Agent on it")
-                            .font(.ui(size: Theme.TypeScale.meta, weight: .semibold))
-                            .foregroundStyle(Theme.Status.working)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Theme.Status.fill(Theme.Status.working)))
-                    .fixedSize()
+        // Not a button itself, so the ticket's name can be one inside it.
+        HStack(spacing: 10) {
+            tick
+            LinearPriorityIcon(priority: issue.priority)
+                .help(issue.priorityName.map { "\($0) priority" } ?? "No priority")
+            TicketLink(issue: issue, widest: widest)
+            LinearStatusIcon(state: issue.state, type: issue.stateType, hex: issue.stateColor)
+                .help(issue.state)
+            Text(issue.title)
+                .font(.ui(size: 13, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+            Spacer(minLength: 8)
+            if isRunning {
+                HStack(spacing: 5) {
+                    Circle().fill(Theme.Status.working).frame(width: 6, height: 6)
+                    Text("Agent on it")
+                        .font(.ui(size: Theme.TypeScale.meta, weight: .semibold))
+                        .foregroundStyle(Theme.Status.working)
                 }
-                // As much as fits beside the title: labels go first.
-                ViewThatFits(in: .horizontal) {
-                    details(labels: 3, project: true)
-                    details(labels: 1, project: true)
-                    details(labels: 0, project: true)
-                    details(labels: 0, project: false)
-                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(Theme.Status.fill(Theme.Status.working)))
+                .fixedSize()
             }
-            .padding(.leading, TicketsLayout.margin - 24)
-            .padding(.trailing, TicketsLayout.margin)
-            .frame(height: TicketsLayout.rowHeight)
-            .background(isChosen ? Theme.Fill.selected : isHovering ? Theme.Fill.hover : Color.clear)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Theme.Fill.hairline).frame(height: 1).padding(.leading, TicketsLayout.margin)
+            // As much as fits beside the title: labels go first.
+            ViewThatFits(in: .horizontal) {
+                details(labels: 3, project: true)
+                details(labels: 1, project: true)
+                details(labels: 0, project: true)
+                details(labels: 0, project: false)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .padding(.leading, TicketsLayout.margin - 24)
+        .padding(.trailing, TicketsLayout.margin)
+        .frame(height: TicketsLayout.rowHeight)
+        .background(isChosen ? Theme.Fill.selected : isHovering ? Theme.Fill.hover : Color.clear)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.Fill.hairline).frame(height: 1).padding(.leading, TicketsLayout.margin)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: isRunning ? open : toggle)
         .onHover { isHovering = $0 }
         .help(isRunning ? "Go to the agent working on \(issue.identifier)" : "")
         .contextMenu {
@@ -432,6 +477,7 @@ private struct TicketRow: View {
         .accessibilityLabel(Text(verbatim: "\(issue.identifier), \(issue.title), \(issue.summaryLine)\(assigneeWords)"))
         .accessibilityValue(isRunning ? "Agent on it" : isChosen ? "Selected" : "Not selected")
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, isRunning ? open : toggle)
         .accessibilityAction(named: "Open in Linear") { NSWorkspace.shared.open(issue.url) }
     }
 
@@ -469,12 +515,12 @@ private struct TicketRow: View {
                 LinearPill(text: issue.isMine == true ? "You" : name, symbol: "person.fill")
                     .help(issue.isMine == true ? "Assigned to you" : "Assigned to \(name)")
             }
-            if let updated = issue.updated {
-                Text(updated.formatted(.dateTime.month(.abbreviated).day()))
+            if let date = showsCreated ? issue.created : issue.updated {
+                Text(date.formatted(.dateTime.month(.abbreviated).day()))
                     .font(.ui(size: Theme.TypeScale.meta).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 44, alignment: .trailing)
-                    .help("Updated \(updated.formatted(date: .abbreviated, time: .shortened))")
+                    .help("\(showsCreated ? "Created" : "Updated") \(date.formatted(date: .abbreviated, time: .shortened))")
             }
         }
         .fixedSize()
@@ -485,6 +531,38 @@ private struct TicketRow: View {
         guard showsAssignee else { return "" }
         if issue.isMine == true { return ", assigned to you" }
         return issue.assignee.map { ", assigned to \($0)" } ?? ", unassigned"
+    }
+}
+
+/// A ticket's name in its row, which opens the ticket in Linear. Every
+/// row's is as wide as the widest, so the titles start in line.
+private struct TicketLink: View {
+    let issue: LinearIssue
+    let widest: String
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(issue.url)
+        } label: {
+            Text(verbatim: widest)
+                .hidden()
+                .overlay(alignment: .leading) {
+                    Text(verbatim: issue.identifier)
+                        .foregroundStyle(isHovering ? .primary : .secondary)
+                        .underline(isHovering)
+                }
+                .font(.ui(size: 12).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize()
+                // The row's full height, so it's easy to hit.
+                .frame(height: TicketsLayout.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .pointerStyle(.link)
+        .help("Open \(issue.identifier) in Linear")
     }
 }
 

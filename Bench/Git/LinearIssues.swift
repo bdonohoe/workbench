@@ -28,13 +28,15 @@ enum LinearIssues {
         var hasMore = false
     }
 
-    /// The last list for each scope, by the scope's id.
+    /// The last list for each scope and order, by `cacheKey`.
     @MainActor private static var scopedCache: [String: Scoped] = [:]
     @MainActor private static var teamCache: [LinearTeam] = []
 
-    @MainActor static func cached(_ scope: LinearScope) -> Scoped {
-        scope == .assigned ? Scoped(issues: cache) : scopedCache[scope.id] ?? Scoped()
+    @MainActor static func cached(_ scope: LinearScope, sort: LinearSort = .status) -> Scoped {
+        scope == .assigned ? Scoped(issues: cache) : scopedCache[cacheKey(scope, sort)] ?? Scoped()
     }
+
+    private static func cacheKey(_ scope: LinearScope, _ sort: LinearSort) -> String { scope.id + "/" + sort.rawValue }
 
     @MainActor static var cachedTeams: [LinearTeam] { teamCache }
 
@@ -45,17 +47,18 @@ enum LinearIssues {
         return result
     }
 
-    /// A scope's open tickets, most recently touched first, a page at a
-    /// time up to `LinearAPI.scopeLimit`. Your own tickets come from
-    /// `load()`, and that list stays the one other devices are shown.
-    @MainActor static func load(_ scope: LinearScope, teams: [LinearTeam]) async -> Result<Scoped, LinearFailure> {
+    /// A scope's open tickets, a page at a time up to
+    /// `LinearAPI.scopeLimit`: the ones touched last, or for `.newest` the
+    /// ones made last. Your own tickets come from `load()` whatever the
+    /// order, and that list stays the one other devices are shown.
+    @MainActor static func load(_ scope: LinearScope, teams: [LinearTeam], sort: LinearSort = .status) async -> Result<Scoped, LinearFailure> {
         if scope == .assigned { return await load().map { Scoped(issues: $0) } }
         // On no teams there's nothing nobody has taken.
         if scope == .unassigned, teams.isEmpty { return .success(Scoped()) }
         var found = Scoped()
         var after: String?
         repeat {
-            guard let body = LinearAPI.scopedBody(scope, teams: teams, after: after) else { break }
+            guard let body = LinearAPI.scopedBody(scope, teams: teams, sort: sort, after: after) else { break }
             switch await ask(body).flatMap({ LinearAPI.parsePage($0.data, status: $0.status) }) {
             case .failure(let failure): return .failure(failure)
             case .success(let page):
@@ -64,7 +67,7 @@ enum LinearIssues {
             }
             found.hasMore = after != nil
         } while after != nil && found.issues.count < LinearAPI.scopeLimit
-        scopedCache[scope.id] = found
+        scopedCache[cacheKey(scope, sort)] = found
         return .success(found)
     }
 
