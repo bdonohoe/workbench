@@ -145,7 +145,7 @@ def header(img, spec, margin, top, size, sub_size, eyebrow_size):
 # it, review it. `step` fills that many of the eyebrow's segments, so the
 # set counts up as you swipe.
 STORY = {
-    "sessions": dict(shot="list", colour=WAITING, step=1, eyebrow="Claude Code on your Mac",
+    "sessions": dict(shot="list", colour=WAITING, step=1, whole=True, eyebrow="Claude Code on your Mac",
                      lines=["EVERY SESSION,", "ONE GLANCE."], sub=["What needs you, what's working, what's done."]),
     "allow": dict(shot="permission", colour=WAITING, step=2, eyebrow="Permissions and questions",
                   lines=["ALLOW IT FROM", "ANYWHERE."], sub=["Answer Claude without going back to your desk."]),
@@ -176,7 +176,8 @@ def iphone_slide(key):
     spec = STORY[key]
     img = kit.canvas(kit.IPHONE_69, GROUND)
     y = header(img, spec, margin=92, top=150, size=250, sub_size=64, eyebrow_size=34)
-    # `whole` shows the entire phone, for a screen whose point is at the bottom.
+    # `whole` shows the entire phone, for a screen with something at the bottom
+    # (the home search bar, the Commit button).
     width = 900 if spec.get("whole") else 1110
     kit.device(img, shot(spec["shot"]), kit.IPHONE_17_PRO_MAX, width=width, pos=((kit.IPHONE_69[0] - width) // 2, y + 110),
                colour="Silver")
@@ -256,7 +257,7 @@ def side_fade(img, a0=250, a1=30, reach=0.66, power=2.6):
 
 
 # The permission card on the Website chat, in 1320x2868 capture pixels.
-CARD = (22, 1972, 1298, 2512)
+CARD = (36, 2004, 1284, 2544)
 
 
 def search():
@@ -278,7 +279,7 @@ def page_header():
     wall(img, tw=440, dim=0.5)
     width = 1700
     kit.chip(img, shot("permission"), CARD, ((kit.HEADER_21x9[0] - width) // 2, 480),
-             scale=width / (CARD[2] - CARD[0]), rot=-3, radius=70)
+             scale=width / (CARD[2] - CARD[0]), rot=-3, radius=90)
     return img
 
 
