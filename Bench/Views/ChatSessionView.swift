@@ -595,6 +595,7 @@ private struct ChatBody: View {
                 }
                 Composer(session: session, draft: $draft, attachments: $attachments, send: send, sendRightAway: sendRightAway,
                          interrupt: source.interrupt,
+                         closeSideQuestion: source.sideQuestion == nil ? nil : { source.dismissSideQuestion() },
                          switchModel: { source.reply($0.command, attachments: []) },
                          setEffort: { source.reply($0.command, attachments: []) },
                          runCommand: { source.reply($0.command, attachments: []) },
@@ -1182,6 +1183,8 @@ private struct Composer: View {
     let sendRightAway: () -> Void
     /// Stops Claude, where that's possible.
     var interrupt: (() -> Void)?
+    /// Closes the `/btw` card above the box. Nil while there isn't one.
+    var closeSideQuestion: (() -> Void)? = nil
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
     let runCommand: (QuickCommand) -> Void
@@ -1250,6 +1253,9 @@ private struct Composer: View {
     /// What Escape in an empty box does while Claude works: stops it.
     /// State, so the key monitor sees the latest.
     @State private var stopper: (() -> Void)?
+    /// What Escape does before it stops Claude: closes the `/btw` card.
+    /// State, so the key monitor sees the latest.
+    @State private var sideQuestionCloser: (() -> Void)?
 
     /// True while the top of the box has a line to show: Claude's status,
     /// or dictation's while you talk.
@@ -1715,6 +1721,9 @@ private struct Composer: View {
         .onChange(of: showsStop, initial: true) { _, stops in
             stopper = stops ? interrupt : nil
         }
+        .onChange(of: [session.id.uuidString, String(closeSideQuestion == nil)], initial: true) { _, _ in
+            sideQuestionCloser = closeSideQuestion
+        }
         .onChange(of: chosenModel) { _, choice in
             guard let choice else { return }
             chosenModel = nil
@@ -1769,6 +1778,7 @@ private struct Composer: View {
         let accept: (SlashCommand, ComposerToken, Bool) -> Void = { accept($0, for: $1, sending: $2) }
         let fill = fill
         let stopper = $stopper
+        let sideQuestionCloser = $sideQuestionCloser
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [focused = $focused] event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // While dictating: Space (with the key held) goes hands-free,
@@ -1891,6 +1901,13 @@ private struct Composer: View {
                !modifiers.intersection([.shift, .option]).isEmpty, modifiers.isDisjoint(with: [.command, .control]),
                let editor = event.window?.firstResponder as? NSTextView {
                 Self.insertNewline(in: editor)
+                return nil
+            }
+            // Escape closes a `/btw` answer before it does anything to
+            // Claude: reading one and pressing Escape to get back to the
+            // chat shouldn't stop the work it was asked beside.
+            if focused.wrappedValue, event.keyCode == 53, modifiers.isEmpty, let close = sideQuestionCloser.wrappedValue {
+                close()
                 return nil
             }
             // Escape in an empty box stops Claude, as it does in the
