@@ -87,6 +87,10 @@ private struct MacRoster: View {
     var body: some View {
         MacRosterRows(state: context.state, isStale: context.isStale)
             .foregroundStyle(.primary)
+            // The system sizes the roster to what's in it, which can leave
+            // it narrow, and changing width as the rows change. Ask for
+            // all the room the menu bar gives it (408 points).
+            .frame(idealWidth: MacRosterMetrics.width, maxWidth: .infinity, alignment: .leading)
             .padding(14)
             .environment(\.dashboardLook, .mac(scheme: scheme))
     }
@@ -103,6 +107,8 @@ private enum MacRosterMetrics {
     static let badge: CGFloat = 15
     /// Where a row's words start: past the icon and the gap after it.
     static let textInset: CGFloat = icon + 10
+    /// The roster's width, less its padding.
+    static let width: CGFloat = 408 - 28
 }
 
 private extension DashboardRow {
