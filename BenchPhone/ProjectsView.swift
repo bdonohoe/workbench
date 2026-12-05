@@ -122,7 +122,7 @@ struct ProjectsView: View {
                 .background(PhoneTheme.canvas.ignoresSafeArea())
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             } else {
-                MenuDrawerHost(isShown: $home.menuShown) {
+                MenuDrawerHost(isShown: $home.menuShown, canSwipeOpen: navigator.path.isEmpty) {
                     NavigationStack(path: $navigator.path) {
                         BoardList(mode: .home).projectRoutes()
                     }

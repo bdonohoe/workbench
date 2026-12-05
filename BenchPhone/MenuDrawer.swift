@@ -2,26 +2,41 @@ import BenchKit
 import SwiftUI
 
 /// Slides the screen aside to show the menu under it, the way the home
-/// list's menu button asks. Tap or drag the screen to bring it back.
+/// list's menu button asks. A swipe in from the left edge pulls it open
+/// under the finger (on the home list only, so it never fights the back
+/// swipe), and a tap or a swipe left on the screen puts it away.
 struct MenuDrawerHost<Content: View>: View {
     @Binding var isShown: Bool
+    /// Whether the edge swipe opens the menu: false on pushed screens.
+    var canSwipeOpen = true
     @ViewBuilder var content: Content
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the finger has moved the screen while dragging, nil otherwise.
+    @State private var drag: CGFloat?
 
     /// How far the screen moves over, and so how wide the menu is.
     private let reveal: CGFloat = 316
 
+    /// 0 closed, 1 open, in between while a finger drags it.
+    private var progress: CGFloat {
+        let base: CGFloat = isShown ? 1 : 0
+        guard let drag else { return base }
+        return min(1, max(0, base + drag / reveal))
+    }
+
     var body: some View {
+        let progress = progress
         ZStack(alignment: .leading) {
             // A step below the canvas, so the screen reads as lifted off it.
             PhoneTheme.canvas
                 .overlay(Color.black.opacity(colorScheme == .dark ? 0.35 : 0.06))
                 .ignoresSafeArea()
-            if isShown {
+            if isShown || progress > 0 {
                 MenuContent()
                     .frame(width: reveal - 6)
-                    .transition(.opacity.combined(with: .offset(x: -24)))
+                    .opacity(progress)
+                    .offset(x: -24 * (1 - progress))
             }
             content
                 .overlay {
@@ -30,24 +45,72 @@ struct MenuDrawerHost<Content: View>: View {
                         Color.black.opacity(0.001)
                             .ignoresSafeArea()
                             .onTapGesture { isShown = false }
-                            .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
-                                if drag.translation.width < -30 { isShown = false }
-                            })
+                            .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                                .onChanged { drag = min(0, $0.translation.width) }
+                                .onEnded { settle(translation: $0.translation.width, predicted: $0.predictedEndTranslation.width) })
                             .accessibilityLabel("Close Menu")
                             .accessibilityAddTraits(.isButton)
                     }
                 }
+                .gesture(EdgeSwipe(isEnabled: canSwipeOpen && !isShown) { phase, translation, velocity in
+                    switch phase {
+                    case .changed: drag = max(0, translation)
+                    case .ended: settle(translation: translation, predicted: translation + velocity * 0.25)
+                    case .cancelled: settle(translation: 0, predicted: 0)
+                    }
+                })
                 .background(PhoneTheme.canvas.ignoresSafeArea())
                 .mask {
-                    RoundedRectangle(cornerRadius: isShown ? 36 : 0, style: .continuous).ignoresSafeArea()
+                    RoundedRectangle(cornerRadius: 36 * progress, style: .continuous).ignoresSafeArea()
                 }
-                .shadow(color: .black.opacity(isShown ? 0.25 : 0), radius: 24, y: 8)
-                .opacity(isShown ? 0.7 : 1)
-                .scaleEffect(isShown ? 0.92 : 1, anchor: .leading)
-                .offset(x: isShown ? reveal : 0)
+                .shadow(color: .black.opacity(0.25 * progress), radius: 24, y: 8)
+                .opacity(1 - 0.3 * progress)
+                .scaleEffect(1 - 0.08 * progress, anchor: .leading)
+                .offset(x: reveal * progress)
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.34, extraBounce: 0.04), value: isShown)
+        .animation(drag == nil ? (reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.34, extraBounce: 0.04)) : .interactiveSpring, value: drag)
         .sensoryFeedback(.impact(weight: .light), trigger: isShown)
+    }
+
+    /// Where the menu ends up when the finger lifts: past halfway, or
+    /// flicked that way, and it goes the rest of the way.
+    private func settle(translation: CGFloat, predicted: CGFloat) {
+        let base: CGFloat = isShown ? 1 : 0
+        let landing = base + predicted / reveal
+        let open = landing > 0.5
+        drag = nil
+        if open != isShown { isShown = open }
+    }
+}
+
+/// A pan that starts at the screen's left edge, from UIKit so taps and
+/// scrolling near the edge carry on as before.
+private struct EdgeSwipe: UIGestureRecognizerRepresentable {
+    enum Phase { case changed, ended, cancelled }
+    var isEnabled: Bool
+    var action: (Phase, CGFloat, CGFloat) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.edges = .left
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        let view = recognizer.view?.window
+        let translation = recognizer.translation(in: view).x
+        let velocity = recognizer.velocity(in: view).x
+        switch recognizer.state {
+        case .began, .changed: action(.changed, translation, velocity)
+        case .ended: action(.ended, translation, velocity)
+        case .cancelled, .failed: action(.cancelled, translation, velocity)
+        default: break
+        }
     }
 }
 
