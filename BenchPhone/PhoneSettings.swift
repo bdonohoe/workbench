@@ -130,7 +130,7 @@ struct PhoneSettings: View {
         if !client.canMuteNotifications, client.status == .connected {
             return "Update Workbench on your Mac to choose which of these you get."
         }
-        return "These choices go to each Mac you pair. To see every session at a glance, tap the Lock Screen button at the top of Projects."
+        return "These choices go to each Mac you pair. To see every session on your Lock Screen, open the menu and tap Live Activity."
     }
 
     private func usageSection(_ usage: CompanionUsage) -> some View {

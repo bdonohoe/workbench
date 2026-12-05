@@ -100,12 +100,12 @@ struct MenuContent: View {
                         }
                     }
                     if activities.isAvailable {
-                        MenuRow(symbol: "platter.filled.bottom.iphone", title: "Lock Screen",
+                        MenuRow(symbol: "platter.filled.bottom.iphone", title: "Live Activity",
                                 value: activities.isShowing ? "Showing" : "Off",
                                 valueTint: activities.isShowing ? PhoneTheme.accent : nil) {
                             if activities.isShowing { activities.hideDashboard() } else { activities.showDashboard() }
                         }
-                        .accessibilityHint(activities.isShowing ? "Removes your agents from the Lock Screen" : "Shows your agents on the Lock Screen")
+                        .accessibilityHint(activities.isShowing ? "Removes the Live Activity from the Lock Screen" : "Shows your agents in a Live Activity on the Lock Screen")
                     }
                 }
             }
