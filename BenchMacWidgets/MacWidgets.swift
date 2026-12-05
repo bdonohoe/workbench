@@ -111,10 +111,6 @@ private enum MacRosterMetrics {
     static let width: CGFloat = 408 - 28
 }
 
-private extension DashboardRow {
-    var needsYou: Bool { [.waiting, .attention].contains(kind) }
-}
-
 /// Every session: the ones that need you first, as cards, then the rest.
 private struct MacRosterRows: View {
     @Environment(\.dashboardLook) private var look
