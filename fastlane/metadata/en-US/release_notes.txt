@@ -1,8 +1,24 @@
-SEE YOUR DAY
-There's a new Overview of the day your agents have had. Tap the chart button at the top of the project list. It shows four totals for the day: how long agents worked, how many prompts you sent, the lines they wrote and removed, and how long they waited on you.
+A NEW LOOK
+The whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. This works with any Mac.
 
-Under that is a timeline with a row for each project. Bars show when its agents were working, amber shows when they were stopped on a question for you, and a green dot marks where work finished. Below the timeline are the latest things that finished or needed you, and where the time went by project.
+HOME IS JUST SESSIONS
+Home shows 1 row for each session that needs you, is working, or finished recently. The Allow and Deny buttons are gone from the list: tap a row to answer, or press and hold it to answer from the menu.
 
-Switch between Today and Yesterday at the top, and tap a project to open it.
+There's 1 bar at the bottom now. Type in it to search your projects and sessions. If your Mac supports Brain Dump, the arrow sends what you typed there to start agents.
 
-The Overview needs Workbench 0.10.3 or later on your Mac. The button appears once your Mac has it.
+A MENU AND A PROJECTS SCREEN
+The button at the top left slides the screen over to show Settings, Projects, Today, Brain Dump, Pick Up Tickets, the Lock Screen toggle, your plan usage, and your other Macs. On an iPad it opens as a popover.
+
+Projects with nothing going on moved off of home and into Projects in that menu. Pinning, reordering, swiping, and groups all work there like they did before. They also show up on home when you search, or when nothing is running.
+
+SIMPLER SESSIONS
+The top of a session is a back button, a pill with the project and what it's doing, and a button for Details. Details has the changes, the pull request, files, artifacts, the project's tabs, quick commands like Compact, shortcuts, and starting or closing agents.
+
+The message box is simpler too. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore (except Bypass, which still shows in red).
+
+ALSO NEW
+• Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
+• On an iPhone Duo, the top of home isn't pressed up against the top edge of the outer screen anymore.
+• The menu fits on a short screen, like an iPhone Duo's inner display on its side.
+
+If there's something you used to do and can't find now, please let me know!

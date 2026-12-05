@@ -1,4 +1,5 @@
 import BenchKit
+import PhotosUI
 import SwiftUI
 
 /// A project, tapped from the list: its Claude session as a conversation.
@@ -19,9 +20,11 @@ struct ProjectScreen: View {
                 // The Mac is out of reach: queue prompts for when it's back.
                 OfflineProjectView(projectID: projectID)
             } else if let sessionID, project.sessions.contains(where: { $0.id == sessionID }) {
-                SessionView(projectID: projectID, sessionID: sessionID)
+                // Each tab is a screen of its own: without the id, switching
+                // tabs kept the last one's draft and conversation.
+                SessionView(projectID: projectID, sessionID: sessionID).id(sessionID)
             } else if project.sessions.count == 1, let session = project.sessions.first {
-                SessionView(projectID: projectID, sessionID: session.id)
+                SessionView(projectID: projectID, sessionID: session.id).id(session.id)
             } else if project.sessions.isEmpty {
                 ProjectStartView(project: project)
                 .navigationTitle(project.name)
@@ -30,13 +33,13 @@ struct ProjectScreen: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        ForEach(project.sessions) { session in
-                            NavigationLink(value: SessionRoute(projectID: projectID, sessionID: session.id)) {
+                        ForEach(project.sessions.tabs) { tab in
+                            NavigationLink(value: SessionRoute(projectID: projectID, sessionID: tab.id)) {
                                 HStack(spacing: 12) {
-                                    ActivityMark(activity: session.activity, size: 16)
+                                    ActivityMark(activity: tab.activity, size: 16)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(session.title).font(.system(.body, design: .rounded, weight: .semibold)).foregroundStyle(PhoneTheme.ink)
-                                        Text(session.actionText ?? session.question ?? session.summary ?? PhoneTheme.label(for: session.activity))
+                                        Text(tab.name).font(.system(.body, design: .rounded, weight: .semibold)).foregroundStyle(PhoneTheme.ink)
+                                        Text(tab.detail ?? PhoneTheme.label(for: tab.activity))
                                             .font(.subheadline).foregroundStyle(PhoneTheme.inkMuted).lineLimit(1)
                                     }
                                     Spacer()
@@ -102,6 +105,7 @@ struct SessionView: View {
     /// only the name and status.
     @Environment(\.hasVerticalBar) private var hasVerticalBar
     @Environment(\.toggleSidebar) private var toggleSidebar
+    @Environment(\.isSplitLayout) private var isSplitLayout
     /// What was just sent and when. Dictation that's still running when
     /// you send puts its text back in the field a moment later.
     @State private var lastSent: (text: String, at: Date)?
@@ -147,6 +151,7 @@ struct SessionView: View {
             SessionHeader(project: project, session: session, icon: client.icons[project.parentID ?? project.id],
                           buttonsInBar: hasVerticalBar, inTitleRow: headerInBar, request: $modelRequest,
                           switching: $switchingModel,
+                          switchTab: { navigator.switchTab(projectID: projectID, sessionID: $0, isSplit: isSplitLayout) },
                           switchModel: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
                           setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) })
         } else {
@@ -596,9 +601,9 @@ struct ChangesButton: View {
         Image(systemName: symbol)
             .font(.body.weight(.semibold))
             .foregroundStyle(on ? PhoneTheme.accent : PhoneTheme.ink)
-            .frame(width: 36, height: 36)
+            .frame(width: 44, height: 44)
             .glassEffect(.regular.interactive(), in: .circle)
-            .touchArea(horizontal: 4, vertical: 4)
+            .contentShape(Circle())
     }
 }
 
@@ -610,13 +615,9 @@ private struct SessionBackButton: View {
 
     var body: some View {
         Button { if let toggleSidebar { toggleSidebar() } else { dismiss() } } label: {
-            Image(systemName: toggleSidebar == nil ? "chevron.left" : "sidebar.left")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(PhoneTheme.ink)
-                .frame(width: 36, height: 36)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .touchArea(horizontal: 4, vertical: 4)
+            GlassCircle(symbol: toggleSidebar == nil ? "chevron.left" : "sidebar.left")
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(toggleSidebar == nil ? "Back" : "Show or Hide Projects")
     }
 }
@@ -696,15 +697,104 @@ private struct SessionHeader: View {
     @Binding var request: ModelRequest?
     /// The model being switched to. The message box shows it.
     @Binding var switching: ModelChoice?
+    /// Shows another of the project's tabs here.
+    let switchTab: (UUID) -> Void
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
 
     private var tint: Color { PhoneTheme.color(for: session.activity) ?? PhoneTheme.inkMuted }
 
+    /// On an iPad the inspector's button sits beside the details button.
+    @Environment(\.inspector) private var inspector
+
     var body: some View {
-        header
+        Group {
+            if buttonsInBar || inTitleRow { header } else { floating }
+        }
             .modelSwitching($request, switching: $switching, model: session.model,
                             switchModel: switchModel, setEffort: setEffort)
+    }
+
+    /// Floating over the conversation: Back, a pill that says who this is
+    /// and what it's doing, and the way to everything else.
+    private var floating: some View {
+        HStack(spacing: 8) {
+            SessionBackButton()
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                CompanionProjectIcon(project: project, icon: icon, size: 32, outlined: false)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text(project.isWorktree ? (project.branch ?? project.name) : project.name)
+                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                            .foregroundStyle(PhoneTheme.ink)
+                            .lineLimit(1)
+                        if project.sessions.count > 1 {
+                            TabSwitcher(tabs: project.sessions.tabs, current: session.id, switchTab: switchTab)
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        Text(pillStatus)
+                            .foregroundStyle(session.activity == .idle ? PhoneTheme.inkMuted : PhoneTheme.palette.ink(for: session.activity))
+                            .contentTransition(.opacity)
+                        if let since = session.since, [.working, .remoteWorking, .waiting].contains(session.activity) {
+                            ActiveTimer(since: since, activity: session.activity)
+                        }
+                        if let place = pillPlace {
+                            Text("· \(place)")
+                                .foregroundStyle(PhoneTheme.inkMuted)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                }
+                if let tokens = session.contextTokens, let window = session.contextWindow {
+                    ContextRing(tokens: tokens, window: window)
+                        .padding(.leading, 2)
+                }
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 16)
+            .frame(height: 44)
+            .glassEffect(.regular, in: .capsule)
+            .accessibilityElement(children: .combine)
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            if inspector != nil { ChangesButton(project: project) }
+            NavigationLink(value: SessionDetailsRoute(projectID: project.id, sessionID: session.id)) {
+                GlassCircle(symbol: "ellipsis")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Details")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .background {
+            // The conversation scrolls under the header and fades out behind it.
+            LinearGradient(colors: [PhoneTheme.canvas, PhoneTheme.canvas.opacity(0)],
+                           startPoint: .init(x: 0.5, y: 0.6), endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+        }
+        .animation(.easeInOut(duration: 0.3), value: session.activity)
+    }
+
+    /// A word for the pill. What it's doing in full is at the foot of the
+    /// conversation, where there's room for it.
+    private var pillStatus: String {
+        switch session.activity {
+        case .working, .remoteWorking: "Working"
+        case .waiting: "Needs you"
+        case .done: "Done" + (session.stoppedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")
+        case .attention: "Needs attention"
+        case .idle: "Idle"
+        }
+    }
+
+    /// A worktree's name is its branch, so it says which project it's in.
+    private var pillPlace: String? {
+        project.isWorktree ? project.repoName : project.branch
     }
 
     /// Who this is on one row, what it's doing on the next. The status
@@ -716,10 +806,17 @@ private struct SessionHeader: View {
                 if !buttonsInBar { SessionBackButton() }
                 CompanionProjectIcon(project: project, icon: icon, size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(project.isWorktree ? (project.branch ?? project.name) : project.name)
-                        .font(.system(.body, design: .rounded, weight: .semibold))
-                        .foregroundStyle(PhoneTheme.ink)
-                        .lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(project.isWorktree ? (project.branch ?? project.name) : project.name)
+                            .font(.system(.body, design: .rounded, weight: .semibold))
+                            .foregroundStyle(PhoneTheme.ink)
+                            .lineLimit(1)
+                        // Beside the name, which every placement of the
+                        // header has.
+                        if project.sessions.count > 1 {
+                            TabSwitcher(tabs: project.sessions.tabs, current: session.id, switchTab: switchTab)
+                        }
+                    }
                     if inTitleRow {
                         // No second row in the bar's title row: the status
                         // stays under the name there.
@@ -781,7 +878,8 @@ private struct SessionHeader: View {
     /// name is its branch) the repo and its pull request.
     private var place: String? {
         if project.isWorktree {
-            return [project.repoName, project.pullRequest.map { "#\($0.number)" }].compactMap { $0 }.joined(separator: " · ")
+            return [project.ticket?.identifier, project.repoName, project.pullRequest.map { "#\($0.number)" }]
+                .compactMap { $0 }.joined(separator: " · ")
         }
         return project.branch
     }
@@ -795,6 +893,115 @@ private struct SessionHeader: View {
         case .attention: "Needs attention"
         case .idle: "Idle"
         }
+    }
+}
+
+/// Which of the project's tabs this is, and a list of them to switch from.
+/// The home list only has rows for busy tabs, so with one of those this is
+/// the way to an idle one.
+private struct TabSwitcher: View {
+    let tabs: [SessionTab]
+    let current: UUID
+    let switchTab: (UUID) -> Void
+    @State private var isShown = false
+    /// The tab picked, switched to once the list is gone: switching takes
+    /// this header away, and the list can't close without it.
+    @State private var picked: UUID?
+
+    private var position: Int { (tabs.firstIndex { $0.id == current } ?? 0) + 1 }
+
+    var body: some View {
+        Button { isShown = true } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "square.on.square")
+                Text("\(position)/\(tabs.count)").monospacedDigit()
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(PhoneTheme.inkMuted)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(PhoneTheme.ink.opacity(0.07), in: .capsule)
+            .fixedSize()
+            .touchArea(horizontal: 6, vertical: 11)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Tabs")
+        .accessibilityValue("\(tabs.first { $0.id == current }?.name ?? "Tab"), \(position) of \(tabs.count)")
+        .accessibilityHint("Switches to another tab in this project")
+        .popover(isPresented: $isShown, arrowEdge: .top) {
+            TabSwitcherList(tabs: tabs, current: current) { id in
+                if id != current { picked = id }
+                isShown = false
+            }
+            .presentationCompactAdaptation(.popover)
+            .onDisappear {
+                if let picked { switchTab(picked) }
+                picked = nil
+            }
+        }
+    }
+}
+
+private struct TabSwitcherList: View {
+    let tabs: [SessionTab]
+    let current: UUID
+    let pick: (UUID) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            rows
+            ScrollView { rows }
+        }
+        .frame(width: 300)
+        .frame(maxHeight: 420)
+        .presentationBackground(PhoneTheme.surface)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                Button { pick(tab.id) } label: { row(tab) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(tab.id == current ? .isSelected : [])
+            }
+        }
+        .padding(8)
+    }
+
+    private func row(_ tab: SessionTab) -> some View {
+        HStack(spacing: 10) {
+            // Idle has no mark, but keeps the room for one so names line up.
+            ZStack {
+                Color.clear
+                ActivityMark(activity: tab.activity, size: 14)
+            }
+            .frame(width: 18, height: 18)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.name)
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(PhoneTheme.ink)
+                    .lineLimit(1)
+                Text([PhoneTheme.label(for: tab.activity), tab.detail].compactMap(\.self).joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(PhoneTheme.inkMuted)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            if tab.id == current {
+                Image(systemName: "checkmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(PhoneTheme.accent)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(tab.id == current ? PhoneTheme.ink.opacity(0.06) : .clear,
+                    in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.control, style: .continuous))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1153,6 +1360,7 @@ private struct ProjectMenuButton: View {
             canListArtifacts: client.canListArtifacts,
             artifactCount: artifacts?.count,
             branchLine: branchLine,
+            ticket: project?.ticket,
             shortcuts: client.canRunShortcuts ? (project?.shortcuts ?? []) : [],
             canManageAgents: client.canManageAgents,
             isRemovableAgent: project?.isWorktree == true && project?.isExternalWorktree != true,
@@ -1223,6 +1431,8 @@ private struct ProjectMenuModel: Equatable {
     var canListArtifacts: Bool
     var artifactCount: Int?
     var branchLine: String?
+    /// The Linear ticket the agent was started from.
+    var ticket: CompanionTicket?
     var shortcuts: [CompanionShortcut]
     var canManageAgents: Bool
     var isRemovableAgent: Bool
@@ -1277,6 +1487,11 @@ private struct ProjectMenuList: View, Equatable {
                 NavigationLink(value: PastSessionsRoute(projectID: projectID)) {
                     Label("Past Sessions", systemImage: "clock.arrow.circlepath")
                 }
+                if let ticket = model.ticket {
+                    Link(destination: ticket.url) {
+                        Label("Open \(ticket.identifier) in Linear", systemImage: "ticket")
+                    }
+                }
             }
             if !model.shortcuts.isEmpty {
                 Section("Shortcuts on Your Mac") {
@@ -1325,16 +1540,18 @@ private struct ProjectMenuList: View, Equatable {
 /// How full the context is: a small ring that fills clockwise, warming up
 /// to orange and then red as it nears the limit. Matches the Mac's message
 /// box. VoiceOver reads the numbers.
-private struct ContextRing: View {
+struct ContextRing: View {
     let tokens: Int
     let window: Int
     /// Grows with the status text beside it.
-    @ScaledMetric(relativeTo: .caption) private var size: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
+    var size: CGFloat = 12
 
     private var fraction: Double { min(1, Double(tokens) / Double(max(1, window))) }
     private var color: Color { fraction >= 0.85 ? PhoneTheme.error : fraction >= 0.7 ? PhoneTheme.waiting : PhoneTheme.inkMuted }
 
     var body: some View {
+        let size = size * scale
         let line = max(2, size * 0.2)
         ZStack {
             Circle()
@@ -1365,7 +1582,8 @@ private struct PermissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "hand.raised.fill").foregroundStyle(PhoneTheme.waiting)
+                Circle().fill(PhoneTheme.waiting).frame(width: 9, height: 9)
+                    .accessibilityHidden(true)
                 Text(session.permissionTitle)
                     .font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(PhoneTheme.ink)
@@ -1392,9 +1610,9 @@ private struct PermissionCard: View {
                     .accessibilityHint("Puts the cursor in the message box")
             }
         }
-        .padding(14)
-        .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: PhoneTheme.Radius.card, style: .continuous).strokeBorder(PhoneTheme.waiting.opacity(0.6), lineWidth: 1.5))
+        .padding(16)
+        .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(PhoneTheme.hairline))
         .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
     }
 }
@@ -1425,6 +1643,11 @@ private struct ComposeBar: View {
     /// The effort level shown in the list, and whether you changed it.
     @State private var pickerEffort: EffortLevel?
     @State private var effortChanged = false
+    /// The + button's sheet, and the pickers it leads to.
+    @State private var showsSheet = ProcessInfo.processInfo.environment["BENCH_SHOW_COMPOSER_SHEET"] != nil
+    @State private var showsPhotos = false
+    @State private var showsFiles = false
+    @State private var picked: [PhotosPickerItem] = []
     /// Counts sends and stops, for the tap that goes with each.
     @State private var sends = 0
     @State private var stops = 0
@@ -1532,10 +1755,9 @@ private struct ComposeBar: View {
                 }
                 .glassList()
             }
-            GlassEffectContainer(spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    AttachmentControls(attachments: $attachments)
-                        .disabled(!session.canReply)
+            // One capsule: the + on the left, what you type, and Send.
+            HStack(alignment: .bottom, spacing: 6) {
+                    plusButton
                     VStack(alignment: .leading, spacing: 9) {
                     HStack(alignment: .top, spacing: 8) {
                         if isShellCommand {
@@ -1608,20 +1830,72 @@ private struct ComposeBar: View {
                                 return .handled
                             }
                     }
-                    if showsPills { pills }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 11)
-                    // Inside the glass: drawn after it, a border doesn't show.
-                    .overlay {
-                        if isShellCommand {
-                            RoundedRectangle(cornerRadius: PhoneTheme.Radius.field, style: .continuous).strokeBorder(shellTint.opacity(0.55))
-                        } else if isSideQuestion {
-                            RoundedRectangle(cornerRadius: PhoneTheme.Radius.field, style: .continuous).strokeBorder(PhoneTheme.accent.opacity(0.55))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    // Bypass is the one mode worth seeing while you type.
+                    if mode == .bypass, !isShellCommand, !isSideQuestion {
+                        Button { showsSheet = true } label: {
+                            Label("Bypass", systemImage: PermissionMode.bypass.symbol)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(PhoneTheme.error)
+                                .padding(.horizontal, 9)
+                                .frame(height: 28)
+                                .background(PhoneTheme.error.opacity(0.14), in: Capsule())
+                                .frame(height: 40)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Permission mode, Bypass")
+                        .accessibilityHint("Shows the model, effort and permission mode")
                     }
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.field, style: .continuous))
                     sendButton
+            }
+            .padding(8)
+            // Inside the glass: drawn after it, a border doesn't show.
+            .overlay {
+                if isShellCommand {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(shellTint.opacity(0.55))
+                } else if isSideQuestion {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(PhoneTheme.accent.opacity(0.55))
+                }
+            }
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .sheet(isPresented: $showsSheet) {
+                ComposerSheet(session: session, switchingModel: switchingModel, mode: mode, setMode: setMode) { action in
+                    switch action {
+                    case .photos: showsPhotos = true
+                    case .files: showsFiles = true
+                    case .models: openModels()
+                    case .effort(let level): modelRequest = ModelRequest(effort: level)
+                    case .commands:
+                        draft = "/"
+                        focused.wrappedValue = true
+                    case .shell:
+                        draft = ShellDraft.draft(forCommand: ComposerDraft.fieldText(for: draft))
+                        focused.wrappedValue = true
+                    case .sideQuestion:
+                        draft = ComposerDraft.draft(forQuestion: ComposerDraft.fieldText(for: draft))
+                        focused.wrappedValue = true
+                    }
+                }
+            }
+            .photosPicker(isPresented: $showsPhotos, selection: $picked, maxSelectionCount: 4, matching: .images)
+            .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+                let urls = (try? result.get()) ?? []
+                Task {
+                    for url in urls {
+                        if let attachment = await PendingAttachment.load(fileAt: url) { attachments.append(attachment) }
+                    }
+                }
+            }
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                picked = []
+                Task {
+                    for item in items {
+                        if let attachment = await PendingAttachment.load(item) { attachments.append(attachment) }
+                    }
                 }
             }
         }
@@ -1743,23 +2017,43 @@ private struct ComposeBar: View {
     private var sendButton: some View {
         let symbol = showsStop ? "stop.fill" : isShellCommand ? "return" : "arrow.up"
         let ink: Color = showsStop ? PhoneTheme.ink : canSend ? (isShellCommand ? PhoneTheme.canvas : PhoneTheme.onAccent) : PhoneTheme.inkMuted
-        let glass: Glass = showsStop ? .regular.interactive()
-            : canSend ? .regular.tint(isShellCommand ? shellTint : PhoneTheme.accent).interactive() : .regular
+        let fill: Color = showsStop ? PhoneTheme.ink.opacity(0.14)
+            : canSend ? (isShellCommand ? shellTint : PhoneTheme.accent) : PhoneTheme.ink.opacity(0.07)
         return Button {
             if showsStop { stops += 1; stop?() } else { submit() }
         } label: {
             Image(systemName: symbol)
-                .font(showsStop ? .footnote.weight(.bold) : .body.weight(.bold))
+                .font(showsStop ? .caption.weight(.bold) : .subheadline.weight(.bold))
                 .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(ink)
-                .frame(width: 42, height: 42)
-                .glassEffect(glass, in: .circle)
+                .frame(width: 40, height: 40)
+                .background(fill, in: Circle())
+                .contentShape(Circle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(showsStop ? "Stop \(session.agentTitle)" : isShellCommand ? "Run" : isSideQuestion ? "Ask" : "Send")
         .accessibilityHint(showsStop ? "Interrupts \(session.agentTitle), like pressing Escape in its terminal" : "")
         .disabled(!canSend && !showsStop)
         .animation(.easeOut(duration: 0.15), value: canSend)
         .animation(.snappy(duration: 0.22), value: showsStop)
+    }
+
+    /// Opens the sheet with attachments, the model and the rest.
+    private var plusButton: some View {
+        Button {
+            focused.wrappedValue = false
+            showsSheet = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(PhoneTheme.ink)
+                .frame(width: 40, height: 40)
+                .background(PhoneTheme.ink.opacity(0.07), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("More")
+        .accessibilityHint("Attach a picture, or change the model, effort and permission mode")
     }
 
     /// Sends, unless the message is just `/model`: that opens the list of

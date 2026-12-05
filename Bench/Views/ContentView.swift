@@ -53,12 +53,48 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(4))
                 ArtifactLinks.open(link)
             }
+            // For checking the whole window goes light or dark together
+            // (BIR-629), with BENCH_OPEN_SETTINGS=general for Settings.
+            // BENCH_FLIP_APPEARANCE=<seconds> switches the app between light
+            // and dark that long after launch, the way the Mac does at
+            // sunset. BENCH_FLIP_THEME=<seconds> swaps in a theme of the
+            // other kind without touching the app's appearance.
+            // BENCH_CHECK_APPEARANCE=<seconds> then logs "appearance check"
+            // with every view left in the wrong look, or OK.
+            .task {
+                guard let seconds = ProcessInfo.processInfo.environment["BENCH_FLIP_APPEARANCE"].flatMap(Double.init) else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                NSApp.appearance = NSAppearance(named: NSApp.effectiveAppearance.isDark ? .aqua : .darkAqua)
+            }
+            .task {
+                guard let seconds = ProcessInfo.processInfo.environment["BENCH_FLIP_THEME"].flatMap(Double.init) else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                let dark = TerminalTheme.shared.colorScheme != .dark
+                TerminalTheme.shared.setForTesting(background: dark ? NSColor(srgbRed: 0.09, green: 0.07, blue: 0.12, alpha: 1) : .white,
+                                                   foreground: dark ? .white : .black, ansi: [])
+            }
+            .task {
+                guard let seconds = ProcessInfo.processInfo.environment["BENCH_CHECK_APPEARANCE"].flatMap(Double.init) else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                let wanted = TerminalTheme.shared.colorScheme.map { $0 == .dark } ?? NSApp.effectiveAppearance.isDark
+                var wrong: [String] = []
+                @MainActor func walk(_ view: NSView) {
+                    if view.effectiveAppearance.isDark != wanted { wrong.append(view.className) }
+                    view.subviews.forEach(walk)
+                }
+                for window in NSApp.windows where window.isVisible && !(window is NSPanel) {
+                    if let root = window.contentView?.superview { walk(root) }
+                }
+                NSLog("Bench: appearance check, theme %@, app %@: %@", wanted ? "dark" : "light",
+                      NSApp.effectiveAppearance.isDark ? "dark" : "light",
+                      wrong.isEmpty ? "OK" : "\(wrong.count) views in the wrong look, first \(wrong.prefix(3))")
+            }
             .task {
                 guard let folder = ProcessInfo.processInfo.environment["BENCH_SETTINGS_TOUR"] else { return }
                 try? await Task.sleep(for: .seconds(2))
                 for section in SettingsSection.allCases {
                     store.settingsSection = section
-                    try? await Task.sleep(for: .seconds(section == .usage ? 25 : 1.5))
+                    try? await Task.sleep(for: .seconds(1.5))
                     guard let view = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView,
                           let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
                     view.cacheDisplay(in: view.bounds, to: rep)
@@ -221,7 +257,14 @@ struct ContentView: View {
                 if ProcessInfo.processInfo.environment["BENCH_FEEDBACK_OPEN"] != nil {
                     openWindow(id: "feedback")
                 }
-                // BENCH_OPEN_SECTION=usage (or any Settings section) opens it at launch.
+                // BENCH_OPEN_SECTION=<a Settings section> opens it at launch,
+                // and BENCH_OPEN_SECTION=usage or overview opens that page.
+                if ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"] == "usage" {
+                    store.showsUsage = true
+                }
+                if ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"] == "overview" {
+                    store.showsOverview = true
+                }
                 if let section = ProcessInfo.processInfo.environment["BENCH_OPEN_SECTION"].flatMap(SettingsSection.init(rawValue:)) {
                     store.settingsSection = section
                 }
@@ -232,7 +275,7 @@ struct ContentView: View {
     /// A project's card fills the main area and the sidebar is collapsed
     /// to its icons, so the traffic lights sit on the card's tab row.
     private var trafficLightsOnCard: Bool {
-        guard store.sidebarVisibility == .detailOnly, !store.showsOverview, store.settingsSection == nil else { return false }
+        guard store.sidebarVisibility == .detailOnly, !store.showsPage else { return false }
         if let remote = store.selectedRemote { return macs.client(for: remote.host) != nil }
         return store.selectedProject != nil
     }
@@ -283,12 +326,6 @@ struct ContentView: View {
             QueuedPromptsSheet()
         }
         .sheet(isPresented: Binding(
-            get: { store.showsPickUpTickets },
-            set: { store.showsPickUpTickets = $0 }
-        )) {
-            PickUpTicketsSheet()
-        }
-        .sheet(isPresented: Binding(
             get: { store.showsSendTasks },
             set: { store.showsSendTasks = $0 }
         )) {
@@ -312,6 +349,23 @@ struct ContentView: View {
                 // theme instead of the plain window color.
                 .background(TerminalTheme.shared.canvas)
                 .ignoresSafeArea(.container, edges: .top)
+                .transition(.opacity)
+            } else if store.showsTickets {
+                VStack(spacing: 0) {
+                    PlainMainBand()
+                    TicketsPage()
+                }
+                .background(TerminalTheme.shared.canvas)
+                .ignoresSafeArea(.container, edges: .top)
+                .transition(.opacity)
+            } else if store.showsUsage {
+                VStack(spacing: 0) {
+                    PlainMainBand()
+                    UsageView()
+                }
+                .background(TerminalTheme.shared.canvas)
+                .ignoresSafeArea(.container, edges: .top)
+                .transition(.opacity)
             } else if let section = store.settingsSection {
                 VStack(spacing: 0) {
                     PlainMainBand()
@@ -321,6 +375,7 @@ struct ContentView: View {
                 // theme instead of the plain window color.
                 .background(TerminalTheme.shared.canvas)
                 .ignoresSafeArea(.container, edges: .top)
+                .transition(.opacity)
             } else if let remote = store.selectedRemote, macs.client(for: remote.host) != nil {
                 RemoteProjectView(host: remote.host, projectID: remote.projectID)
                     .id(remote)
@@ -328,6 +383,7 @@ struct ContentView: View {
                     .inspector(isPresented: $store.showsChanges) {
                         RemoteInspector(host: remote.host, projectID: remote.projectID)
                             .id(remote)
+                            .placedNotMeasured()
                             .inspectorColumnWidth(min: 260, ideal: 320, max: 600)
                     }
             } else if let project = store.selectedProject {
@@ -335,6 +391,7 @@ struct ContentView: View {
                     .terminalChromeBackground()
                     .inspector(isPresented: $store.showsChanges) {
                         LocalInspector(project: project)
+                            .placedNotMeasured()
                             .inspectorColumnWidth(min: 260, ideal: 320, max: 600)
                     }
             } else {
@@ -346,6 +403,22 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .top)
             }
         }
+        // The chats you were last in, kept whole (see KeptChats). They
+        // sit over the project, so they fade with it when a page opens.
+        .overlay { ChatDeck().opacity(page == 0 ? 1 : 0) }
+        // A page (Overview, Tickets, Usage, Settings) fades in and out.
+        // Projects cut, as before: a terminal is no thing to cross-fade.
+        .animation(.easeOut(duration: 0.15), value: page)
+    }
+
+    /// Which full page the main area shows, if any. Settings is one page
+    /// whichever section is open, so moving between sections doesn't fade.
+    private var page: Int {
+        if store.showsOverview { return 1 }
+        if store.showsTickets { return 2 }
+        if store.showsUsage { return 3 }
+        if store.settingsSection != nil { return 4 }
+        return 0
     }
 }
 
@@ -353,8 +426,12 @@ private struct EmptyStateView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        EmptyStateScaffold(title: "No Project Selected",
-                           message: "Pick one in the sidebar. To bring in a new one, add its folder or drag it into the sidebar.",
+        // With no projects yet there's nothing in the sidebar to pick.
+        let isNew = store.projects.isEmpty
+        EmptyStateScaffold(title: isNew ? "Add Your First Project" : "No Project Selected",
+                           message: isNew
+                               ? "A project is a folder you work in. Add one here, or drag a folder into the sidebar."
+                               : "Pick one in the sidebar. To bring in a new one, add its folder or drag it into the sidebar.",
                            actionTitle: "Add Project…", action: { ProjectPicker.present(store: store) }) {
             ProjectsEmptyIllustration(appeared: $0)
         }

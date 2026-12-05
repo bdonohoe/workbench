@@ -13,10 +13,11 @@ enum LinearAgent {
         var issue: LinearIssue { ticket.issue }
     }
 
-    /// Reads the ticket and downloads its pictures. Fails for a ticket
-    /// that isn't yours, or when Linear can't be asked.
-    static func prepare(_ identifier: String) async throws -> Prepared {
-        let ticket = try await LinearIssues.ticket(identifier).get()
+    /// Reads the ticket and downloads its pictures. Fails when Linear
+    /// can't be asked, and for a ticket that isn't yours unless `anyones`
+    /// allows one nobody has or a teammate's.
+    static func prepare(_ identifier: String, anyones: Bool = false) async throws -> Prepared {
+        let ticket = try await LinearIssues.ticket(identifier, anyones: anyones).get()
         return Prepared(ticket: ticket, pictures: await LinearIssues.pictures(in: ticket))
     }
 
@@ -24,12 +25,13 @@ enum LinearAgent {
     @discardableResult
     static func start(_ prepared: Prepared, parent: Project, branch: String? = nil, base: String?, prompt: String,
                       files: [String]? = nil, command: String? = nil, select: Bool, savesSetup: Bool = false,
-                      store: AppStore, terminals: TerminalManager, agent: AgentID? = nil) async throws -> UUID {
+                      store: AppStore, terminals: TerminalManager, agent: AgentID? = nil,
+                      pictures: [Data] = []) async throws -> UUID {
         let id = try await AgentLauncher.start(
             parent: parent, branch: branch?.nilIfEmpty ?? prepared.issue.branchName, base: base, prompt: prompt,
             files: files ?? parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
             command: command ?? parent.setupCommand, select: select, savesSetup: savesSetup,
-            store: store, terminals: terminals, agent: agent
+            store: store, terminals: terminals, agent: agent, pictures: pictures
         ) { folder in
             try save(prepared, in: folder)
         }

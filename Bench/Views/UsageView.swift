@@ -19,7 +19,7 @@ struct UsageView: View {
                 header
                 accountCards
                 if range.total.requests == 0 {
-                    emptyState
+                    emptyState(range)
                 } else {
                     summary(range)
                     chart(range)
@@ -33,6 +33,9 @@ struct UsageView: View {
             }
             .padding(28)
             .frame(maxWidth: 1080, alignment: .leading)
+            // Changing the range or the unit rolls the numbers and moves the bars.
+            .animation(Theme.Motion.state, value: days)
+            .animation(Theme.Motion.state, value: showsTokens)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(TerminalTheme.shared.canvas)
@@ -97,9 +100,14 @@ struct UsageView: View {
         }
     }
 
-    @ViewBuilder private var emptyState: some View {
+    @ViewBuilder private func emptyState(_ range: UsageRange) -> some View {
         if ledger.lastScan == nil {
             ProgressView("Reading your Claude Code sessions…")
+                .frame(maxWidth: .infinity, minHeight: 240)
+        } else if !ledger.buckets.isEmpty {
+            // There's usage, only none this recent: say that, not "yet".
+            ContentUnavailableView("Nothing in \(range.label)", systemImage: "chart.bar",
+                                   description: Text("Pick a longer range to see earlier usage."))
                 .frame(maxWidth: .infinity, minHeight: 240)
         } else {
             ContentUnavailableView("No Claude Code usage yet", systemImage: "chart.bar",
@@ -443,6 +451,7 @@ private struct StatTile: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.ui(size: 19, weight: .semibold).monospacedDigit())
+                .contentTransition(.numericText())
             Text(detail)
                 .font(.ui(size: 11))
                 .foregroundStyle(.tertiary)

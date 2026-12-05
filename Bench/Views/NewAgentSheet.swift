@@ -1,3 +1,4 @@
+import AppKit
 import BenchKit
 import SwiftUI
 
@@ -36,128 +37,65 @@ struct NewAgentSheet: View {
     @State private var showsTickets = false
     /// Which agent does the work, when there's more than one to choose.
     @State private var agent = Agents.standard.id
+    /// Pictures that go with the prompt: chosen, pasted or dropped here.
+    @State private var attachments: [RemoteAttachment]
+    @State private var dropTargeted = false
+    @State private var pasteMonitor: Any?
     @FocusState private var promptFocused: Bool
+    @Environment(ProjectIcons.self) private var icons
+
+    /// The words and pictures are only passed in to draw the sheet filled in.
+    init(parent: Project, prompt: String = "", attachments: [RemoteAttachment] = []) {
+        self.parent = parent
+        _prompt = State(initialValue: prompt)
+        _branch = State(initialValue: prompt.isEmpty ? "" : Worktrees.suggestBranch(from: prompt))
+        _attachments = State(initialValue: attachments)
+    }
 
     private var agentName: String { Agents.provider(agent)?.name ?? Agents.standard.name }
 
+    private static let hairline = Color.primary.opacity(0.09)
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(title: "New Agent in \(parent.name)",
-                        detail: "\(agentName) works in its own copy of the repo on a new branch, so it won't touch your checkout or other agents.")
+            HStack(alignment: .top, spacing: 12) {
+                ProjectIcon(project: parent, image: icons.image(for: parent), size: 36)
+                    .accessibilityHidden(true)
+                SheetHeader(title: "New Agent in \(parent.name)",
+                            detail: "\(agentName) works in its own copy of the repo on a new branch, so it won't touch your checkout or other agents.")
+            }
+
+            composer
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("What should \(agentName) work on?")
-                        .font(.ui(size: 12, weight: .medium))
-                    Spacer()
-                    if Agents.offered.count > 1 {
-                        Picker("Agent", selection: $agent) {
-                            ForEach(Agents.offered, id: \.id) { Text($0.name).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .fixedSize()
-                    }
-                    issueControl
-                }
-                .animation(Theme.Motion.state, value: issues.isEmpty)
-                .animation(Theme.Motion.state, value: issue)
-                .animation(Theme.Motion.state, value: ticket)
-                TextEditor(text: $prompt)
-                    .font(.ui(size: 13))
-                    .scrollContentBackground(.hidden)
-                    .padding(6)
-                    .frame(height: 96)
-                    .background(TerminalTheme.shared.sheetField, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
-                    .focused($promptFocused)
-                    .tabMovesFocus()
-            }
-
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
-                GridRow {
-                    Text("Branch")
-                        .gridColumnAlignment(.trailing)
-                    TextField("feat/my-change", text: Binding(
-                        get: { branch },
-                        set: { branch = $0; branchEdited = true }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.ui(size: 13, design: .monospaced))
-                }
-                GridRow {
-                    Text("From")
-                    Picker("From", selection: $base) {
-                        ForEach(branches, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden()
-                    .disabled(branches.isEmpty)
+                details
+                if let ticket, !LinearTask.branchKeepsLink(branch, to: ticket) {
+                    Text(LinearTask.unlinkedWarning(for: ticket))
+                        .font(.ui(size: 11))
+                        .foregroundStyle(ActivityBackground.waiting)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 2)
                 }
             }
-            .font(.ui(size: 12))
-
-            if let ticket, !LinearTask.branchKeepsLink(branch, to: ticket) {
-                Text(LinearTask.unlinkedWarning(for: ticket))
-                    .font(.ui(size: 11))
-                    .foregroundStyle(ActivityBackground.waiting)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            DisclosureGroup(isExpanded: $showsSetup) {
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Copy files")
-                            .gridColumnAlignment(.trailing)
-                        TextField(".env, .env.local", text: $setupFiles)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.ui(size: 12, design: .monospaced))
-                    }
-                    GridRow {
-                        Text("Then run")
-                        TextField(PackageManager.detect(in: parent.url)?.installCommand ?? "npm install", text: $setupCommand)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.ui(size: 12, design: .monospaced))
-                    }
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        Text("Files are copied from \(parent.name) since git doesn't track them. The command runs in a shell tab. Both are remembered for this project.")
-                            .font(.ui(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .font(.ui(size: 12))
-                .padding(.top, 8)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Setup")
-                        .font(.ui(size: 12, weight: .medium))
-                    if !showsSetup, !setupSummary.isEmpty {
-                        Text(setupSummary)
-                            .font(.ui(size: 12))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { withAnimation(.snappy(duration: 0.2)) { showsSetup.toggle() } }
-            }
-
-            Text(Worktrees.folder(forRepo: parent.url, branch: branch.isEmpty ? "branch" : branch).path.abbreviatingWithTilde)
-                .font(.ui(size: 11))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
 
             if let error {
                 Text(error)
                     .font(.ui(size: 12))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Theme.Status.failed)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            HStack {
-                Spacer()
+            HStack(spacing: 8) {
+                // Where the agent's copy of the repo will be.
+                Label(Worktrees.folder(forRepo: parent.url, branch: branch.isEmpty ? "branch" : branch).path.abbreviatingWithTilde,
+                      systemImage: "folder")
+                    .labelStyle(.titleAndIcon)
+                    .font(.ui(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("The folder the agent works in")
+                Spacer(minLength: 12)
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 // The button you pressed says what it's doing: its label
@@ -186,12 +124,21 @@ struct NewAgentSheet: View {
             .animation(Theme.Motion.state, value: isCreating)
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 500)
+        // Over everything, so a picture dropped on the prompt is attached
+        // and its path isn't typed in.
+        .overlay {
+            ImageDropCatcher(canDrop: !isCreating, targeted: { dropTargeted = $0 }) { pasteboard in
+                attachments += RemoteAttachment.pasted(from: pasteboard, numberedFrom: attachments.count + 1)
+            }
+        }
         .terminalSheet()
         .onChange(of: prompt) { _, text in
             // An issue names the branch itself, whatever is typed after.
             if !branchEdited, issue == nil, ticket == nil { branch = text.isEmpty ? "" : Worktrees.suggestBranch(from: text) }
         }
+        .onAppear(perform: watchForPaste)
+        .onDisappear(perform: stopWatchingForPaste)
         .task {
             issues = GitHubIssues.cached(repo: parent.url)
             issues = await GitHubIssues.load(repo: parent.url)
@@ -216,9 +163,276 @@ struct NewAgentSheet: View {
         }
     }
 
-    /// Beside the prompt's label: a way to start from one of the repo's
-    /// open issues, or the issue that was picked. It sits on the label's
-    /// line so the sheet doesn't jump when the issues arrive.
+    // MARK: The prompt
+
+    /// One box for everything the agent is told: the words, the pictures
+    /// that go with them, and along the bottom where it starts from and
+    /// who does the work.
+    private var composer: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            TextEditor(text: $prompt)
+                .font(.ui(size: 13))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 7)
+                .padding(.top, 9)
+                .frame(height: 112)
+                .overlay(alignment: .topLeading) {
+                    if prompt.isEmpty {
+                        Text("What should \(agentName) work on?")
+                            .font(.ui(size: 13))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 9)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .focused($promptFocused)
+                .tabMovesFocus()
+                .accessibilityLabel("What should \(agentName) work on?")
+
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attachments) { attachment in
+                            PictureThumbnail(attachment: attachment) {
+                                attachments.removeAll { $0.id == attachment.id }
+                            }
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                    }
+                    // Room for the remove buttons, which sit over the corners.
+                    .padding(.top, 6)
+                    .padding(.trailing, 6)
+                    .padding(.horizontal, 12)
+                }
+                .scrollClipDisabled()
+                .padding(.top, 4)
+                .transition(.opacity)
+            }
+
+            HStack(spacing: 14) {
+                Button(action: attach) {
+                    Image(systemName: "paperclip")
+                        .font(.ui(size: 13))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .foregroundStyle(.secondary)
+                .help("Attach pictures. You can also paste them, or drop them here.")
+                .accessibilityLabel("Attach Pictures")
+                issueControl
+                Spacer(minLength: 8)
+                agentControl
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+            .animation(Theme.Motion.state, value: issues.isEmpty)
+            .animation(Theme.Motion.state, value: issue)
+            .animation(Theme.Motion.state, value: ticket)
+        }
+        .background(TerminalTheme.shared.sheetField, in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(dropTargeted ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(promptFocused ? 0.3 : 0.12)),
+                                    lineWidth: dropTargeted ? 2 : 1))
+        .animation(Theme.Motion.hover, value: promptFocused)
+        .animation(Theme.Motion.hover, value: dropTargeted)
+        .animation(Theme.Motion.state, value: attachments.map(\.id))
+    }
+
+    /// Who does the work, when there's more than one agent to choose.
+    @ViewBuilder
+    private var agentControl: some View {
+        if Agents.offered.count > 1 {
+            Menu {
+                Picker("Agent", selection: $agent) {
+                    ForEach(Agents.offered, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Text(agentName)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.ui(size: 8, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Choose the agent that does the work")
+            .accessibilityLabel("Agent")
+        }
+    }
+
+    private func attach() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK else { return }
+        attachments += panel.urls.compactMap { url in
+            (try? Data(contentsOf: url)).map { RemoteAttachment(name: url.lastPathComponent, data: $0) }
+        }
+    }
+
+    /// Command-V anywhere in the sheet attaches a copied picture, and
+    /// leaves text to the fields.
+    private func watchForPaste() {
+        guard pasteMonitor == nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window?.isSheet == true,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v",
+                  !isCreating else { return event }
+            let pasted = RemoteAttachment.pasted(from: .general, numberedFrom: attachments.count + 1)
+            guard !pasted.isEmpty else { return event }
+            attachments += pasted
+            return nil
+        }
+    }
+
+    private func stopWatchingForPaste() {
+        if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+        pasteMonitor = nil
+    }
+
+    // MARK: Branch and setup
+
+    /// Where the work happens, as one card of rows: the new branch, the
+    /// branch it starts from, and what to set up in the new worktree.
+    private var details: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+        return VStack(spacing: 0) {
+            row("Branch", symbol: "arrow.triangle.branch") {
+                TextField("Branch", text: Binding(
+                    get: { branch },
+                    set: { branch = $0; branchEdited = true }
+                ), prompt: Text("feat/my-change").foregroundStyle(.tertiary))
+                .textFieldStyle(.plain)
+                .font(.ui(size: 12, design: .monospaced))
+                .accessibilityLabel("Branch")
+            }
+            Self.hairline.frame(height: 1)
+            row("Starts from", symbol: "arrow.turn.down.right") {
+                Menu {
+                    Picker("Starts from", selection: $base) {
+                        ForEach(branches, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(base.isEmpty ? "Default branch" : base)
+                            .font(.ui(size: 12, design: .monospaced))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.ui(size: 8, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(branches.isEmpty)
+                .help("The branch the new one starts from")
+                .accessibilityLabel("Starts from")
+                Spacer(minLength: 0)
+            }
+            Self.hairline.frame(height: 1)
+            Button {
+                withAnimation(.snappy(duration: 0.2)) { showsSetup.toggle() }
+            } label: {
+                row("Setup", symbol: "shippingbox") {
+                    Text(setupSummary.isEmpty ? "Nothing to copy or run" : setupSummary)
+                        .font(.ui(size: 12))
+                        .foregroundStyle(setupSummary.isEmpty ? .tertiary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .opacity(showsSetup ? 0 : 1)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.ui(size: 9, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showsSetup ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Setup")
+            .accessibilityValue(showsSetup ? "Expanded" : setupSummary)
+            if showsSetup {
+                VStack(alignment: .leading, spacing: 0) {
+                    row("Copy files", symbol: nil, height: 28) {
+                        TextField("Copy files", text: $setupFiles, prompt: Text(".env, .env.local").foregroundStyle(.tertiary))
+                            .textFieldStyle(.plain)
+                            .font(.ui(size: 12, design: .monospaced))
+                            .accessibilityLabel("Copy files")
+                    }
+                    row("Then run", symbol: nil, height: 28) {
+                        TextField("Then run", text: $setupCommand,
+                                  prompt: Text(PackageManager.detect(in: parent.url)?.installCommand ?? "npm install").foregroundStyle(.tertiary))
+                            .textFieldStyle(.plain)
+                            .font(.ui(size: 12, design: .monospaced))
+                            .accessibilityLabel("Then run")
+                    }
+                    Text("Files are copied from \(parent.name) since git doesn't track them. The command runs in a shell tab. Both are remembered for this project.")
+                        .font(.ui(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, Self.rowInset)
+                        .padding(.trailing, 12)
+                        .padding(.top, 4)
+                        .padding(.bottom, 12)
+                }
+                .transition(.opacity)
+            }
+        }
+        .background(Color.primary.opacity(0.04), in: shape)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Self.hairline))
+    }
+
+    /// Where a row's value starts: past its symbol and its label.
+    private static let rowInset: CGFloat = 12 + 16 + 8 + 76 + 8
+
+    /// A row of the card: a small symbol, what the row is, and its value.
+    private func row<Value: View>(_ label: String, symbol: String?, height: CGFloat = 34, @ViewBuilder value: () -> Value) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.ui(size: 11, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+            Text(label)
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(width: 76, alignment: .leading)
+            value()
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: height)
+    }
+
+    /// Under the prompt: a way to start from one of the repo's open
+    /// issues, or the issue that was picked. It sits on the line the
+    /// paperclip is on, so the sheet doesn't jump when the issues arrive.
     @ViewBuilder
     private var issueControl: some View {
         if let ticket {
@@ -381,6 +595,7 @@ struct NewAgentSheet: View {
         let base = base.isEmpty ? nil : base
         let fromIssue = issue != nil
         let ticket = ticket
+        let pictures = attachments.map(\.data)
         // Command-Return still reaches the button while it works.
         guard !isCreating else { return }
         isCreating = true
@@ -393,19 +608,64 @@ struct NewAgentSheet: View {
                     let prepared = try await LinearAgent.prepare(ticket.identifier)
                     try await LinearAgent.start(prepared, parent: parent, branch: branch, base: base, prompt: prompt, files: files,
                                                 command: command, select: true, savesSetup: true, store: store, terminals: terminals,
-                                                agent: agent)
+                                                agent: agent, pictures: pictures)
                 } else {
                     try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt, files: files,
-                                                  command: command, store: store, terminals: terminals, agent: agent)
+                                                  command: command, store: store, terminals: terminals, agent: agent, pictures: pictures)
                 }
                 Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_issue": fromIssue,
-                                                  "from_linear": ticket != nil])
+                                                  "from_linear": ticket != nil, "pictures": pictures.count])
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
                 isCreating = false
             }
         }
+    }
+}
+
+/// A picture going with the prompt: a small preview, with a button on its
+/// corner to take it off. Hover for its name.
+private struct PictureThumbnail: View {
+    let attachment: RemoteAttachment
+    let remove: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        Group {
+            if let thumbnail = attachment.thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "photo")
+                    .font(.ui(size: 16))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.primary.opacity(0.06))
+            }
+        }
+        .frame(width: 52, height: 52)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.primary.opacity(0.14)))
+        .overlay(alignment: .topTrailing) {
+            Button(action: remove) {
+                Image(systemName: "xmark")
+                    .font(.ui(size: 8, weight: .bold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 18, height: 18)
+                    .background(TerminalTheme.shared.sheetBackground, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.18)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.pressable)
+            .offset(x: 6, y: -6)
+            .help("Remove this picture")
+            .accessibilityLabel("Remove \(attachment.name)")
+        }
+        .help(attachment.name)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(attachment.name)
     }
 }
 

@@ -248,10 +248,41 @@ struct FileScreen: View {
     /// The text with its colors, made once per change of the file or its
     /// colors. Making it in the body ran on every draw.
     @State private var colored: AttributedString?
+    /// A Markdown file shows rendered until Source is picked.
+    @State private var showsSource = false
+    /// The Markdown cut into sections, made once per change of the file.
+    @State private var sections: [String] = []
+
+    /// A Markdown file small enough to render.
+    private var rendersMarkdown: Bool {
+        guard case .text(let text)? = content else { return false }
+        return MarkdownFile.renders(path, text: text)
+    }
 
     var body: some View {
         Group {
             switch content {
+            case .text? where rendersMarkdown && !showsSource:
+                ScrollView {
+                    // Each section is drawn only as it scrolls into view,
+                    // so a long file opens right away.
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
+                            MarkdownText(text: section)
+                                .padding(.top, index > 0 && section.hasPrefix("#") ? 4 : 0)
+                        }
+                    }
+                    .foregroundStyle(PhoneTheme.ink)
+                    .textSelection(.enabled)
+                    // A comfortable column on an iPad, the screen on a phone.
+                    .frame(maxWidth: 660, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 14)
+                    .padding(.bottom, 32)
+                }
+                // A link to another file has nowhere to go from here.
+                .environment(\.openURL, OpenURLAction { $0.scheme == nil || $0.isFileURL ? .discarded : .systemAction })
             case .text(let text)?:
                 ScrollView([.vertical, .horizontal]) {
                     Text(colored ?? AttributedString(text))
@@ -286,6 +317,19 @@ struct FileScreen: View {
         .background(PhoneTheme.canvas)
         .navigationTitle(String(path.split(separator: "/").last ?? Substring(path)))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if rendersMarkdown {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Picker("Markdown", selection: $showsSource) {
+                        Text("Preview").tag(false)
+                        Text("Source").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityHint("Show the file rendered, or as its Markdown")
+                }
+            }
+        }
         .watchingFiles(of: projectID)
         .task(id: Revision(connected: client.status == .connected, revision: client.fileRevisions[projectID])) {
             guard client.status == .connected else { return }
@@ -293,6 +337,13 @@ struct FileScreen: View {
         }
         .onChange(of: Coloring(content: content, runs: client.fileCode["\(projectID):\(path)"]), initial: true) { _, now in
             colored = now.text.map { color($0, runs: now.runs) }
+        }
+        .onChange(of: content, initial: true) { _, now in
+            if case .text(let text)? = now, MarkdownFile.renders(path, text: text) {
+                sections = MarkdownFile.sections(of: text)
+            } else {
+                sections = []
+            }
         }
     }
 

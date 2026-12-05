@@ -89,6 +89,14 @@ targets:
         # Dictation, when it's turned on in Settings. Tools run in a tab
         # that ask for the microphone show this too.
         NSMicrophoneUsageDescription: Workbench uses the microphone when you dictate a message. A tool running in one of your tabs may also ask for it.
+        # macOS holds Workbench responsible for what its tabs run, so a tool
+        # can only ask for Reminders if Workbench says why. Command line
+        # tools ask through EventKit, which needs just the text. AppleScript
+        # asks to control the Reminders app, which also needs the
+        # apple-events entitlement (Bench.entitlements). Without these macOS
+        # refuses without asking.
+        NSRemindersFullAccessUsageDescription: An agent or tool running in one of your Workbench tabs wants to see and change your reminders.
+        NSAppleEventsUsageDescription: An agent or tool running in one of your Workbench tabs wants to use AppleScript to control this app.
         # The sessions dashboard in the menu bar, on macOS 27.3 and later
         # (MacActivity, and the BenchWidgets extension that draws it).
         NSSupportsLiveActivities: true
@@ -160,8 +168,8 @@ targets:
         # installs keep their settings and updates.
         PRODUCT_NAME: Workbench
         PRODUCT_MODULE_NAME: Bench
-        MARKETING_VERSION: "0.11"
-        CURRENT_PROJECT_VERSION: 72
+        MARKETING_VERSION: "0.11.3"
+        CURRENT_PROJECT_VERSION: 75
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -211,8 +219,8 @@ targets:
         # Widget extensions must be sandboxed, though the app isn't.
         CODE_SIGN_ENTITLEMENTS: BenchMacWidgets/BenchMacWidgets.entitlements
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: "0.11"
-        CURRENT_PROJECT_VERSION: 72
+        MARKETING_VERSION: "0.11.3"
+        CURRENT_PROJECT_VERSION: 75
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -314,8 +322,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: BenchPhone/BenchPhone.entitlements
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         PRODUCT_NAME: Bench
-        MARKETING_VERSION: "1.2.6"
-        CURRENT_PROJECT_VERSION: 78
+        MARKETING_VERSION: "1.2.7"
+        CURRENT_PROJECT_VERSION: 85
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -360,8 +368,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.notifications
         PRODUCT_NAME: BenchPhoneNotifications
         CODE_SIGN_ENTITLEMENTS: BenchPhoneNotifications/BenchPhoneNotifications.entitlements
-        MARKETING_VERSION: "1.2.6"
-        CURRENT_PROJECT_VERSION: 78
+        MARKETING_VERSION: "1.2.7"
+        CURRENT_PROJECT_VERSION: 85
         SWIFT_VERSION: 6.0
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -391,8 +399,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.widgets
         PRODUCT_NAME: BenchPhoneWidgets
         CODE_SIGN_ENTITLEMENTS: BenchPhoneWidgets/BenchPhoneWidgets.entitlements
-        MARKETING_VERSION: "1.2.6"
-        CURRENT_PROJECT_VERSION: 78
+        MARKETING_VERSION: "1.2.7"
+        CURRENT_PROJECT_VERSION: 85
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES

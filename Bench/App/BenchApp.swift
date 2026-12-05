@@ -81,7 +81,7 @@ struct BenchApp: App {
             exit(0)
         }
         if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_PICKUP_SHEET"] {
-            PickUpTicketsSheetPreview.render(to: URL(fileURLWithPath: folder))
+            TicketsPagePreview.render(to: URL(fileURLWithPath: folder))
             exit(0)
         }
         if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_SENDTASKS_SHEET"] {
@@ -201,8 +201,10 @@ struct BenchApp: App {
             _ = terminals?.sendToClaude(prompt, in: project, send: true)
         }
         let deployments = Deployments()
-        pullRequests.onMerged = { [weak deployments] projectID, name, pr in
+        pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow in
             deployments?.watch(projectID: projectID, name: name, pr: pr)
+            // A merge you were waiting on gets a word, like checks and deploys do.
+            if justNow { Toasts.shared.show("\(name) #\(pr.number) Merged", symbol: "arrow.triangle.merge") }
         }
         deployments.onFinished = { [weak terminals] projectID, project, deploy in
             terminals?.notifier.notifyDeploy(project: project, projectID: projectID, deploy: deploy)
@@ -345,42 +347,31 @@ struct BenchApp: App {
         return (true, message)
     }
 
+    /// Everything the window's views read from the environment.
+    private var shared: SharedEnvironment {
+        SharedEnvironment(store: store, terminals: terminals, monitors: monitors, files: files, icons: icons, ports: ports,
+                          reviewComments: reviewComments, previews: previews, pullRequests: pullRequests,
+                          deployments: deployments, cleaner: cleaner, remoteMacs: remoteMacs, updater: updater,
+                          whatsNew: whatsNew, shortcuts: shortcuts, claudeActions: claudeActions, companion: companion,
+                          feedbackAgent: feedbackAgent, offlineQueue: offlineQueue)
+    }
+
     var body: some Scene {
         Window("Workbench", id: "main") {
             ContentView()
                 .showsPicturesOverWindow()
                 .showsToasts()
-                .tint(Theme.accent)
-                .environment(store)
-                .environment(terminals)
-                .environment(monitors)
-                .environment(files)
-                .environment(icons)
-                .environment(ports)
-                .environment(reviewComments)
-                .environment(previews)
-                // A link that asks for a new window gets a tab beside its own.
+                .modifier(shared)
                 .onAppear {
+                    // A link that asks for a new window gets a tab beside its own.
                     previews.openInNewTab = { [store] url, tabID in
                         guard let projectID = store.projectID(ofTab: tabID) else { return }
                         store.openBrowserTab(url, in: projectID, after: tabID)
                     }
+                    // Kept chats are outside this hierarchy, and are given
+                    // the same things by hand.
+                    KeptChats.shared.environment = shared
                 }
-                .environment(pullRequests)
-                .environment(deployments)
-                .environment(cleaner)
-                .environment(remoteMacs)
-                .environment(updater)
-                .environment(whatsNew)
-                .environment(shortcuts)
-                .environment(claudeActions)
-                .environment(companion)
-                .environment(feedbackAgent)
-                .environment(offlineQueue)
-                .environment(\.companionPalette, .mac)
-                // Claude's published pages open the way you chose.
-                .environment(\.openURL, OpenURLAction { ArtifactLinks.handle($0) ? .handled : .systemAction })
-                .followsMotionSetting()
                 // A merged PR is the cue to clean up its agent's worktree.
                 .onChange(of: pullRequests.info) { cleaner.sweep() }
                 .onChange(of: store.projects.map(\.id)) { _, ids in
@@ -595,7 +586,7 @@ struct BenchCommands: Commands {
                 .disabled(!store.hasProjectOnScreen)
             Button("Brain Dump…") { actions.startSendTasks() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
-            Button("Pick Up Linear Tickets…") { store.showsPickUpTickets = true }
+            Button("Linear Tickets") { store.showsTickets = true }
             Divider()
             Button("Add Project…") { ProjectPicker.present(store: store) }
                 .keyboardShortcut("o")
@@ -651,7 +642,7 @@ struct BenchCommands: Commands {
                     .keyboardShortcut("l", modifiers: [.command, .option])
             }
             Divider()
-            Button(store.showsChanges ? "Hide Changes" : "Show Changes") { store.showsChanges.toggle() }
+            Button(store.showsChanges ? "Hide Changes" : "Show Changes") { store.toggleChanges() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             Button(actions.pullRequestTitle(in: pullRequests, macs: macs)) { actions.openPullRequest(in: pullRequests, macs: macs) }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
@@ -842,4 +833,58 @@ extension EnvironmentValues {
     /// Whether the tab this view is in has the keys: false for the other
     /// side of a split, so its chat box doesn't take the cursor.
     @Entry var tabHasKeys = true
+}
+
+/// What every view in the main window is given: the app's stores, its
+/// tint, and how links open. In one place because it's applied twice, to
+/// the window and to each kept chat (see `KeptChats`), which is a
+/// hierarchy of its own. Add a store here and both have it.
+struct SharedEnvironment: ViewModifier {
+    let store: AppStore
+    let terminals: TerminalManager
+    let monitors: RepoMonitors
+    let files: FileListMonitors
+    let icons: ProjectIcons
+    let ports: PortScanner
+    let reviewComments: ReviewComments
+    let previews: PreviewPages
+    let pullRequests: PullRequests
+    let deployments: Deployments
+    let cleaner: WorktreeCleaner
+    let remoteMacs: RemoteMacs
+    let updater: Updater
+    let whatsNew: WhatsNew
+    let shortcuts: TabShortcuts
+    let claudeActions: ClaudeActions
+    let companion: Companion
+    let feedbackAgent: FeedbackAgent
+    let offlineQueue: OfflineQueue
+
+    func body(content: Content) -> some View {
+        content
+            .tint(Theme.accent)
+            .environment(store)
+            .environment(terminals)
+            .environment(monitors)
+            .environment(files)
+            .environment(icons)
+            .environment(ports)
+            .environment(reviewComments)
+            .environment(previews)
+            .environment(pullRequests)
+            .environment(deployments)
+            .environment(cleaner)
+            .environment(remoteMacs)
+            .environment(updater)
+            .environment(whatsNew)
+            .environment(shortcuts)
+            .environment(claudeActions)
+            .environment(companion)
+            .environment(feedbackAgent)
+            .environment(offlineQueue)
+            .environment(\.companionPalette, .mac)
+            // Claude's published pages open the way you chose.
+            .environment(\.openURL, OpenURLAction { ArtifactLinks.handle($0) ? .handled : .systemAction })
+            .followsMotionSetting()
+    }
 }

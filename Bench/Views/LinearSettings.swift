@@ -1,7 +1,7 @@
 import BenchKit
 import SwiftUI
 
-/// Settings > Accounts > Linear: paste a key to connect, or see who's
+/// Settings > Integrations > Linear: paste a key to connect, or see who's
 /// connected and disconnect.
 struct LinearSettings: View {
     @State private var account = LinearAccount.shared

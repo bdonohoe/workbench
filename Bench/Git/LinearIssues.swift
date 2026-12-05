@@ -20,6 +20,57 @@ enum LinearIssues {
         return result
     }
 
+    // MARK: Other scopes
+
+    /// A scope's tickets, and whether Linear has more than the list holds.
+    struct Scoped: Equatable, Sendable {
+        var issues: [LinearIssue] = []
+        var hasMore = false
+    }
+
+    /// The last list for each scope and order, by `cacheKey`.
+    @MainActor private static var scopedCache: [String: Scoped] = [:]
+    @MainActor private static var teamCache: [LinearTeam] = []
+
+    @MainActor static func cached(_ scope: LinearScope, sort: LinearSort = .status) -> Scoped {
+        scope == .assigned ? Scoped(issues: cache) : scopedCache[cacheKey(scope, sort)] ?? Scoped()
+    }
+
+    private static func cacheKey(_ scope: LinearScope, _ sort: LinearSort) -> String { scope.id + "/" + sort.rawValue }
+
+    @MainActor static var cachedTeams: [LinearTeam] { teamCache }
+
+    /// The teams you're on. A failure keeps the last list for `cachedTeams`.
+    @MainActor static func teams() async -> Result<[LinearTeam], LinearFailure> {
+        let result = await ask(LinearAPI.body(LinearAPI.teamsQuery)).flatMap { LinearAPI.parseTeams($0.data, status: $0.status) }
+        if case .success(let teams) = result { teamCache = teams }
+        return result
+    }
+
+    /// A scope's open tickets, a page at a time up to
+    /// `LinearAPI.scopeLimit`: the ones touched last, or for `.newest` the
+    /// ones made last. Your own tickets come from `load()` whatever the
+    /// order, and that list stays the one other devices are shown.
+    @MainActor static func load(_ scope: LinearScope, teams: [LinearTeam], sort: LinearSort = .status) async -> Result<Scoped, LinearFailure> {
+        if scope == .assigned { return await load().map { Scoped(issues: $0) } }
+        // On no teams there's nothing nobody has taken.
+        if scope == .unassigned, teams.isEmpty { return .success(Scoped()) }
+        var found = Scoped()
+        var after: String?
+        repeat {
+            guard let body = LinearAPI.scopedBody(scope, teams: teams, sort: sort, after: after) else { break }
+            switch await ask(body).flatMap({ LinearAPI.parsePage($0.data, status: $0.status) }) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let page):
+                found.issues += page.issues
+                after = page.next
+            }
+            found.hasMore = after != nil
+        } while after != nil && found.issues.count < LinearAPI.scopeLimit
+        scopedCache[cacheKey(scope, sort)] = found
+        return .success(found)
+    }
+
     /// One of your tickets by its identifier, finished or not, for
     /// `bench agent --linear`. Someone else's ticket is a failure.
     static func issue(_ identifier: String) async -> Result<LinearIssue, LinearFailure> {
@@ -28,11 +79,12 @@ enum LinearIssues {
             .flatMap { $0.isMine == false ? .failure(.notMine(identifier)) : .success($0) }
     }
 
-    /// One of your tickets in full, for an agent to start from.
-    static func ticket(_ identifier: String) async -> Result<LinearTicket, LinearFailure> {
+    /// A ticket in full, for an agent to start from. It has to be yours
+    /// unless `anyones` says a ticket nobody has, or a teammate's, will do.
+    static func ticket(_ identifier: String, anyones: Bool = false) async -> Result<LinearTicket, LinearFailure> {
         await ask(LinearAPI.ticketBody(identifier))
             .flatMap { LinearAPI.parseTicket($0.data, status: $0.status, identifier: identifier) }
-            .flatMap { $0.issue.isMine == false ? .failure(.notMine(identifier)) : .success($0) }
+            .flatMap { !anyones && $0.issue.isMine == false ? .failure(.notMine(identifier)) : .success($0) }
     }
 
     /// The pictures in a ticket that Linear hosts, downloaded. One that
@@ -78,7 +130,11 @@ enum LinearIssues {
         await send(LinearAPI.body(LinearAPI.viewerQuery), key: key).flatMap { LinearAPI.parseViewer($0.data, status: $0.status) }
     }
 
-    @MainActor static func forget() { cache = [] }
+    @MainActor static func forget() {
+        cache = []
+        scopedCache = [:]
+        teamCache = []
+    }
 
     // MARK: Asking
 

@@ -20,7 +20,40 @@ struct PickUpTicketsView: View {
     /// Why the last step didn't go, when the phone found out on its own.
     @State private var problem: String?
 
-    private var list: LinearTicketList? { client.linearTickets }
+    /// Whose tickets the list shows. It's remembered between launches.
+    @State private var scope = PickUpTicketsView.savedScope
+    @State private var search = ""
+
+    private static let scopeKey = "linearTicketsScope"
+
+    private static var savedScope: LinearScope {
+        UserDefaults.standard.data(forKey: scopeKey).flatMap { try? JSONDecoder().decode(LinearScope.self, from: $0) } ?? .assigned
+    }
+
+    /// The scope in use: always your own on a Mac that lists nothing else.
+    private var showing: LinearScope { client.canScopeTickets ? scope : .assigned }
+
+    /// The Mac's list, once it's the one for the scope showing.
+    private var list: LinearTicketList? {
+        guard let list = client.linearTickets, (list.scope ?? .assigned) == showing else { return nil }
+        return list
+    }
+
+    /// The teams for the menu. They come with every list, so the last
+    /// answer's will do while the next loads.
+    private var teams: [LinearTeam] { client.linearTickets?.teams ?? [] }
+
+    private var shown: [LinearIssue] { (list?.issues ?? []).filter { $0.matches(search) } }
+
+    private func setScope(_ new: LinearScope) {
+        guard new != scope, step == .choose else { return }
+        scope = new
+        if let data = try? JSONEncoder().encode(new) { UserDefaults.standard.set(data, forKey: Self.scopeKey) }
+        chosen = []
+        search = ""
+        problem = nil
+        client.loadLinearTickets(scope: new)
+    }
     private var running: [String: UUID] { list?.running ?? [:] }
 
     /// The ticked tickets, in the list's order.
@@ -59,7 +92,7 @@ struct PickUpTicketsView: View {
             }
             .interactiveDismissDisabled(step == .starting)
         }
-        .onAppear { client.loadLinearTickets() }
+        .onAppear { client.loadLinearTickets(scope: showing) }
         .onDisappear { client.clearTicketPickup() }
         .onChange(of: client.ticketMatch) { _, result in
             guard step == .matching, let result else { return }
@@ -125,27 +158,46 @@ struct PickUpTicketsView: View {
             Text("Which tickets?")
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(PhoneTheme.ink)
-            Text("These are the Linear tickets assigned to you. You'll check each one's project and branch before anything starts.")
+            Text(Self.explanation(showing))
                 .font(.subheadline)
                 .foregroundStyle(PhoneTheme.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
+        if client.canScopeTickets {
+            scopeMenu
+                .disabled(step == .matching)
+        }
+
         if let list {
             if list.issues.isEmpty {
-                note(list.problem ?? "Nothing assigned to you in Linear right now.")
+                note(list.problem ?? Self.emptyNote(showing))
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(list.issues.enumerated()), id: \.element.id) { index, issue in
-                        if index > 0 { Divider().padding(.leading, 46) }
-                        TicketChoiceRow(issue: issue, isChosen: chosen.contains(issue.identifier),
-                                        isRunning: running[issue.identifier] != nil) {
-                            if !chosen.insert(issue.identifier).inserted { chosen.remove(issue.identifier) }
+                // A team's list can run to hundreds.
+                if list.issues.count > 8 { searchField }
+                if shown.isEmpty {
+                    note("No tickets match \u{201C}\(search.trimmingCharacters(in: .whitespaces))\u{201D}.")
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, issue in
+                            if index > 0 { Divider().padding(.leading, 46) }
+                            TicketChoiceRow(issue: issue, isChosen: chosen.contains(issue.identifier),
+                                            isRunning: running[issue.identifier] != nil,
+                                            // Your own list doesn't need to say whose each is.
+                                            owner: showing == .assigned ? nil : Self.owner(of: issue)) {
+                                if !chosen.insert(issue.identifier).inserted { chosen.remove(issue.identifier) }
+                            }
                         }
                     }
+                    .flatCard(outline: PhoneTheme.hairline)
+                    .disabled(step == .matching)
                 }
-                .flatCard(outline: PhoneTheme.hairline)
-                .disabled(step == .matching)
+                if list.hasMore == true {
+                    Text("Linear has more tickets here than this list holds. These are the ones touched most recently.")
+                        .font(.footnote)
+                        .foregroundStyle(PhoneTheme.inkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let said = list.problem {
                     // The list is the last one the Mac had.
                     Text(said)
@@ -179,6 +231,95 @@ struct PickUpTicketsView: View {
         .disabled(step == .matching || chosenIssues.isEmpty)
     }
 
+    /// Whose tickets to show: yours, nobody's, or a whole team's.
+    private var scopeMenu: some View {
+        Menu {
+            Picker("Tickets", selection: Binding(get: { showing }, set: { setScope($0) })) {
+                ForEach(LinearTicketList.scopes(teams: teams, showing: showing), id: \.id) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: Self.symbol(showing))
+                    .font(.subheadline)
+                    .foregroundStyle(PhoneTheme.inkMuted)
+                    .frame(width: 22)
+                Text(showing.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(PhoneTheme.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(PhoneTheme.inkMuted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
+            .flatCard(outline: PhoneTheme.hairline)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Whose tickets")
+        .accessibilityValue(showing.title)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(PhoneTheme.inkMuted)
+            TextField("Search tickets", text: $search)
+                .foregroundStyle(PhoneTheme.ink)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !search.isEmpty {
+                Button { search = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(PhoneTheme.inkMuted)
+                        .touchArea(horizontal: 8, vertical: 8)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .flatCard(outline: PhoneTheme.hairline)
+    }
+
+    private static func symbol(_ scope: LinearScope) -> String {
+        switch scope {
+        case .assigned: "person.crop.circle"
+        case .unassigned: "person.crop.circle.dashed"
+        case .team: "person.2"
+        }
+    }
+
+    static func explanation(_ scope: LinearScope) -> String {
+        let check = " You'll check each one's project and branch before anything starts."
+        switch scope {
+        case .assigned: return "These are the Linear tickets assigned to you." + check
+        case .unassigned: return "These are the open tickets nobody has taken, in the teams you're on." + check
+        case .team(_, let name): return "These are the open tickets in \(name), whoever has them." + check
+        }
+    }
+
+    static func emptyNote(_ scope: LinearScope) -> String {
+        switch scope {
+        case .assigned: "Nothing assigned to you in Linear right now."
+        case .unassigned: "Every open ticket in your teams has someone on it."
+        case .team(_, let name): "\(name) has no open tickets."
+        }
+    }
+
+    /// "You", a teammate's name, or "Unassigned", for a list that isn't
+    /// only yours.
+    static func owner(of issue: LinearIssue) -> String {
+        if issue.isMine == true { return "You" }
+        return issue.assignee ?? "Unassigned"
+    }
+
     private var continueTitle: String {
         switch chosenIssues.count {
         case 0: "Continue"
@@ -200,7 +341,7 @@ struct PickUpTicketsView: View {
         guard !picked.isEmpty else { return }
         problem = nil
         step = .matching
-        client.matchTickets(picked)
+        client.matchTickets(picked, scope: showing)
     }
 
     // MARK: Review
@@ -258,7 +399,7 @@ struct PickUpTicketsView: View {
         startFailures = [:]
         problem = nil
         step = .starting
-        client.startTickets(tickets)
+        client.startTickets(tickets, scope: showing)
     }
 }
 
@@ -268,7 +409,14 @@ private struct TicketChoiceRow: View {
     let issue: LinearIssue
     let isChosen: Bool
     let isRunning: Bool
+    /// Who has it, in a list that isn't only yours.
+    var owner: String?
     let toggle: () -> Void
+
+    private var detail: String {
+        if isRunning { return "Agent running" }
+        return ([owner].compactMap { $0 } + [issue.summaryLine]).filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     var body: some View {
         Button(action: toggle) {
@@ -281,7 +429,7 @@ private struct TicketChoiceRow: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(PhoneTheme.ink)
                         .multilineTextAlignment(.leading)
-                    Text(verbatim: issue.identifier + " · " + (isRunning ? "Agent running" : issue.summaryLine))
+                    Text(verbatim: issue.identifier + " · " + detail)
                         .font(.footnote)
                         .foregroundStyle(PhoneTheme.inkMuted)
                         .lineLimit(1)
@@ -295,7 +443,7 @@ private struct TicketChoiceRow: View {
         .buttonStyle(.plain)
         .disabled(isRunning)
         .opacity(isRunning ? 0.6 : 1)
-        .accessibilityLabel(Text(verbatim: "\(issue.identifier), \(issue.title), \(issue.state)"))
+        .accessibilityLabel(Text(verbatim: ["\(issue.identifier), \(issue.title), \(issue.state)", owner].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityValue(isRunning ? "Agent running" : isChosen ? "Chosen" : "Not chosen")
     }
 }

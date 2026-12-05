@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The accounts Workbench can start each agent with, which projects use
 /// each, and a guided way to add another. Claude Code's come first, then
-/// Codex's once it's turned on (`CodexAccountsGroup`), then Linear.
+/// Codex's once it's turned on (`CodexAccountsGroup`).
 struct ClaudeAccountsSettings: View {
     @Environment(AppStore.self) private var store
     @State private var adding = false
@@ -40,24 +40,24 @@ struct ClaudeAccountsSettings: View {
         if CodexAccountsGroup.isShown {
             CodexAccountsGroup()
         }
-        // Right under the agents' own accounts, above the per-project list.
-        LinearSettings()
         if accounts.hasSeveral || CodexAccountsGroup.hasChoice {
             ProjectAccounts()
         }
-        SettingsGroup(title: "Already Use Another Claude Account?",
-                      footer: "Workbench looks for folders like ~/.claude-work, and for CLAUDE_CONFIG_DIR in your shell profile, each time it opens. Signed-in ones are added here for you.") {
-            SettingsRow(title: "Look for accounts on this Mac",
-                        detail: "For an account you set up in Terminal with CLAUDE_CONFIG_DIR.") {
-                if accounts.isScanning {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Button("Look Again") { accounts.scan() }
+        SettingsAdvanced(page: .accounts, summary: "Accounts you set up yourself in Terminal.") {
+            SettingsGroup(title: "Already Use Another Claude Account?",
+                          footer: "Workbench looks for folders like ~/.claude-work, and for CLAUDE_CONFIG_DIR in your shell profile, each time it opens. Signed-in ones are added here for you.") {
+                SettingsRow(title: "Look for accounts on this Mac",
+                            detail: "For an account you set up in Terminal with CLAUDE_CONFIG_DIR.") {
+                    if accounts.isScanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Look Again") { accounts.scan() }
+                    }
                 }
-            }
-            SettingsRow(title: "Add a folder yourself",
-                        detail: "Pick the folder CLAUDE_CONFIG_DIR points to, if Workbench didn't find it.") {
-                Button("Choose Folder…", action: chooseFolder)
+                SettingsRow(title: "Add a folder yourself",
+                            detail: "Pick the folder CLAUDE_CONFIG_DIR points to, if Workbench didn't find it.") {
+                    Button("Choose Folder…", action: chooseFolder)
+                }
             }
         }
         .onAppear {
@@ -165,8 +165,7 @@ private struct AccountRow: View {
                 }
                 if !profile.isMain {
                     Button("Copy Terminal Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(profile.shellPrefix + "claude", forType: .string)
+                        Toasts.shared.copy(profile.shellPrefix + "claude", saying: "Command Copied")
                     }
                     Divider()
                     Button("Remove from Workbench…", role: .destructive) { confirmRemove() }

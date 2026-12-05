@@ -149,6 +149,7 @@ struct RemoteChatSource: ChatSource {
 /// theme's colors, so it sits in Bench like the terminal does.
 struct ChatSessionView: View {
     let source: any ChatSource
+    @Environment(\.tabHasKeys) private var tabHasKeys
     @State private var draft: String
     @State private var attachments: [RemoteAttachment]
     @State private var problem: String?
@@ -156,8 +157,12 @@ struct ChatSessionView: View {
     /// every pass through the body, with what you just sent merged in.
     @State private var conversation = Conversation(tracksChanges: true)
 
-    init(source: any ChatSource) {
+    /// `conversation` is one made ahead with the source's messages already
+    /// in it, for a chat that has them when it opens: it's drawn in the
+    /// first pass, with no loading screen to lay out and replace.
+    init(source: any ChatSource, conversation: Conversation? = nil) {
         self.source = source
+        if let conversation { _conversation = State(initialValue: conversation) }
         _draft = State(initialValue: Drafts.load(source.draftKey + ".text") ?? "")
         #if DEBUG
         // For screenshots of the command suggestions.
@@ -204,7 +209,7 @@ struct ChatSessionView: View {
             }
             #if DEBUG
             .onReceive(NotificationCenter.default.publisher(for: .loadTestSend)) { note in
-                guard let text = note.object as? String else { return }
+                guard tabHasKeys, let text = note.object as? String else { return }
                 draft = text
                 send()
             }
@@ -378,7 +383,7 @@ private struct ChatBody: View {
                 .transition(.identity)
         } else if let messages = source.messages, messages.isEmpty, !turns.hasPendingSent {
             EmptyStateScaffold(title: "Ready when you are",
-                               message: "Tell \(session?.agentTitle ?? "your agent") what to work on. Type `/` for commands, or `@` to point it at a file.") {
+                               message: "Tell \(session?.agentTitle ?? "your agent") what to work on. Type `/` for commands, `@` to point it at a file, or `/help` to see what else the chat can do.") {
                 ConversationEmptyIllustration(appeared: $0)
             } accessory: {
                 if let session { LiveRow(session: session).padding(.top, 14) }
@@ -2856,7 +2861,7 @@ extension View {
 
 #if DEBUG
 /// A stretch of Claude's work as the chat draws it, to PNGs in light and
-/// dark: reads, edits (one open, as the newest is while Claude works),
+/// dark: a skill, reads, edits (one open, as the newest is while Claude works),
 /// commands that passed, failed and are still running, and a reply either
 /// side. BENCH_RENDER_WORKLOG=<folder>.
 enum WorkLogPreview {
@@ -2871,6 +2876,7 @@ enum WorkLogPreview {
             TranscriptMessage(id: "r" + id, role: .tool, text: text, at: now.addingTimeInterval(-30), resultOf: id, isError: error)
         }
         let finished: [TranscriptMessage] = [
+            tool("0", "Skill", "Loading the swiftui-shaders skill", "swiftui-shaders"),
             tool("1", "Read", "Reading RecipeStore.swift", "/p/Recipes/RecipeStore.swift"),
             tool("2", "Grep", "Searching", "shoppingList in Recipes"),
             tool("3", "Write", "Writing ShoppingList.swift", "/p/Recipes/ShoppingList.swift",

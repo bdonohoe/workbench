@@ -12,6 +12,14 @@ nonisolated struct ListeningPort: Hashable, Identifiable {
     var url: URL { URL(string: "http://localhost:\(port)")! }
 }
 
+/// A local server and the name of the tab it's running in.
+nonisolated struct LocalServer: Hashable, Identifiable {
+    let port: ListeningPort
+    let tabTitle: String?
+
+    var id: Int { port.port }
+}
+
 /// Finds local servers (dev servers, previews, and so on) running in each tab.
 ///
 /// Every terminal starts with `BENCH_TAB_ID` in its environment, and programs
@@ -55,6 +63,15 @@ final class PortScanner {
             for port in portsByTab[tab.id] ?? [] { merged[port.port, default: []].formUnion(port.pids) }
         }
         return merged.map { ListeningPort(port: $0.key, pids: $0.value) }.sorted { $0.port < $1.port }
+    }
+
+    /// A project's servers, each with the tab it was started from, for the
+    /// right sidebar.
+    func servers(for project: Project) -> [LocalServer] {
+        ports(for: project).map { port in
+            let tab = project.tabs.first { tab in portsByTab[tab.id]?.contains { $0.port == port.port } == true }
+            return LocalServer(port: port, tabTitle: tab?.displayTitle)
+        }
     }
 
     /// Asks the processes behind these ports to quit.

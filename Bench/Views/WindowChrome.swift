@@ -23,6 +23,24 @@ enum WindowChrome {
     static let minWindowWidth: CGFloat = 360
 }
 
+extension View {
+    /// Fills the space it's given without being asked how big it would
+    /// like to be, for the right panel, whose width is set for it.
+    ///
+    /// The panel sits in a view of its own, and AppKit asks that view for
+    /// its smallest size after every change in the window. Measured that
+    /// small, the panel's switch and its rows of buttons each swapped to
+    /// the version that fits a narrow panel, then back for the real
+    /// layout, and built their controls again both times. That went on
+    /// behind everything that moved in the window: it was a third of the
+    /// work each time a dragged row passed another in the sidebar. An
+    /// overlay isn't measured, only placed, so the panel is laid out
+    /// once, at the size it has.
+    func placedNotMeasured() -> some View {
+        Color.clear.overlay { self }
+    }
+}
+
 /// One column's part of the top band: its controls in a row at the band's
 /// bottom, and the empty space acting like a title bar.
 struct WindowBand<Content: View>: View {
@@ -45,10 +63,12 @@ extension EnvironmentValues {
     @Entry var isNarrowWindow = false
 }
 
-/// Brain Dump and the sidebar button, at the top of the sidebar, or at the
-/// start of the main area's band when the sidebar is hidden.
+/// The sidebar button, Brain Dump and (with Linear connected) Pick Up
+/// Tickets, at the top of the sidebar, or at the start of the main area's
+/// band when the sidebar is hidden.
 struct SidebarBandButtons: View {
     @Environment(AppStore.self) private var store
+    @State private var linear = LinearAccount.shared
 
     var body: some View {
         BarButton(symbol: "sidebar.left") {
@@ -64,6 +84,16 @@ struct SidebarBandButtons: View {
         }
         .help("Brain Dump: say what you want done and start agents in several projects (⌥⌘N)")
         .accessibilityLabel("Brain Dump")
+        // Only once Linear is connected: the other way to start work in
+        // several projects, so it sits beside Brain Dump.
+        if linear.isConnected {
+            BarButton(symbol: "ticket", tint: store.showsTickets ? .primary : .secondary) {
+                store.showsTickets.toggle()
+            }
+            .help("Tickets: see the Linear tickets assigned to you and start agents on them")
+            .accessibilityLabel("Linear Tickets")
+            .accessibilityAddTraits(store.showsTickets ? .isSelected : [])
+        }
     }
 }
 
@@ -112,7 +142,7 @@ struct WindowTrailingButtons: View {
             .accessibilityLabel("Send Feedback")
         }
         BarButton(symbol: "sidebar.right") {
-            store.showsChanges.toggle()
+            store.toggleChanges()
         }
         .help(store.showsChanges ? "Hide the right panel (⌥⌘0)" : "Show the right panel (⌥⌘0)")
         .accessibilityLabel(store.showsChanges ? "Hide Right Panel" : "Show Right Panel")

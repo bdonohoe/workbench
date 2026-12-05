@@ -1215,6 +1215,7 @@ final class TerminalManager {
         }
         AgentSessions.prune(keeping: tabIDs)
         LocalChatSource.forget(except: tabIDs)
+        KeptChats.shared.forget(except: tabIDs)
         SideQuestions.shared.forget(except: tabIDs)
     }
 
@@ -1394,7 +1395,7 @@ enum AttachedPictures {
     /// The picture in a form Claude Code takes, with its file extension.
     /// PNG, JPEG, GIF and WebP go as they are, and anything else (HEIC,
     /// TIFF) becomes PNG.
-    private static func readable(_ data: Data) -> (Data, String)? {
+    static func readable(_ data: Data) -> (Data, String)? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
               let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }) else { return nil }
         for (kind, ext) in [(UTType.png, "png"), (.jpeg, "jpg"), (.gif, "gif"), (.webP, "webp")] where type.conforms(to: kind) {

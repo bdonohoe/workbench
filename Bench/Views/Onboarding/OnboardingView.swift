@@ -79,7 +79,7 @@ struct OnboardingView: View {
     /// What's missing, in words, for the Continue warning.
     private var setupWarning: (title: String, message: String) {
         let check = SetupCheck.shared
-        let later = "You can finish setting it up later in Settings > Setup."
+        let later = "You can finish setting it up later in Settings > Setup & Updates."
         let gitMissing = check.toolItems.contains { item in item.id == "git" && { if case .missing = item.status { true } else { false } }() }
         let noAgent = check.readyAgents.isEmpty
         if noAgent, gitMissing {
@@ -1252,7 +1252,9 @@ private struct DoneStep: View {
                 tip("⌘T", "New tab. Press it again to start \(agentName)")
                 tip("⌥⌘T", "Switch a tab between terminal and chat")
                 tip("⇧⌘N", "Start an agent on its own branch")
-                tip("⌘1 – ⌘9", "Jump to an Active project")
+                tip("⌘1 – ⌘9", "Jump to a project in the sidebar")
+                tip("⌘K", "Go to any project or action by name")
+                tip("⌘/", "See every keyboard shortcut")
             }
             .padding(20)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.surface.opacity(0.7)))

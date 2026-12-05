@@ -149,6 +149,7 @@ struct OverviewView: View {
             Text(day.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                 .font(.ui(size: 13))
                 .foregroundStyle(.secondary)
+            DayExplanationButton()
             Spacer()
             if !offlineQueue.failed.isEmpty {
                 let n = offlineQueue.failed.count
@@ -171,6 +172,7 @@ struct OverviewView: View {
         let count = { (states: [TabActivity]) in items.filter { states.contains($0.activity) }.count }
         return HStack(spacing: 10) {
             DayHeading("Right now")
+                .help("The sessions open now. Closed ones count in the day above.")
             CountChip(count: count([.waiting]), label: "needs you", color: ActivityBackground.waiting, text: Theme.Status.waiting)
             CountChip(count: count([.working, .remoteWorking]), label: "working", color: ActivityBackground.working, text: Theme.Status.working)
             CountChip(count: count([.done]), label: "done", color: ActivityBackground.done, text: Theme.Status.done)

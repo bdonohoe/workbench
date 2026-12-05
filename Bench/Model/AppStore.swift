@@ -16,6 +16,8 @@ final class AppStore {
             if let oldValue, oldValue != selectedProjectID { closeInactiveTabs() }
             // Picking a project (click, ⌘1–9, a notification) leaves the Overview.
             showsOverview = false
+            showsTickets = false
+            showsUsage = false
             settingsSection = nil
             selectedRemote = nil
             sidebarHost = nil
@@ -39,6 +41,8 @@ final class AppStore {
         didSet {
             if selectedRemote != nil {
                 showsOverview = false
+                showsTickets = false
+                showsUsage = false
                 settingsSection = nil
             }
         }
@@ -58,6 +62,11 @@ final class AppStore {
         // real change counts as you choosing.
         didSet { if !isFittingWindow, showsChanges != oldValue { fitHidChanges = false } }
     }
+    /// Shows or hides the right panel, sliding it like the sidebar.
+    func toggleChanges() {
+        withAnimation(Theme.Motion.layout) { showsChanges.toggle() }
+    }
+
     /// Whether the sidebar is showing. The window draws its own sidebar
     /// button, so it keeps this rather than the split view alone. When
     /// it's hidden, a rail of project icons stands in for it.
@@ -108,7 +117,31 @@ final class AppStore {
     }
     /// True while the Overview of every Claude session fills the main area.
     var showsOverview = false {
-        didSet { if showsOverview { settingsSection = nil } }
+        didSet {
+            if showsOverview {
+                settingsSection = nil
+                showsTickets = false
+                showsUsage = false
+            }
+        }
+    }
+    /// True while your Linear tickets fill the main area.
+    var showsTickets = AppStore.opensOnTickets {
+        didSet {
+            if showsTickets {
+                showsOverview = false
+                showsUsage = false
+                settingsSection = nil
+            }
+        }
+    }
+    /// BENCH_OPEN_TICKETS=1 opens on the Tickets page, for checking layouts.
+    private static var opensOnTickets: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["BENCH_OPEN_TICKETS"] != nil
+        #else
+        false
+        #endif
     }
     /// Where the Overview was opened from, for analytics.
     enum OverviewSource: String {
@@ -122,7 +155,21 @@ final class AppStore {
     /// The Settings page's section while Settings fills the main area and
     /// its sections take over the sidebar. nil when it's closed.
     var settingsSection: SettingsSection? = AppStore.openingSection {
-        didSet { if settingsSection != nil { showsOverview = false } }
+        didSet {
+            if settingsSection != nil {
+                showsOverview = false
+                showsTickets = false
+                showsUsage = false
+            }
+        }
+    }
+    /// The setting a search result asked for. Its page scrolls to it,
+    /// marks it for a moment, then clears this.
+    var settingsTarget: SettingsEntry?
+    /// Opens Settings on the page a search result is on, at that setting.
+    func openSetting(_ entry: SettingsEntry) {
+        settingsSection = entry.page
+        settingsTarget = entry
     }
     /// BENCH_OPEN_SETTINGS=<section> opens on a page of Settings, for
     /// checking layouts.
@@ -133,14 +180,21 @@ final class AppStore {
         nil
         #endif
     }
-    /// True while Settings is open on Usage, with token use and API-price
-    /// estimates.
-    var showsUsage: Bool {
-        get { settingsSection == .usage }
-        set { settingsSection = newValue ? .usage : (settingsSection == .usage ? nil : settingsSection) }
+    /// True while Usage fills the main area, with token use and API-price
+    /// estimates. A page of its own, like the Overview, not part of
+    /// Settings.
+    var showsUsage = false {
+        didSet {
+            if showsUsage {
+                showsOverview = false
+                showsTickets = false
+                settingsSection = nil
+            }
+        }
     }
-    /// True while a page that isn't a project (Overview or Settings) is showing.
-    var showsPage: Bool { showsOverview || settingsSection != nil }
+    /// True while a page that isn't a project (Overview, Tickets, Usage or
+    /// Settings) is showing.
+    var showsPage: Bool { showsOverview || showsTickets || showsUsage || settingsSection != nil }
     /// True while the selected project's Past Sessions popover is open.
     var showsHistory = false
     /// The file a review tab was last asked to scroll to. Not saved.
@@ -155,8 +209,6 @@ final class AppStore {
     var newAgentParentID: UUID?
     /// True while the Send Tasks sheet is open.
     var showsSendTasks = false
-    /// True while the Pick Up Tickets sheet is open.
-    var showsPickUpTickets = false
     /// Asks Settings > Claude Accounts to open its Add Account sheet.
     var addsClaudeAccount = false
     /// The other Mac the open Send Tasks sheet sends to, if any.
@@ -314,17 +366,16 @@ final class AppStore {
     /// (say, after you close the last tab), each newest arrival first.
     /// Ones already there keep their order.
     var activeProjects: [Project] {
-        topLevelProjects.filter { section(of: $0.id) == .active }
+        // Found once, not by going through every project at each
+        // comparison of the sort: the sidebar asks for this whenever it draws.
+        var open: Set<UUID> = []
+        for project in projects where !project.tabs.isEmpty { open.insert(project.parentID ?? project.id) }
+        return topLevelProjects.filter { section(of: $0.id) == .active }
             .sorted {
-                let (open0, open1) = (hasTabs($0.id), hasTabs($1.id))
+                let (open0, open1) = (open.contains($0.id), open.contains($1.id))
                 if open0 != open1 { return open0 }
                 return arrival($0.id) > arrival($1.id)
             }
-    }
-
-    /// Whether a project or any of its worktrees has a tab open.
-    func hasTabs(_ id: UUID) -> Bool {
-        projects.contains { ($0.id == id || $0.parentID == id) && !$0.tabs.isEmpty }
     }
 
     /// Projects used a while ago but not long enough to be Inactive (by
@@ -624,12 +675,38 @@ final class AppStore {
             if groupID(of: entryID) != nil { move(entry, toGroup: nil) }
             return
         }
-        removeFromGroups(entryID, saving: false)
-        guard let index = groups.firstIndex(where: { $0.id == target }) else { return }
-        let at = groups[index].entries.firstIndex { $0.id == targetID } ?? groups[index].entries.endIndex
-        groups[index].entries.insert(entry, at: at)
-        syncProjectOrder()
-        save()
+        guard let index = groups.firstIndex(where: { $0.id == target }),
+              let to = groups[index].entries.firstIndex(where: { $0.id == targetID }) else { return }
+        if let from = groups[index].entries.firstIndex(where: { $0.id == entryID }) {
+            // Within a group it takes the other row's place, whichever way
+            // it's going. Putting it ahead of that row only worked going up:
+            // going down, that's where it already was, so nothing moved
+            // until the row after, and the last place couldn't be reached.
+            groups[index].entries.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        } else {
+            removeFromGroups(entryID, saving: false)
+            let at = groups[index].entries.firstIndex { $0.id == targetID } ?? groups[index].entries.endIndex
+            groups[index].entries.insert(entry, at: at)
+        }
+        settleOrderSoon()
+    }
+
+    @ObservationIgnored private var settlingOrder: Task<Void, Never>?
+
+    /// Saves the new order, and passes it on to the project list, a moment
+    /// after a dragged row last moved. A drag moves the row at every row
+    /// it passes, and doing this at each one changed the project list each
+    /// time, which had every row in the sidebar and the rest of the window
+    /// worked out again while the row was still on its way.
+    private func settleOrderSoon() {
+        settlingOrder?.cancel()
+        settlingOrder = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self else { return }
+            settlingOrder = nil
+            syncProjectOrder()
+            save()
+        }
     }
 
     private func removeFromGroups(_ entryID: String, saving: Bool = true) {
@@ -832,7 +909,13 @@ final class AppStore {
     /// Removes a project from Bench, along with its worktrees. Nothing on
     /// disk changes.
     func removeProject(_ id: UUID) {
-        let parentID = project(id)?.parentID
+        let removed = project(id)
+        let parentID = removed?.parentID
+        if let removed, let parentID {
+            noteClosed(removed, parentID: parentID)
+        } else {
+            closedWorktrees.removeAll { $0.parentID == id }
+        }
         projects.removeAll { $0.id == id || $0.parentID == id }
         pins.removeAll { $0.host == nil && $0.projectID == id }
         removeFromGroups(ActiveEntry(projectID: id).id)
@@ -844,6 +927,35 @@ final class AppStore {
             self.selectedProjectID = parentID ?? listedEntries.first { $0.host == nil }?.projectID ?? topLevelProjects.first?.id
         }
         save()
+    }
+
+    // MARK: Closed agents
+
+    /// Worktrees closed in the last week or so, whose work still counts in
+    /// the Overview. Their session files outlive them, but nothing else
+    /// says where to look.
+    private(set) var closedWorktrees: [ClosedWorktree] = []
+
+    /// As far back as a phone can ask for a day, and one more.
+    private static let closedWorktreesKept: TimeInterval = 8 * 86400
+
+    private func noteClosed(_ worktree: Project, parentID: UUID, now: Date = .now) {
+        // One made later in the same place has the same session files.
+        closedWorktrees.removeAll { $0.path == worktree.path || now.timeIntervalSince($0.closedAt) > Self.closedWorktreesKept }
+        closedWorktrees.append(ClosedWorktree(id: worktree.id, path: worktree.path, parentID: parentID,
+                                              branch: worktree.branch, closedAt: now))
+    }
+
+    /// Everything that can have work in a day: each project and its
+    /// worktrees in sidebar order, then the project's worktrees closed
+    /// since the day began. Ones closed before it did nothing in it.
+    func dayProjects(since dayStart: Date) -> [DayProject] {
+        let open = Set(projects.map { WorktreeList.resolved($0.path) })
+        let closed = closedWorktrees.filter { $0.closedAt >= dayStart && !open.contains(WorktreeList.resolved($0.path)) }
+        return topLevelProjects.flatMap { parent in
+            ([parent] + worktrees(of: parent.id)).map { DayProject(project: $0, isClosed: false) }
+                + closed.filter { $0.parentID == parent.id }.map { DayProject(project: $0.project(under: parent), isClosed: true) }
+        }
     }
 
     // MARK: Worktrees
@@ -1518,6 +1630,7 @@ final class AppStore {
         var dismissed: [UUID: Date]?
         var activeSince: [UUID: Date]?
         var groups: [ProjectGroup]?
+        var closedWorktrees: [ClosedWorktree]?
     }
 
     /// Where the saved state went when it couldn't be read at launch, so
@@ -1550,6 +1663,7 @@ final class AppStore {
         lastUsed = saved.lastUsed ?? [:]
         dismissed = saved.dismissed ?? [:]
         activeSince = saved.activeSince ?? [:]
+        closedWorktrees = saved.closedWorktrees ?? []
         groups = (saved.groups ?? []).map { group in
             var group = group
             group.entries = group.entries.filter { $0.host != nil || topLevel.contains($0.projectID) }
@@ -1572,7 +1686,8 @@ final class AppStore {
     private func save() {
         guard !isLoading else { return }
         let saved = Saved(projects: projects, selectedProjectID: selectedProjectID, pins: pins,
-                          lastUsed: lastUsed, dismissed: dismissed, activeSince: activeSince, groups: groups)
+                          lastUsed: lastUsed, dismissed: dismissed, activeSince: activeSince, groups: groups,
+                          closedWorktrees: closedWorktrees)
         do {
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
@@ -1582,6 +1697,34 @@ final class AppStore {
             NSLog("Bench: failed to save state: \(error)")
         }
     }
+}
+
+/// A worktree that's been closed, kept so the Overview can still find its work.
+struct ClosedWorktree: Codable, Hashable, Identifiable {
+    /// The id it had while it was open, which its waits are logged under.
+    var id: UUID
+    var path: String
+    var parentID: UUID
+    var branch: String?
+    var closedAt: Date
+
+    /// As it was in the sidebar, for drawing its row.
+    func project(under parent: Project) -> Project {
+        var project = Project(path: path)
+        project.id = id
+        project.parentID = parent.id
+        project.parentName = parent.name
+        project.branch = branch
+        return project
+    }
+}
+
+/// A project or worktree with a place in the Overview's day.
+struct DayProject: Identifiable {
+    var project: Project
+    /// It's been closed, so there's nothing of its own to open.
+    var isClosed: Bool
+    var id: UUID { project.id }
 }
 
 /// A project in the sidebar's Active section: one on this Mac, or one on a

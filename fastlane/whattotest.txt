@@ -1,31 +1,37 @@
-New in 1.2.6: pick up your Linear tickets from the phone. It needs Workbench 0.11 or later on your Mac, with Linear connected there.
+New in this build: a fix for the iPhone Duo's outer screen. The menu button and the usage pill at the top of home were pressed right up against the top edge when the phone was closed. They have room now. If you have a Duo, check home with it closed and let me know if anything else looks cramped.
 
-• Pick Up Tickets. When your Mac has Linear connected (Settings > Accounts > Linear), a ticket button appears beside "Tell your agents what to do". Tap it to see the Linear tickets assigned to you, tick the ones to work on, check each one's project and branch, then start an agent for each on your Mac. Tickets that already have an agent say "Agent running". Nothing is ever changed in Linear.
+Also new in 1.2.7: the whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. Works with any Mac.
 
-• Brain Dump. A request that names one of your tickets, like "do ENG-412", starts from that ticket and says so on its card.
+• Home is just sessions. One row for each session that needs you, is working, or finished recently. No more Allow and Deny buttons in the list: tap the row to answer, or press and hold it to answer from the menu.
 
-Things to look for here: a ticket button that doesn't appear after connecting Linear on the Mac (reconnect the phone once), tickets matched to the wrong project, a list that stays on "Asking Linear", and agents that don't start.
+• One bar at the bottom. Type to search your projects and sessions. If your Mac supports Brain Dump, the arrow sends what you typed there to start agents.
 
-New in 1.2.5: an Overview of the day your agents have had. Tap the chart button at the top of the project list. It needs Workbench 0.10.3 or later on your Mac, and the button won't appear until your Mac has it.
+• A menu on the left. The button at the top left slides the screen over to show Settings, Projects, Today (the Overview), Brain Dump, Pick Up Tickets, the Lock Screen toggle, your plan usage, and your other Macs. On an iPad it opens as a popover.
 
-• Fixed: tapping a notification crashed the app. A tap now opens that project or agent, whether the app was already running or not. Please try it: tap a "needs you" or "finished" notification from the Lock Screen and from a banner.
+• Projects have their own screen. Projects with nothing going on moved off of home and into Projects in the menu. Pinning, reordering, swiping, and groups all work there like they did before. They also show up on home when you search, or when nothing is running.
 
-• Overview. Four totals for the day (time agents worked, prompts you sent, lines they wrote and removed, and how long they waited on you), then a timeline with a row for each project. Bars show when its agents worked, amber shows when they were stopped on a question for you, and a green dot marks where work finished. Under that: the latest things that finished or needed you, and where the time went by project. Switch between Today and Yesterday at the top. Tap a project to open it.
+• A simpler session. The top is a back button, a pill with the project and what it's doing, and one button for Details. Details has changes, the pull request, files, artifacts, the project's tabs, quick commands like Compact, shortcuts, and starting or closing agents.
 
-Also in recent builds: reach your Mac from anywhere without Tailscale, through the Workbench relay. It needs the newest Workbench on your Mac, with "Use the Workbench relay" turned on in Settings > Remote Access. Also in this build: answering from notifications, widgets, and git actions from the phone. Several of these need the newest Workbench on your Mac. With an older Mac they simply won't appear.
+• A simpler message box. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore, except Bypass, which still shows in red.
 
-• The Workbench relay. Once your Mac has it turned on, open the app once on your home Wi-Fi or Tailscale so the phone learns about it (no need to scan again). After that it connects from anywhere. Your home network and Tailscale are still used first when they answer. Settings shows which way you're connected. Messages are sealed on your devices, so the relay can't read them.
+• Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
 
-• Answer from a notification. Long press a "needs you" notification for Allow, Deny and Reply, or a "finished" one for Reply. The answer goes to your Mac without opening the app. Allow and Reply ask you to unlock first. If it can't be sent, a second notification tells you. (Needs the new Mac build.)
+Things to look for: anything you used to do that you can't find now, a menu that won't close or opens the wrong thing, a row that opens the wrong session, text that's cut off or hard to read in your theme, and anything that looks off on an iPad or in light mode.
 
-• Widgets. Add "Sessions" to the Home Screen (small or medium) or the Lock Screen (round or wide). They show how many sessions need you and what's working. They only update while the app is open, and after 20 minutes they show "as of" the time they were last right.
+Also new in 1.2.6: you can see when Claude loads a skill, and you can get to a project's idle tabs. Both work with any Mac.
 
-• Lock Screen dashboard. Working sessions show their checklist as step segments with a count like 2/5 (needs the new Mac build), and the dashboard now uses the theme you picked in the app. A dashboard that's already running keeps its old colors until you start a new one.
+• Skills get their own line. When Claude loads one of your skills, the chat says "Loaded skill" with the skill's name. It used to be folded in with the other steps, so you couldn't really tell a skill you installed was being used.
 
-• Uncommitted changes on rows. Done and quiet rows in the project list show lines added and removed. (Needs the new Mac build.)
+• Switch tabs from a session. If a project has more than 1 tab, there's a small switcher beside the project's name at the top of a session. Before this, once any tab in a project was busy the home list only showed the busy ones, so there was no way to get to an idle tab. Back still takes you to the list.
 
-• Commit, Push and Open PR. The Changes screen has a bar at the bottom for the next step. It asks the project's agent to do it, shows how it's going, and ends with the result. Tap a pull request card to open it.
+Things to look for: a skill that loads with no line or no name, a tab switcher that's missing with 2 or more tabs open, and a tab that opens the wrong session.
 
-• Fixed: on a narrow screen (an iPhone Duo's outer display) the model and permission pills pushed the whole chat off the left edge. The permission pill now shrinks to its symbol when there isn't room.
+Also new in 1.2.6: the Overview now counts agents you've closed. Before this, closing an agent took its work out of the day's totals, which made the numbers look way too low if you close agents as you finish with them. This part needs the next Workbench update on your Mac (newer than 0.11.1), and it can't bring back agents you closed before updating your Mac.
 
-Things to look for: a notification tap that closes the app or opens the wrong project, an Overview that stays on "Reading the day", bars or totals that don't match what your agents did, a timeline that's hard to read with many projects, slow or failed connections away from home with Tailscale off, a connection that stays on the relay when you're back home, notification buttons that don't show or don't reach the Mac, an Allow that answers the wrong question, widgets that stay empty after you've opened the app, dashboard colors that are hard to read on your wallpaper, and git actions that finish without saying how they went.
+• Closed agents. If you closed 2 or more, they share a row in the timeline. Tap it to see each one. They're also in Latest, but there's nothing left to open, so tapping them there does nothing.
+
+• The project count is right. "Across 5 projects" used to count every agent as its own project (oops). Now agents count toward the project they belong to. This one needs the Mac update too.
+
+• How it's counted. Tap the new info button at the top of the Overview to see what goes into the numbers. You'll see this with any Mac that has the Overview, but what it says about closed agents is only true once your Mac is updated.
+
+Things to look for in the Overview: totals that drop when you close an agent, a closed agent that's missing or counted twice, a closed agents row that won't open, and text that's hard to read.

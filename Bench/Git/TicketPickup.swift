@@ -38,25 +38,32 @@ enum TicketPickup {
         return result
     }
 
-    /// Your tickets and which already have an agent, for another device.
-    /// When Linear can't be asked, the last list goes with the reason.
-    static func list(store: AppStore) async -> LinearTicketList {
-        switch await LinearIssues.load() {
-        case .success(let issues):
-            return LinearTicketList(issues: issues, running: running(issues, in: store))
+    /// A scope's tickets and which already have an agent, for another
+    /// device, with the teams its menu of scopes offers. When Linear
+    /// can't be asked, the last list goes with the reason.
+    static func list(_ scope: LinearScope = .assigned, store: AppStore) async -> LinearTicketList {
+        // The teams say where to look for tickets nobody has. Without
+        // them the last ones known will do.
+        var teams = LinearIssues.cachedTeams
+        if case .success(let found) = await LinearIssues.teams() { teams = found }
+        switch await LinearIssues.load(scope, teams: teams) {
+        case .success(let loaded):
+            return LinearTicketList(issues: loaded.issues, running: running(loaded.issues, in: store),
+                                    scope: scope, teams: teams, hasMore: loaded.hasMore)
         case .failure(let failure):
-            let last = LinearIssues.cached
-            return LinearTicketList(issues: last, running: running(last, in: store), problem: failure.message)
+            let last = LinearIssues.cached(scope)
+            return LinearTicketList(issues: last.issues, running: running(last.issues, in: store), problem: failure.message,
+                                    scope: scope, teams: teams, hasMore: last.hasMore)
         }
     }
 
     /// Cards for the tickets another device picked, by identifier, with
     /// what it needs to check them: the projects, and each one's branches.
-    /// Only tickets from your own list count, and ones with an agent
-    /// already are left out.
-    static func match(identifiers: [String], store: AppStore) async -> TicketMatchResult {
-        var mine = LinearIssues.cached
-        if mine.isEmpty, case .success(let loaded) = await LinearIssues.load() { mine = loaded }
+    /// Only tickets from the list they were picked from count, and ones
+    /// with an agent already are left out.
+    static func match(identifiers: [String], scope: LinearScope = .assigned, store: AppStore) async -> TicketMatchResult {
+        var mine = LinearIssues.cached(scope).issues
+        if mine.isEmpty, case .success(let loaded) = await LinearIssues.load(scope, teams: LinearIssues.cachedTeams) { mine = loaded.issues }
         let busy = running(mine, in: store)
         let picked = mine.filter { identifiers.contains($0.identifier) && busy[$0.identifier] == nil }
         let projects = TaskSplitter.projects(in: store)
@@ -115,8 +122,9 @@ enum TicketPickup {
     /// Starts an agent for each ticket, one at a time, without moving the
     /// selection. Returns why each failure failed, by ticket identifier;
     /// empty when everything started. Each ticket that starts teaches
-    /// Workbench where tickets like it go.
-    static func start(_ tickets: [PickupTicket], store: AppStore, terminals: TerminalManager) async -> [String: String] {
+    /// Workbench where tickets like it go. `anyones` lets tickets start
+    /// that aren't assigned to you, as the Tickets page's wider lists do.
+    static func start(_ tickets: [PickupTicket], anyones: Bool = false, store: AppStore, terminals: TerminalManager) async -> [String: String] {
         var failures: [String: String] = [:]
         for ticket in tickets {
             guard let projectID = ticket.projectID, let parent = store.project(projectID) else {
@@ -124,7 +132,7 @@ enum TicketPickup {
                 continue
             }
             do {
-                let prepared = try await LinearAgent.prepare(ticket.issue.identifier)
+                let prepared = try await LinearAgent.prepare(ticket.issue.identifier, anyones: anyones)
                 try await LinearAgent.start(prepared, parent: parent, branch: ticket.branch.trimmingCharacters(in: .whitespaces),
                                             base: await AgentLauncher.preferredBase(repo: parent.url),
                                             prompt: LinearTask.prompt(for: prepared.issue, adding: ticket.more),

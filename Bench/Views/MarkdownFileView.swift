@@ -14,18 +14,13 @@ struct MarkdownFileView: View {
     /// About 75 characters of the 15pt body text, wider as ⌘+ grows it.
     static let column: CGFloat = 660
 
-    /// Markdown files are rendered up to this size, and show as text past it.
-    static let renderLimit = 512 << 10
+    /// Which files count, how big one can be and how long a section runs
+    /// are shared with the phone: see `MarkdownFile`.
+    static let renderLimit = MarkdownFile.renderLimit
+    static let sectionLength = MarkdownFile.sectionLength
+    static let extensions = MarkdownFile.extensions
 
-    /// A section grows past this many characters only until its next blank
-    /// line, so a long stretch without headings still comes in pieces.
-    static let sectionLength = 2_000
-
-    static let extensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn"]
-
-    static func isMarkdown(_ path: String) -> Bool {
-        extensions.contains((path as NSString).pathExtension.lowercased())
-    }
+    static func isMarkdown(_ path: String) -> Bool { MarkdownFile.isMarkdown(path) }
 
     /// The file cut into sections, kept until the text changes.
     @State private var split = Split()
@@ -91,37 +86,8 @@ struct MarkdownFileView: View {
         .environment(\.openURL, OpenURLAction { open($0) })
     }
 
-    /// Splits Markdown into pieces that draw the same on their own: before
-    /// each heading, and at a blank line once a piece is long. Never inside
-    /// a code fence.
-    static func sections(of text: String) -> [String] {
-        var sections: [String] = []
-        var current: [Substring] = []
-        var length = 0
-        var inFence = false
-        func flush() {
-            let section = current.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            if !section.isEmpty { sections.append(section) }
-            current = []
-            length = 0
-        }
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.drop { $0 == " " || $0 == "\t" }
-            if trimmed.hasPrefix("```") {
-                inFence.toggle()
-            } else if !inFence {
-                if trimmed.isEmpty, length >= sectionLength {
-                    flush()
-                    continue
-                }
-                if line.hasPrefix("#"), !current.isEmpty { flush() }
-            }
-            current.append(line)
-            length += line.utf8.count + 1
-        }
-        flush()
-        return sections
-    }
+    /// The file in pieces that draw one at a time.
+    static func sections(of text: String) -> [String] { MarkdownFile.sections(of: text) }
 
     /// Links to other files open in Workbench; anything else goes to the
     /// app that handles it.

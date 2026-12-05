@@ -251,7 +251,32 @@ struct NewAgentView: View {
     private var bases: [String]? { client.agentBases(projectID: projectID) }
     private var trimmedBranch: String { branch.trimmingCharacters(in: .whitespaces) }
 
-    private var canStart: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStarting }
+    /// One of your Linear tickets to start from, by identifier. The Mac
+    /// reads the ticket and hands it to the agent.
+    @State private var ticketID: String?
+
+    /// Your own tickets, once the Mac has listed them. Starting one agent
+    /// from a ticket is for your own, as on the Mac.
+    private var tickets: [LinearIssue]? {
+        guard client.canScopeTickets, let list = client.linearTickets, (list.scope ?? .assigned) == .assigned else { return nil }
+        return list.issues.filter { list.running[$0.identifier] == nil || $0.identifier == ticketID }
+    }
+
+    private var ticket: LinearIssue? { ticketID.flatMap { id in tickets?.first { $0.identifier == id } } }
+
+    /// A ticket is a task on its own. Without one, something has to be typed.
+    private var canStart: Bool {
+        (ticketID != nil || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) && !isStarting
+    }
+
+    /// Picks a ticket, or none. The branch follows to the one Linear
+    /// suggests, unless you've typed your own.
+    private func setTicket(_ id: String?) {
+        let old = ticket?.branchName
+        ticketID = id
+        let new = ticket?.branchName
+        if trimmedBranch.isEmpty || trimmedBranch == old { branch = new ?? "" }
+    }
 
     var body: some View {
         ScrollView {
@@ -260,7 +285,7 @@ struct NewAgentView: View {
                     .font(.system(.title3, design: .rounded, weight: .semibold))
                     .foregroundStyle(PhoneTheme.ink)
                     .padding(.horizontal, 4)
-                TextField("Describe the task", text: $prompt, axis: .vertical)
+                TextField(ticketID == nil ? "Describe the task" : "Anything to add to the ticket? (optional)", text: $prompt, axis: .vertical)
                     .lineLimit(4...10)
                     .focused($typing)
                     .font(.body)
@@ -277,6 +302,10 @@ struct NewAgentView: View {
                 Group {
                     if !trimmedBranch.isEmpty, bases?.contains(trimmedBranch) == true {
                         Text("\(trimmedBranch) already exists, so the agent picks it up where it left off instead of starting fresh.")
+                    } else if let ticket, !LinearTask.branchKeepsLink(trimmedBranch.isEmpty ? ticket.branchName : trimmedBranch, to: ticket) {
+                        Text(LinearTask.unlinkedWarning(for: ticket))
+                    } else if let ticket {
+                        Text("The agent reads \(ticket.identifier) from a file your Mac saves in a new worktree for \(project?.repoName ?? "the repo"). Nothing is changed in Linear.")
                     } else {
                         Text("A new worktree for \(project?.repoName ?? "the repo") on your Mac. The setup files and command saved for the project are used, or its .env files if none are saved.")
                     }
@@ -309,7 +338,7 @@ struct NewAgentView: View {
             Button {
                 isStarting = true
                 client.newAgent(parentID: projectID, prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                                branch: trimmedBranch, base: base)
+                                branch: trimmedBranch, base: base, ticket: ticketID)
             } label: {
                 HStack(spacing: 8) {
                     if isStarting { ProgressView() }
@@ -346,16 +375,40 @@ struct NewAgentView: View {
             }
         }
         .onDisappear { if startedWatching { client.unwatchChanges(projectID: projectID) } }
+        // Asked once the Mac says it can: the page can open on the last
+        // list of projects before the Mac has answered at all.
+        .task(id: client.canScopeTickets) {
+            if client.canScopeTickets { client.loadLinearTickets() }
+        }
+        #if DEBUG
+        // For testing without tapping: BENCH_NEW_AGENT_TICKET=<identifier>
+        // picks that ticket once the list is in, and
+        // BENCH_NEW_AGENT_START=1 then starts the agent.
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            guard let wanted = env["BENCH_NEW_AGENT_TICKET"] else { return }
+            while tickets == nil { try? await Task.sleep(for: .seconds(0.3)) }
+            setTicket(wanted)
+            guard env["BENCH_NEW_AGENT_START"] != nil, ticket != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            isStarting = true
+            client.newAgent(parentID: projectID, prompt: prompt, branch: trimmedBranch, base: base, ticket: ticketID)
+        }
+        #endif
     }
 
     /// The branch and where it starts from, as two rows of one card.
     private var options: some View {
         VStack(spacing: 0) {
+            if client.canScopeTickets {
+                ticketRow
+                Rectangle().fill(PhoneTheme.hairline).frame(height: 1).padding(.leading, 14)
+            }
             // The label stays on screen: the placeholder alone didn't
             // say this is the branch.
             HStack(spacing: 12) {
                 optionLabel("Branch", symbol: "arrow.triangle.branch")
-                TextField("Branch", text: $branch, prompt: Text("Suggested from the task").font(.subheadline))
+                TextField("Branch", text: $branch, prompt: Text(ticketID == nil ? "Suggested from the task" : "Linear's branch").font(.subheadline))
                     .font(.system(.subheadline, design: .monospaced))
                     .foregroundStyle(PhoneTheme.ink)
                     .multilineTextAlignment(.trailing)
@@ -396,6 +449,40 @@ struct NewAgentView: View {
         }
         .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: PhoneTheme.Radius.card, style: .continuous).strokeBorder(PhoneTheme.hairline))
+    }
+
+    /// Start from one of your Linear tickets, or none.
+    private var ticketRow: some View {
+        HStack(spacing: 12) {
+            optionLabel("Ticket", symbol: "ticket")
+            Spacer(minLength: 8)
+            Menu {
+                Picker("Ticket", selection: Binding(get: { ticketID }, set: { setTicket($0) })) {
+                    Text("None").tag(String?.none)
+                    ForEach(tickets ?? []) { issue in
+                        Text(verbatim: "\(issue.identifier) \(issue.title)").tag(String?.some(issue.identifier))
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if let ticket {
+                        Text(verbatim: "\(ticket.identifier) \(ticket.title)").font(.subheadline)
+                    } else {
+                        Text(tickets == nil ? "Asking Linear…" : tickets?.isEmpty == true ? "None Assigned to You" : "None").font(.subheadline)
+                    }
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(ticket == nil ? PhoneTheme.inkMuted : PhoneTheme.ink)
+                .touchArea(vertical: 12)
+            }
+            .disabled(tickets?.isEmpty != false)
+            .accessibilityLabel("Ticket")
+            .accessibilityValue(ticket.map { "\($0.identifier) \($0.title)" } ?? "None")
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 50)
     }
 
     private func optionLabel(_ title: String, symbol: String) -> some View {
