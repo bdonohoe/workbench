@@ -1,4 +1,4 @@
-New in this build: a fix for the iPhone Duo's outer screen. The menu button and the usage pill at the top of home were pressed right up against the top edge when the phone was closed. They have room now. If you have a Duo, check home with it closed and let me know if anything else looks cramped.
+New in this build: the red Bypass pill is out of the message box. It was eating room you need for typing, and honestly it never felt like it belonged there. When a session is in Bypass mode, you'll now see a red shield at the top of the session, next to the context ring. Tap it to switch to another mode. If you use Bypass, check that the shield shows up when it should, goes away when you switch modes, and doesn't crowd the project name.
 
 Also new in 1.2.7: the whole app has a new look. Everything it could do before is still here, but a lot of it has moved, so here's where things went. Works with any Mac.
 
@@ -12,7 +12,7 @@ Also new in 1.2.7: the whole app has a new look. Everything it could do before i
 
 • A simpler session. The top is a back button, a pill with the project and what it's doing, and one button for Details. Details has changes, the pull request, files, artifacts, the project's tabs, quick commands like Compact, shortcuts, and starting or closing agents.
 
-• A simpler message box. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore, except Bypass, which still shows in red.
+• A simpler message box. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore. Bypass gets a red shield at the top of the session instead.
 
 • Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
 
