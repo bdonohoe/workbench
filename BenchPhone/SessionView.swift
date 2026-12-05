@@ -153,7 +153,8 @@ struct SessionView: View {
                           switching: $switchingModel,
                           switchTab: { navigator.switchTab(projectID: projectID, sessionID: $0, isSplit: isSplitLayout) },
                           switchModel: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
-                          setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) })
+                          setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
+                          setMode: { client.setPermissionMode(sessionID: sessionID, mode: $0) })
         } else {
             // The tab is gone from the Mac (or hasn't been heard of yet,
             // while connecting): keep a way back.
@@ -701,8 +702,19 @@ private struct SessionHeader: View {
     let switchTab: (UUID) -> Void
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
+    /// Switches the permission mode, from the Bypass warning.
+    let setMode: (PermissionMode) -> Void
 
     private var tint: Color { PhoneTheme.color(for: session.activity) ?? PhoneTheme.inkMuted }
+
+    /// Bypass is the one mode worth a warning on screen. It sits up here
+    /// with the session's status, not in the message box, where it took
+    /// room from what you type. Tap it to pick another mode.
+    @ViewBuilder private func bypassPill(compact: Bool, bare: Bool = false) -> some View {
+        if session.permissionMode.flatMap(PermissionMode.init(rawValue:)) == .bypass {
+            ModePill(mode: .bypass, set: setMode, compact: compact, bare: bare)
+        }
+    }
 
     /// On an iPad the inspector's button sits beside the details button.
     @Environment(\.inspector) private var inspector
@@ -749,6 +761,7 @@ private struct SessionHeader: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                 }
+                bypassPill(compact: true, bare: true)
                 if let tokens = session.contextTokens, let window = session.contextWindow {
                     ContextRing(tokens: tokens, window: window)
                         .padding(.leading, 2)
@@ -859,6 +872,7 @@ private struct SessionHeader: View {
                 .lineLimit(1)
                 .contentTransition(.opacity)
             if !inTitleRow { Spacer(minLength: 6) }
+            bypassPill(compact: inTitleRow)
             // Kept whole: the status beside it gives way first.
             if let tokens = session.contextTokens, let window = session.contextWindow {
                 if !inTitleRow {
@@ -1188,6 +1202,8 @@ private struct ModePill: View {
     let set: (PermissionMode) -> Void
     /// Only its symbol, where there's no room for its name.
     var compact = false
+    /// Only the symbol, with no capsule or arrows, for the tightest spots.
+    var bare = false
     @State private var switching: PermissionMode?
 
     private var shown: PermissionMode { switching ?? mode }
@@ -1209,6 +1225,12 @@ private struct ModePill: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
+            if bare {
+                Image(systemName: shown.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(shown == .bypass ? PhoneTheme.error : PhoneTheme.inkMuted)
+                    .touchArea(horizontal: 8, vertical: 10)
+            } else {
             HStack(spacing: 4) {
                 Image(systemName: shown.symbol)
                     .imageScale(.small)
@@ -1226,6 +1248,7 @@ private struct ModePill: View {
             .foregroundStyle(shown == .bypass ? PhoneTheme.error : PhoneTheme.inkMuted)
             .composerPill(fill: shown == .bypass ? PhoneTheme.error.opacity(0.14) : PhoneTheme.ink.opacity(0.07))
             .animation(.easeInOut(duration: 0.15), value: shown)
+            }
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: shown)
@@ -1834,21 +1857,6 @@ private struct ComposeBar: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    // Bypass is the one mode worth seeing while you type.
-                    if mode == .bypass, !isShellCommand, !isSideQuestion {
-                        Button { showsSheet = true } label: {
-                            Label("Bypass", systemImage: PermissionMode.bypass.symbol)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PhoneTheme.error)
-                                .padding(.horizontal, 9)
-                                .frame(height: 28)
-                                .background(PhoneTheme.error.opacity(0.14), in: Capsule())
-                                .frame(height: 40)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Permission mode, Bypass")
-                        .accessibilityHint("Shows the model, effort and permission mode")
-                    }
                     sendButton
             }
             .padding(8)
