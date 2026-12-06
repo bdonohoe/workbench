@@ -23,7 +23,7 @@ ALSO NEW
 • Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
 • On an iPhone Duo, the top of home isn't pressed up against the top edge of the outer screen anymore.
 • The menu fits on a short screen, like an iPhone Duo's inner display on its side.
-• A message that starts with "<" shows up in the chat instead of disappearing.
+• A message that starts with a less-than sign shows up in the chat instead of disappearing.
 • Backslashes in tables stay put, even inside code.
 
 If there's something you used to do and can't find now, please let me know!
