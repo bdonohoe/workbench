@@ -7,18 +7,23 @@ Home shows 1 row for each session that needs you, is working, or finished recent
 There's 1 bar at the bottom now. Type in it to search your projects and sessions. If your Mac supports Brain Dump, the arrow sends what you typed there to start agents.
 
 A MENU AND A PROJECTS SCREEN
-The button at the top left slides the screen over to show Settings, Projects, Today, Brain Dump, Pick Up Tickets, the Lock Screen toggle, your plan usage, and your other Macs. On an iPad it opens as a popover.
+The button at the top left slides the screen over to show Settings, Projects, Today, Brain Dump, Pick Up Tickets, the Live Activity toggle, your plan usage, and your other Macs. You can also swipe in from the left edge of home to open it. On an iPad it opens as a popover.
 
 Projects with nothing going on moved off of home and into Projects in that menu. Pinning, reordering, swiping, and groups all work there like they did before. They also show up on home when you search, or when nothing is running.
 
 SIMPLER SESSIONS
 The top of a session is a back button, a pill with the project and what it's doing, and a button for Details. Details has the changes, the pull request, files, artifacts, the project's tabs, quick commands like Compact, shortcuts, and starting or closing agents.
 
-The message box is simpler too. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore (except Bypass, which still shows in red).
+The message box is simpler too. The plus opens a sheet with photos and files, the model, effort, permissions, and the shell and side question modes. The model and permission mode aren't shown while you type anymore. If a session is in Bypass mode, a red shield at the top of the session tells you, and tapping it switches modes.
+
+A BETTER LIVE ACTIVITY
+The Live Activity on your Lock Screen got a redesign. Whatever needs you sits at the top on its own card with the whole question, so you can tell what Claude is asking without opening the app. Everything else gets 1 line with a timer, its checklist progress, or its pull request checks. Press and hold the Dynamic Island to see the same thing.
 
 ALSO NEW
 • Your messages are gray now instead of the accent color, so the color on screen is about what the agent is doing.
 • On an iPhone Duo, the top of home isn't pressed up against the top edge of the outer screen anymore.
 • The menu fits on a short screen, like an iPhone Duo's inner display on its side.
+• A message that starts with "<" shows up in the chat instead of disappearing.
+• Backslashes in tables stay put, even inside code.
 
 If there's something you used to do and can't find now, please let me know!
