@@ -476,7 +476,7 @@ private struct LocalChatView: View {
             TerminalTheme.shared.chatPalette.canvas
             if let source {
                 ChatSessionView(source: source, conversation: conversation)
-                    .environment(\.stepFileProject, otherProject)
+                    .environment(\.stepFileProject, StepFileAction(id: projectID, otherProject))
                     .environment(\.turnReview, turnReview)
                     // Kept aside, it takes no keys.
                     .transformEnvironment(\.tabHasKeys) { $0 = $0 && kept?.isShown != false }

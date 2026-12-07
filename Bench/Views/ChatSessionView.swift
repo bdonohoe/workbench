@@ -175,9 +175,9 @@ struct ChatSessionView: View {
         let palette = TerminalTheme.shared.chatPalette
         ChatBody(source: source, turns: conversation, draft: $draft, attachments: $attachments, send: send, sendRightAway: sendRightAway)
             .environment(\.companionPalette, palette)
-            .environment(\.openStepFile, source.openFile)
-            .environment(\.revealStepFile, source.revealFile)
-            .environment(\.loadFullImage, source.fullImage)
+            .environment(\.openStepFile, source.openFile.map { StepFileAction(id: source.openKey, $0) })
+            .environment(\.revealStepFile, source.revealFile.map { StepFileAction(id: source.openKey, $0) })
+            .environment(\.loadFullImage, source.fullImage.map { FullImageLoader(id: source.openKey, $0) })
             .environment(\.stepFonts, ChatStyle.steps)
             .environment(\.markdownFonts, ChatStyle.markdown)
             .environment(\.chatTurnStyle, ChatStyle.turns)
@@ -2937,7 +2937,7 @@ enum WorkLogPreview {
         .environment(\.companionPalette, palette)
         .environment(\.stepFonts, ChatStyle.steps)
         .environment(\.markdownFonts, ChatStyle.markdown)
-        .environment(\.openStepFile, { _ in })
+        .environment(\.openStepFile, StepFileAction(id: "preview") { _ in })
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let host = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)

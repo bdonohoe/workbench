@@ -415,7 +415,7 @@ public struct ShownPicture: Identifiable {
     public var id: String { image.id }
     let image: TranscriptImage
     let preview: PlatformImage
-    let loadFull: (@Sendable (TranscriptImage) async -> TranscriptImage?)?
+    let loadFull: FullImageLoader?
 }
 
 extension EnvironmentValues {

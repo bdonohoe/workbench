@@ -8,14 +8,14 @@ import UIKit
 extension EnvironmentValues {
     /// Opens a file Claude touched, by its full path. Set where there's
     /// somewhere to open it.
-    @Entry public var openStepFile: ((String) -> Void)?
+    @Entry public var openStepFile: StepFileAction<Void>?
     /// Shows the file a piece of inline code names, in the Finder, and says
     /// whether it did. Set where there's a Finder; elsewhere a click on
     /// code copies it. See `LocalFilePath` for what counts as a file.
-    @Entry public var revealStepFile: ((String) -> Bool)?
+    @Entry public var revealStepFile: StepFileAction<Bool>?
     /// Reads a picture whole, for a chat that holds previews and has no
     /// Mac to ask: the Mac's own chat reads it back from the transcript.
-    @Entry public var loadFullImage: (@Sendable (TranscriptImage) async -> TranscriptImage?)?
+    @Entry public var loadFullImage: FullImageLoader?
     /// The type sizes for steps.
     @Entry public var stepFonts = StepFonts.phone
     /// The type for Markdown's blocks: headings, code, and tables.
@@ -24,7 +24,39 @@ extension EnvironmentValues {
     @Entry public var collapsesDiffs = false
     /// The other project a file Claude edited is in, by its full path, or
     /// nil when it's in the conversation's own project (or none).
-    @Entry public var stepFileProject: ((String) -> StepFileProject?)?
+    @Entry public var stepFileProject: StepFileAction<StepFileProject?>?
+}
+
+/// A closure on a file's path, compared by `id`. A bare closure never
+/// compares equal, so a view reading one from the environment is rebuilt
+/// whenever anything in the environment changes.
+public struct StepFileAction<Result>: Equatable {
+    private let id: AnyHashable
+    private let action: (String) -> Result
+
+    public init(id: AnyHashable, _ action: @escaping (String) -> Result) {
+        self.id = id
+        self.action = action
+    }
+
+    public func callAsFunction(_ path: String) -> Result { action(path) }
+
+    public static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+}
+
+/// The same for the closure that reads a picture whole.
+public struct FullImageLoader: Equatable, Sendable {
+    private let id: String
+    private let load: @Sendable (TranscriptImage) async -> TranscriptImage?
+
+    public init(id: String, _ load: @escaping @Sendable (TranscriptImage) async -> TranscriptImage?) {
+        self.id = id
+        self.load = load
+    }
+
+    public func callAsFunction(_ image: TranscriptImage) async -> TranscriptImage? { await load(image) }
+
+    public static func == (a: Self, b: Self) -> Bool { a.id == b.id }
 }
 
 /// Another project a step's file belongs to, for the chip on its card.
