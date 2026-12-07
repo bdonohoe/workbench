@@ -296,6 +296,7 @@ private struct ProseTextView: NSViewRepresentable {
         // compare every character and attribute.
         guard view.shown !== text else { return }
         view.shown = text
+        view.measured = [:]
         if !(view.textStorage?.isEqual(to: text) ?? false) {
             view.textStorage?.setAttributedString(text)
         }
@@ -304,11 +305,19 @@ private struct ProseTextView: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: ProseNSTextView, context: Context) -> CGSize? {
         guard let layout = view.layoutManager, let container = view.textContainer else { return nil }
         let width = proposal.width.map { max($0, 1) } ?? 10_000
-        if container.size.width != width {
-            container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
-        }
-        layout.ensureLayout(for: container)
-        let used = layout.usedRect(for: container)
+        // A stack asks at several widths on every pass, and each change of
+        // width lays the whole text out again.
+        let used = view.measured[width] ?? {
+            if container.size.width != width {
+                container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+            }
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container).size
+            if view.measured.count >= 8 { view.measured = [:] }
+            view.measured[width] = used
+            view.fitContainer()
+            return used
+        }()
         return CGSize(width: proposal.width ?? ceil(used.width), height: ceil(used.height))
     }
 }
@@ -447,6 +456,8 @@ final class ProseNSTextView: NSTextView {
     var clickedLink: ((URL) -> Void)?
     /// The string last given, to tell a redraw with the same text apart.
     var shown: NSAttributedString?
+    /// The text's size at each width asked about, until the text changes.
+    var measured: [CGFloat: CGSize] = [:]
     private var downAt: NSPoint?
 
     /// Lays the text out at the width it's drawn at. Sizing sets the
@@ -454,8 +465,13 @@ final class ProseNSTextView: NSTextView {
     /// width (10,000 points), and then the text drew as one long line.
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        if let container = textContainer, newSize.width >= 1, container.size.width != newSize.width {
-            container.size = NSSize(width: newSize.width, height: .greatestFiniteMagnitude)
+        fitContainer()
+    }
+
+    func fitContainer() {
+        let width = frame.width
+        if let container = textContainer, width >= 1, container.size.width != width {
+            container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
         }
     }
 
