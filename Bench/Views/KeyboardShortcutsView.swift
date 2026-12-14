@@ -40,6 +40,7 @@ struct KeyboardShortcutsView: View {
                 Key(action: "Past sessions", keys: "⌘Y"),
             ]),
             Group(title: "Talking to your agent", keys: [
+                Key(action: "Type to your agent", keys: "⌘I"),
                 Key(action: "Send", keys: "Return"),
                 Key(action: "New line", keys: "⇧Return"),
                 Key(action: "Send now, even while the agent is busy", keys: "⌃Return"),
@@ -85,11 +86,7 @@ struct KeyboardShortcutsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 ForEach(Self.groups) { group in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(group.title)
-                            .font(.ui(size: Theme.TypeScale.meta, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                            .accessibilityAddTraits(.isHeader)
+                        SectionHeader(group.title)
                         VStack(spacing: 0) {
                             ForEach(group.keys) { key in
                                 HStack(alignment: .firstTextBaseline, spacing: 16) {

@@ -4,7 +4,7 @@ import SwiftUI
 /// while everything above it glides up to make room.
 public enum ChatMotion {
     /// The glide. A little settle at the end, nothing bouncy.
-    public static let arrive = Animation.spring(duration: 0.42, bounce: 0.12)
+    public static let arrive = Animation.spring(duration: 0.32, bounce: 0.1)
 
     /// A new row rises into place and fades in. Leaving, it just fades.
     public static var row: AnyTransition { .asymmetric(
@@ -24,23 +24,20 @@ public enum ChatMotion {
     public static let dock = Animation.snappy(duration: 0.25)
 
     /// A card arriving above the message box: up a few points as it fades
-    /// in, and a plain fade out. Not a slide from below: that starts it
-    /// inside the message box, where it shows through the glass.
+    /// in, and a plain fade out.
     public static var card: AnyTransition { .asymmetric(
         insertion: .modifier(active: Settling(progress: 0), identity: Settling(progress: 1)),
         removal: .opacity) }
 
-    /// The same for a glass bar, which can't fade (the conversation shows
-    /// through glass until a fade lands): it grows a little from its
-    /// bottom edge. Put the bar in its own `BenchGlassContainer` so the
-    /// glass and what's on it grow as one piece.
-    public static var glassCard: AnyTransition {
-        .modifier(active: Growing(progress: 0, from: 0.97, anchor: .bottom),
-                  identity: Growing(progress: 1, from: 0.97, anchor: .bottom))
+    /// A list opening from the control it belongs to: it grows a little
+    /// out of that corner as it fades in.
+    public static func list(from corner: UnitPoint) -> AnyTransition {
+        glassList(from: corner).combined(with: .opacity)
     }
 
-    /// A glass list opening from the control it belongs to: it grows a
-    /// little out of that corner. Never a fade, for the same reason.
+    /// A glass list on iPhone and iPad opening from the control it belongs
+    /// to: it grows a little out of that corner. Never a fade: the
+    /// conversation shows through glass until a fade lands.
     public static func glassList(from corner: UnitPoint) -> AnyTransition {
         .modifier(active: Growing(progress: 0, from: 0.94, anchor: corner),
                   identity: Growing(progress: 1, from: 0.94, anchor: corner))
@@ -146,6 +143,18 @@ private struct Reveal: Layout {
     }
 }
 
+extension View {
+    /// For a row growing into a list that's already on screen: it takes up
+    /// `progress` of its height, so the rows under it and the chat above
+    /// move with it a frame at a time. Unlike `revealed`, it's only cut
+    /// off while `clips` is set: once the row is all there, anything it
+    /// draws past its own edges (a hover fill, a shadow) shows again.
+    func grownIn(_ progress: CGFloat, clips: Bool) -> some View {
+        Reveal(progress: progress) { self }
+            .clipShape(Rectangle().inset(by: clips ? 0 : -10_000))
+    }
+}
+
 public extension View {
     /// Takes up `progress` of its height, from none of it at 0 to all of
     /// it at 1, showing only the part it has room for and fading with it.
@@ -161,8 +170,9 @@ public extension View {
             .accessibilityHidden(progress == 0)
     }
 
-    /// Animates rows coming in at the end of a chat. Only a few new ones at
-    /// the end count, so opening or switching conversations doesn't animate.
+    /// Animates rows coming in at the end of a chat, and a few going out
+    /// of it. Only a few at a time count, so opening or switching
+    /// conversations doesn't animate.
     func animatesArrivals(_ ids: [String]) -> some View {
         modifier(Arrivals(ids: ids))
     }
@@ -180,9 +190,17 @@ private struct Arrivals: ViewModifier {
         return kept == previous.filter(Set(ids).contains) && kept.count >= previous.count - 1
     }
 
+    /// A few rows went and nothing else changed: a queued message taken
+    /// back or edited, or one that couldn't be sent. They fade out and the
+    /// rows around them close the gap, rather than blinking away.
+    private var isDeparture: Bool {
+        guard let previous, ids.count < previous.count, previous.count - ids.count <= 4 else { return false }
+        return ids == previous.filter(Set(ids).contains)
+    }
+
     func body(content: Content) -> some View {
         content
-            .animation(isArrival ? ChatMotion.arrive : nil, value: ids)
+            .animation(isArrival || isDeparture ? ChatMotion.arrive : nil, value: ids)
             .onAppear { previous = ids }
             .onChange(of: ids) { _, new in previous = new }
     }

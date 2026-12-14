@@ -68,9 +68,11 @@ struct ShortcutEditor: View {
                         shortcuts.delete(shortcut.id)
                         dismiss()
                     }
+                    .buttonStyle(.destructive())
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Add" : "Save") {
                     shortcut.name = shortcut.name.trimmingCharacters(in: .whitespaces)
@@ -78,13 +80,12 @@ struct ShortcutEditor: View {
                     shortcuts.save(shortcut)
                     dismiss()
                 }
+                .buttonStyle(.prominent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSave)
             }
         }
-        .padding(20)
-        .frame(width: 440)
-        .terminalSheet()
+        .sheetFrame(.compact)
     }
 }
 
@@ -148,17 +149,19 @@ struct ClaudeActionEditor: View {
                         .scrollContentBackground(.hidden)
                         .padding(6)
                         .frame(height: 120)
-                        .background(TerminalTheme.shared.sheetField, in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.12)))
+                        .background(TerminalTheme.shared.sheetField, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
                 }
             }
             .formStyle(.columns)
             HStack {
                 if !isNew {
                     Button("Delete…", role: .destructive) { confirmDelete() }
+                        .buttonStyle(.destructive())
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Add" : "Save") {
                     action.name = action.name.trimmingCharacters(in: .whitespaces)
@@ -166,18 +169,17 @@ struct ClaudeActionEditor: View {
                     actions.save(action)
                     dismiss()
                 }
+                .buttonStyle(.prominent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canSave)
             }
         }
-        .padding(20)
-        .frame(width: 480)
-        .terminalSheet()
+        .sheetFrame(.regular)
     }
 
     /// Asks first: the message is something you wrote, and it goes with it.
     private func confirmDelete() {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Delete \u{201C}\(action.name)\u{201D}?"
         alert.informativeText = "The action and its message are deleted."
         alert.addButton(withTitle: "Delete").hasDestructiveAction = true

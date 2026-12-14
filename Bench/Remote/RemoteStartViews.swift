@@ -161,6 +161,7 @@ struct RemoteNewAgentSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button(isStarting ? "Starting…" : "Start Agent") {
                     isStarting = true
@@ -172,9 +173,7 @@ struct RemoteNewAgentSheet: View {
                 .disabled(prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStarting)
             }
         }
-        .padding(20)
-        .frame(width: 480)
-        .terminalSheet()
+        .sheetFrame(.regular)
         .onAppear {
             client?.clearLastProblem()
             promptFocused = true

@@ -8,11 +8,9 @@ struct PlanUsageDetails: View {
     let showsPace: Bool
     /// Whose usage this is. Named in the heading once there's more than one.
     var accountID = ClaudeProfile.mainID
+    /// Set when these are another agent's limits, not a Claude account's.
+    var agent: AgentID?
     let openUsage: () -> Void
-    /// Opens Settings > Claude Accounts.
-    var openAccounts: (() -> Void)?
-
-    private var accounts: ClaudeAccounts { .shared }
 
     var body: some View {
         if let spend = usage.limits.first(where: \.isSpend) {
@@ -23,8 +21,15 @@ struct PlanUsageDetails: View {
     }
 
     /// "Plan usage", or "Work: Pro plan" with several accounts.
-    private var heading: some View {
-        AccountHeading(title: "Plan usage", accountID: accountID)
+    @ViewBuilder private var heading: some View {
+        if let name = agent.flatMap({ Agents.provider($0)?.name }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Plan usage").font(.headline)
+                Text(name).font(.caption).foregroundStyle(.secondary)
+            }
+        } else {
+            AccountHeading(title: "Plan usage", accountID: accountID)
+        }
     }
 
     private var planBody: some View {
@@ -32,23 +37,6 @@ struct PlanUsageDetails: View {
             let now = context.date
             VStack(alignment: .leading, spacing: 14) {
                 heading
-                if let hot = usage.limits.first(where: { $0.percent(at: now) >= 81 }) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("\(hot.name) is at \(Int(hot.percent(at: now).rounded()))%. A lighter model can stretch what's left.")
-                        if !accounts.hasSeveral, let openAccounts {
-                            // The moment someone wants a second account is
-                            // when they run low on the first.
-                            Button("Have another Claude account? Use it for some projects.", action: openAccounts)
-                                .buttonStyle(.link)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(UsageColor.color(for: 100))
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(UsageColor.color(for: 100).opacity(0.12)))
-                }
                 ForEach(usage.limits) { limit in
                     row(limit, now: now)
                 }
@@ -75,13 +63,13 @@ struct PlanUsageDetails: View {
                 Text("\(Int(percent.rounded()))%")
                     .fontWeight(.semibold)
                     .monospacedDigit()
-                    .foregroundStyle(UsageColor.color(for: percent))
+                    .foregroundStyle(UsageColor.color(for: limit, at: now))
             }
             .font(.callout)
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.primary.opacity(0.1))
-                    Capsule().fill(UsageColor.color(for: percent))
+                    Capsule().fill(UsageColor.color(for: limit, at: now))
                         .frame(width: proxy.size.width * percent / 100)
                     if showsPace, let elapsed = limit.elapsed(at: now) {
                         Capsule().fill(.primary.opacity(0.85))
@@ -98,6 +86,8 @@ struct PlanUsageDetails: View {
     }
 
     private func resetText(_ limit: PlanLimit, now: Date) -> String {
+        // Another agent's limit that hasn't been touched has no reset to name.
+        if agent != nil, limit.resetsAt == nil, limit.percent == 0 { return "Nothing used yet." }
         guard let reset = limit.resetsAt, reset > now, let left = limit.timeLeft(at: now) else {
             return "Reset. New numbers come in after your next message."
         }
@@ -109,7 +99,8 @@ struct PlanUsageDetails: View {
     private func footer(now: Date) -> String {
         let age = now.timeIntervalSince(usage.updated)
         let when = age < 90 ? "just now" : "\(PlanLimit.shortDuration(age)) ago"
-        return "Updated \(when), from Claude Code and your Claude account. The tick on each bar shows how far into that window you are."
+        let source = agent.flatMap { Agents.provider($0)?.productName } ?? "Claude Code and your Claude account"
+        return "Updated \(when), from \(source). The tick on each bar shows how far into that window you are."
     }
 }
 
@@ -129,7 +120,7 @@ struct SpendDetails: View {
             let percent = limit.percent(at: now)
             VStack(alignment: .leading, spacing: 14) {
                 AccountHeading(title: "This month", accountID: accountID)
-                if let budget = limit.budget, percent >= 81 {
+                if let budget = limit.budget, UsageColor.level(for: limit, at: now) == .hot {
                     Text(percent >= 100
                          ? "You've gone past this month's \(PlanLimit.dollarText(budget)) budget."
                          : "You've used \(Int(percent.rounded()))% of this month's budget. A lighter model costs less.")
@@ -137,7 +128,7 @@ struct SpendDetails: View {
                         .foregroundStyle(UsageColor.color(for: 100))
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(UsageColor.color(for: 100).opacity(0.12)))
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(UsageColor.color(for: 100).opacity(0.12)))
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
@@ -150,14 +141,14 @@ struct SpendDetails: View {
                             Text("\(Int(percent.rounded()))%")
                                 .fontWeight(.semibold)
                                 .monospacedDigit()
-                                .foregroundStyle(UsageColor.color(for: percent))
+                                .foregroundStyle(UsageColor.color(for: limit, at: now))
                         }
                     }
                     if limit.budget != nil {
                         GeometryReader { proxy in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(.primary.opacity(0.1))
-                                Capsule().fill(UsageColor.color(for: percent))
+                                Capsule().fill(UsageColor.color(for: limit, at: now))
                                     .frame(width: proxy.size.width * percent / 100)
                                 if showsPace, let elapsed = limit.elapsed(at: now) {
                                     Capsule().fill(.primary.opacity(0.85))

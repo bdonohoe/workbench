@@ -373,6 +373,13 @@ public struct TranscriptImageView: View {
     }
 
     public var body: some View {
+        // A picture that had to be decoded fades in over its placeholder.
+        // One that was ready is just there.
+        Group { picture }
+            .animation(.easeOut(duration: 0.15), value: decoded == nil)
+    }
+
+    @ViewBuilder private var picture: some View {
         if let picture = decoded ?? ImageCache.shared.cached(image) {
             let view = Image(platformImage: picture)
                 .resizable()
@@ -503,7 +510,7 @@ private struct ImageViewer: View {
                         .controlSize(.small)
                         .tint(.white)
                         .frame(width: 40, height: 40)
-                        .benchGlass(in: .circle)
+                        .viewerMark(in: Circle())
                         .transition(.opacity)
                         .accessibilityLabel("Loading the whole picture")
                 }
@@ -514,9 +521,6 @@ private struct ImageViewer: View {
         }
         .opacity(onClose == nil || appeared ? 1 : 0)
         .overlay(alignment: .bottom) { hint }
-        // The backdrop is black whatever the appearance, so the glass over
-        // it is the dark kind, and its white symbols show.
-        .environment(\.colorScheme, .dark)
         .animation(.smooth(duration: 0.25), value: isLoadingFull)
         // Over a window, take the keyboard from whatever is behind, so
         // Escape closes the picture and typing doesn't land in a terminal.
@@ -529,7 +533,7 @@ private struct ImageViewer: View {
         }
         .onAppear {
             if onClose != nil { focused = true }
-            withAnimation(.smooth(duration: 0.35)) { appeared = true }
+            withAnimation(.smooth(duration: 0.25)) { appeared = true }
         }
         #if os(macOS)
         .task {
@@ -578,7 +582,7 @@ private struct ImageViewer: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.white.opacity(closeHovered ? 1 : 0.85))
                     .frame(width: 40, height: 40)
-                    .benchGlass(in: .circle, interactive: true)
+                    .viewerMark(in: Circle(), interactive: true)
                     .scaleEffect(closeHovered && !reduceMotion ? 1.08 : 1)
             }
             .buttonStyle(.pressable)
@@ -594,7 +598,7 @@ private struct ImageViewer: View {
                 .foregroundStyle(.white.opacity(0.85))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .benchGlass(in: .capsule)
+                .viewerMark(in: Capsule())
                 .padding(.bottom, 20)
                 .transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 6)))
                 .allowsHitTesting(false)
@@ -725,6 +729,7 @@ enum PictureExport {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects([item])
+        ClipboardFeedback.copied("Image copied", symbol: "photo")
     }
 
     /// Asks where to save the picture, then writes it there as it came.
@@ -872,7 +877,7 @@ final class ZoomingImageView: NSScrollView {
         let target: CGFloat = magnification > minMagnification + 0.01 ? minMagnification : min(maxMagnification, 3)
         let point = click.location(in: frameView)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
+            context.duration = 0.18
             animator().setMagnification(target, centeredAt: point)
         }
     }
@@ -894,5 +899,17 @@ extension TranscriptMessage {
     /// True for a call that only edits or reads Claude's to-do list.
     var updatesChecklist: Bool {
         role == .tool && tool == .checklist
+    }
+}
+
+extension View {
+    /// What a control over the full-screen picture sits on: a dark plate
+    /// on the Mac, glass on iPhone and iPad.
+    @ViewBuilder fileprivate func viewerMark<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
+        #if os(macOS)
+        plate(over: Color(white: 0.13), ink: .white, hairline: .white.opacity(0.14), in: shape, level: .mark)
+        #else
+        glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        #endif
     }
 }

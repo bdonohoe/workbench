@@ -133,7 +133,7 @@ struct TicketsPage: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -171,7 +171,7 @@ struct TicketsPage: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 26)
-            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -212,8 +212,8 @@ struct TicketsPage: View {
         }
         .padding(.horizontal, 8)
         .frame(width: 230, height: 26)
-        .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+        .background(Theme.Fill.subtle, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             .strokeBorder(Color.primary.opacity(searchFocused ? 0.3 : 0.08)))
         .disabled(model.step == .matching)
     }
@@ -248,8 +248,10 @@ struct TicketsPage: View {
                     } else {
                         ForEach(LinearIssue.grouped(shown)) { group in
                             Section {
-                                if !folded.contains(group.id) {
-                                    ForEach(group.issues) { row($0, widest: widest) }
+                                Fold(isOpen: !folded.contains(group.id)) {
+                                    VStack(spacing: 0) {
+                                        ForEach(group.issues) { row($0, widest: widest) }
+                                    }
                                 }
                             } header: {
                                 TicketGroupHeader(group: group, isFolded: folded.contains(group.id)) {
@@ -314,6 +316,7 @@ struct TicketsPage: View {
                 } else {
                     Text(count == 1 ? "1 selected" : "\(count) selected")
                         .font(.ui(size: 12, weight: .semibold).monospacedDigit())
+                        .rolls(with: count)
                     Button {
                         model.clearChosen()
                     } label: {
@@ -337,11 +340,11 @@ struct TicketsPage: View {
             .padding(.trailing, 10)
             .frame(height: 40)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
                     .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
             }
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
             .padding(.bottom, 20)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
@@ -415,6 +418,7 @@ private struct TicketRow: View {
     let toggle: () -> Void
     let open: () -> Void
     @State private var isHovering = false
+    @State private var isPressed = false
 
     var body: some View {
         // Not a button itself, so the ticket's name can be one inside it.
@@ -454,12 +458,14 @@ private struct TicketRow: View {
         .padding(.leading, TicketsLayout.margin - 24)
         .padding(.trailing, TicketsLayout.margin)
         .frame(height: TicketsLayout.rowHeight)
-        .background(isChosen ? Theme.Fill.selected : isHovering ? Theme.Fill.hover : Color.clear)
+        .background(isChosen ? Theme.Fill.selected : isPressed ? Theme.Fill.pressed : isHovering ? Theme.Fill.hover : Color.clear)
+        .pressAnimation(isPressed)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.Fill.hairline).frame(height: 1).padding(.leading, TicketsLayout.margin)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: isRunning ? open : toggle)
+        .onPressing { isPressed = $0 }
         .onHover { isHovering = $0 }
         .help(isRunning ? "Go to the agent working on \(issue.identifier)" : "")
         .contextMenu {
@@ -469,9 +475,9 @@ private struct TicketRow: View {
             }
             Button("Open in Linear") { NSWorkspace.shared.open(issue.url) }
             Divider()
-            Button("Copy Ticket ID") { Toasts.shared.copy(issue.identifier, saying: "Ticket ID Copied") }
-            Button("Copy Link") { Toasts.shared.copy(issue.url.absoluteString, saying: "Link Copied", symbol: "link") }
-            Button("Copy Branch Name") { Toasts.shared.copy(issue.branchName, saying: "Branch Name Copied") }
+            Button("Copy Ticket ID") { Toasts.shared.copy(issue.identifier, saying: "Ticket ID copied") }
+            Button("Copy Link") { Toasts.shared.copy(issue.url.absoluteString, saying: "Link copied", symbol: "link") }
+            Button("Copy Branch Name") { Toasts.shared.copy(issue.branchName, saying: "Branch name copied") }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(issue.identifier), \(issue.title), \(issue.summaryLine)\(assigneeWords)"))
@@ -486,12 +492,12 @@ private struct TicketRow: View {
     private var tick: some View {
         ZStack {
             if isChosen {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.accent)
+                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).fill(Theme.accent)
                 Image(systemName: "checkmark")
                     .font(.system(size: 8.5, weight: .heavy))
                     .foregroundStyle(Theme.onAccent)
             } else {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.2)
                     .opacity(isHovering && !isRunning ? 1 : 0)
             }
@@ -592,7 +598,9 @@ private struct TicketsNote: View {
                     .font(.ui(size: 13))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    // No fixedSize here: a message that wrapped, held at its
+                    // full height, left the window drawing nothing but this
+                    // note, so the sidebar and its way out were gone (BIR-695).
                     .frame(maxWidth: 380)
             }
             if let actionTitle, let action {

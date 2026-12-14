@@ -158,20 +158,14 @@ struct OverviewView: View {
                 }
                 .controlSize(.small)
             }
-            Picker("Day", selection: $daysBack) {
-                Text("Today").tag(0)
-                Text("Yesterday").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            UnderlineTabs(label: "Day", selection: $daysBack, options: [("Today", 0), ("Yesterday", 1)])
         }
     }
 
     private func sessionsHeading(_ items: [OverviewItem]) -> some View {
         let count = { (states: [TabActivity]) in items.filter { states.contains($0.activity) }.count }
         return HStack(spacing: 10) {
-            DayHeading("Right now")
+            SectionHeader("Right now")
                 .help("The sessions open now. Closed ones count in the day above.")
             CountChip(count: count([.waiting]), label: "needs you", color: ActivityBackground.waiting, text: Theme.Status.waiting)
             CountChip(count: count([.working, .remoteWorking]), label: "working", color: ActivityBackground.working, text: Theme.Status.working)
@@ -199,7 +193,8 @@ private struct CountChip: View {
     var body: some View {
         if count > 0 {
             Text("\(count) \(label)")
-                .font(.ui(size: 12, weight: .semibold))
+                .font(.ui(size: 12, weight: .semibold).monospacedDigit())
+                .rolls(with: count)
                 .foregroundStyle(text)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
@@ -224,33 +219,7 @@ private struct OverviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Clicking the top of the card opens the tab. The rest holds
-            // buttons and a text field that need their own clicks.
-            VStack(alignment: .leading, spacing: 8) {
-                headerRow
-                Text(item.task ?? (item.session == nil ? "Not running" : "Waiting for a prompt"))
-                    .font(.ui(size: 15, weight: .semibold))
-                    .foregroundStyle(item.task == nil ? .secondary : .primary)
-                    .lineLimit(2)
-                    // The whole task where it's cut off; "Open this tab" otherwise.
-                    .help(item.task ?? "Open this tab")
-                if let prompt = item.details?.prompt, prompt != item.task {
-                    Text("You: “\(prompt)”")
-                        .font(.ui(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(prompt)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
-            .help("Open this tab")
-            // One button to VoiceOver, reading the project and its task.
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Opens this tab")
+            header
             activityBox
             // Cards in a row share its height; the footer sits at the bottom
             // so the context meters line up across the row. (A Spacer here
@@ -263,23 +232,66 @@ private struct OverviewCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
+                // The theme's own panel color, as in Settings, so the cards
+                // belong to the window rather than sitting on it in gray.
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+                    .fill(UsagePanel.fill)
                     .shadow(color: .black.opacity(isHovering ? 0.12 : 0.05), radius: isHovering ? 6 : 2, y: 1)
-                ActivityBackground(activity: item.activity, cornerRadius: 12)
+                ActivityBackground(activity: item.activity, cornerRadius: Theme.Radius.card)
                 if item.activity == .idle {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                         .strokeBorder(Color.primary.opacity(isHovering ? 0.2 : 0.1))
                 }
             }
         }
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovering)
+        // The whole card opens the tab. The buttons and the reply field
+        // inside keep their own clicks.
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .onTapGesture(perform: open)
+        .help("Open this tab")
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open Tab", open)
     }
 
     // MARK: Pieces
+
+    /// The top of the card: project, task and your prompt. Clicking it
+    /// opens the tab, as does clicking anywhere else on the card.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            headerRow
+            taskTitle
+            if let prompt = item.details?.prompt, prompt != item.task {
+                Text("You: “\(prompt)”")
+                    .font(.ui(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(prompt)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        // One button to VoiceOver, reading the project and its task.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens this tab")
+    }
+
+    /// The card's headline: what it's working on, or why it's quiet.
+    private var taskTitle: some View {
+        let task = item.task
+        let placeholder = item.session == nil ? "Not running" : "Waiting for a prompt"
+        return Text(task ?? placeholder)
+            .font(.ui(size: 15, weight: .semibold))
+            .foregroundStyle(task == nil ? .secondary : .primary)
+            .lineLimit(2)
+            // The whole task where it's cut off; "Open this tab" otherwise.
+            .help(task ?? "Open this tab")
+    }
 
     private var headerRow: some View {
         HStack(spacing: 8) {
@@ -334,17 +346,17 @@ private struct OverviewCard: View {
     private var stateLabel: some View {
         switch item.activity {
         case .waiting:
-            StateLabel(symbol: "exclamationmark.circle", text: "NEEDS YOU", color: Theme.Status.waiting)
+            StateLabel(symbol: "exclamationmark.circle", text: "Needs you", color: Theme.Status.waiting)
         case .working:
-            StateLabel(symbol: "sparkle", text: "WORKING", color: Theme.Status.working)
+            StateLabel(symbol: "sparkle", text: "Working", color: Theme.Status.working)
         case .remoteWorking:
-            StateLabel(symbol: "network", text: "ON \((item.session?.remoteHost ?? "REMOTE").uppercased())", color: Theme.Status.remote)
+            StateLabel(symbol: "network", text: "On \(item.session?.remoteHost ?? "another machine")", color: Theme.Status.remote)
         case .done:
-            StateLabel(symbol: "checkmark.circle", text: "DONE", color: Theme.Status.done)
+            StateLabel(symbol: "checkmark.circle", text: "Done", color: Theme.Status.done)
         case .attention:
-            StateLabel(symbol: "bell", text: "ATTENTION", color: ActivityBackground.attention)
+            StateLabel(symbol: "bell", text: "Attention", color: ActivityBackground.attention)
         case .idle:
-            StateLabel(symbol: nil, text: "IDLE", color: .secondary)
+            StateLabel(symbol: nil, text: "Idle", color: .secondary)
         }
     }
 
@@ -373,12 +385,12 @@ private struct OverviewCard: View {
                     Button("Allow") {
                         if !terminals.answerPermission(allow: true, tabID: item.tab.id) { NSSound.beep() }
                     }
-                    .buttonStyle(AnswerButtonStyle(prominent: true, large: true))
+                    .buttonStyle(.answer(.regular))
                     .help("Answer Yes, once. \(agentName) keeps asking next time.")
                     Button("Deny") {
                         if !terminals.answerPermission(allow: false, tabID: item.tab.id) { NSSound.beep() }
                     }
-                    .buttonStyle(AnswerButtonStyle(prominent: false, large: true))
+                    .buttonStyle(.secondary(.regular))
                     .help("Answer No. \(agentName) stops and waits for you to say what to do instead.")
                 } else {
                     Button("Open Tab", action: open)
@@ -387,7 +399,7 @@ private struct OverviewCard: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.primary.opacity(0.05)))
         case .working:
             if let action = details?.plainAction ?? details?.action {
                 monospacedBox("› \(action)")
@@ -404,7 +416,7 @@ private struct OverviewCard: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
             if item.session?.claudeState == .done {
                 replyField
@@ -450,7 +462,7 @@ private struct OverviewCard: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.primary.opacity(0.05)))
             .help(text)
     }
 
@@ -528,8 +540,7 @@ private struct StateLabel: View {
                     .font(.ui(size: 10, weight: .bold))
             }
             Text(text)
-                .font(.ui(size: 11, weight: .bold))
-                .kerning(0.4)
+                .font(.ui(size: Theme.TypeScale.bodySmall, weight: .semibold))
         }
         .foregroundStyle(color)
         .fixedSize()
@@ -540,7 +551,9 @@ private struct StateLabel: View {
 struct OverviewRow: View {
     @Environment(AppStore.self) private var store
     @Environment(TerminalManager.self) private var terminals
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovering = false
+    @State private var isPressed = false
 
     var body: some View {
         let items = OverviewView.items(store: store, terminals: terminals)
@@ -557,6 +570,7 @@ struct OverviewRow: View {
             if waiting > 0 {
                 Text("\(waiting)")
                     .font(.ui(size: 11, weight: .bold).monospacedDigit())
+                    .rolls(with: waiting)
                     // The waiting color is a dark amber in light mode and a
                     // light one in dark mode, so the count flips with it.
                     .foregroundStyle(Color(light: .white, dark: .black))
@@ -567,26 +581,39 @@ struct OverviewRow: View {
             } else if working > 0 {
                 Text("\(working)")
                     .font(.ui(size: 11, weight: .semibold).monospacedDigit())
+                    .rolls(with: working)
                     .foregroundStyle(.secondary)
                     .help("\(working) working")
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
+        // The same selection border and lifted face as the project rows below it.
         .background {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Color(nsColor: .controlBackgroundColor) : Color.primary.opacity(isHovering ? 0.05 : 0))
-                .shadow(color: .black.opacity(selected ? 0.14 : 0), radius: 3, y: 1)
-        }
-        .overlay {
+            let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             if selected {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Theme.accent, lineWidth: 2)
+                let dark = colorScheme == .dark
+                let theme = TerminalTheme.shared
+                let base = theme.colorScheme == colorScheme ? (theme.panel ?? Color(nsColor: .windowBackgroundColor)) : Color(nsColor: .windowBackgroundColor)
+                ZStack {
+                    shape.fill(base)
+                        .shadow(color: .black.opacity(dark ? 0.28 : 0.11), radius: 4, y: 1.5)
+                    shape.fill(Color.white.opacity(dark ? 0.095 : 0.90))
+                }
+            } else {
+                shape.fill(isPressed ? Theme.Fill.pressed : Color.primary.opacity(isHovering ? 0.05 : 0))
             }
         }
+        .overlay { SelectionRing(isOn: selected, cornerRadius: Theme.Radius.row) }
+        // On the same clocks as the project rows, so the ring fades in
+        // here as it fades out there.
+        .animation(.easeOut(duration: 0.15), value: selected)
         .contentShape(Rectangle())
         .onTapGesture { store.showOverview(from: .sidebar) }
+        .onPressing { isPressed = $0 }
         .onHover { isHovering = $0 }
+        .animation(Theme.Motion.hover, value: isHovering)
+        .pressAnimation(isPressed)
         .help("Every agent session at a glance")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

@@ -59,6 +59,7 @@ struct AddRemoteProjectSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button("Add This Folder", action: add)
                     .buttonStyle(.prominent)

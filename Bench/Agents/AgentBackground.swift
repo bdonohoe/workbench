@@ -20,6 +20,10 @@ nonisolated protocol AgentBackground: Sendable {
     /// The reply in what that printed. Nil when it isn't in the agent's
     /// own format, and the text is the reply as it stands.
     func oneShotReply(in output: String) -> BackgroundReply?
+    /// Removes whatever a one-off question left behind, for an agent that
+    /// can't be told to save nothing. `output` is what it printed, and
+    /// `path` is the program that was run.
+    func forgetOneShot(_ output: String, program path: String)
 
     // MARK: Side questions
 
@@ -59,6 +63,9 @@ nonisolated struct BackgroundCommand: Sendable {
     var environment: [String: String] = [:]
     /// Variables that must not be passed on.
     var removing: [String] = []
+    /// What goes in on standard input for a question, when the agent
+    /// wants it in a form of its own. Nil for the question as it stands.
+    var input: (@Sendable (String) -> String)?
 
     func apply(to environment: inout [String: String]) {
         for key in environment.keys where key.hasPrefix("BENCH_") { environment[key] = nil }
@@ -67,8 +74,19 @@ nonisolated struct BackgroundCommand: Sendable {
     }
 }
 
+nonisolated extension AgentPlanLimits {
+    var followsAccounts: Bool { false }
+}
+
+nonisolated extension AgentBackground {
+    func forgetOneShot(_ output: String, program path: String) {}
+}
+
 /// An agent's plan limits, from wherever it keeps them.
 nonisolated protocol AgentPlanLimits: Sendable {
+    /// True when the limits belong to an account in Settings, each of
+    /// which is followed on its own (`PlanUsageMonitor`).
+    var followsAccounts: Bool { get }
     /// The limits in the status line the agent passes its hooks.
     func limits(fromStatusLine limits: [String: Any]) -> [PlanLimit]
     /// Asks the account itself.
@@ -88,9 +106,14 @@ extension Agents {
         allBackgrounds.first { $0.agent == id } ?? ClaudeBackground()
     }
 
-    nonisolated static var allBackgrounds: [any AgentBackground] { [ClaudeBackground(), CodexBackground()] }
+    /// Every agent's background side, in the order of `all`.
+    nonisolated static var allBackgrounds: [any AgentBackground] { all.map(\.background) }
 
     /// The agent that does Workbench's own background work, like recaps:
     /// the one you chose for new tabs.
-    nonisolated static var backgroundAgent: AgentID { standardID() }
+    nonisolated static var backgroundAgent: AgentID {
+        let id = standardID()
+        // An agent that's still being built can't do this work yet.
+        return isHidden(id) ? .standard : id
+    }
 }

@@ -37,12 +37,12 @@ struct DiffView: View {
             content
         }
         .background(TerminalTheme.shared.canvas)
-        .task(id: TaskKey(change: change, refresh: monitor.lastRefresh)) { await load() }
+        .task(id: TaskKey(change: change, refresh: monitor.revision)) { await load() }
     }
 
     private struct TaskKey: Equatable {
         var change: FileChange
-        var refresh: Date?
+        var refresh: Int
     }
 
     /// The latest version of this file's entry, so counts stay live while it changes.
@@ -74,8 +74,8 @@ struct DiffView: View {
                 }
             }
             if !change.isImage {
-                Text("+\(change.additions)").foregroundStyle(Theme.Status.done).font(.callout.monospacedDigit())
-                Text("−\(change.deletions)").foregroundStyle(Theme.Status.failed).font(.callout.monospacedDigit())
+                Text("+\(change.additions)").foregroundStyle(Theme.Status.done).font(.callout.monospacedDigit()).rolls(with: change.additions)
+                Text("−\(change.deletions)").foregroundStyle(Theme.Status.failed).font(.callout.monospacedDigit()).rolls(with: change.deletions)
             }
             if !change.isImage {
                 Toggle(isOn: $wraps) {
@@ -117,7 +117,7 @@ struct DiffView: View {
     /// Asks first: the comments are the whole review, and they can't be
     /// brought back.
     private func confirmDiscard(_ count: Int) {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = count == 1 ? "Discard 1 comment?" : "Discard \(count) comments?"
         alert.informativeText = count == 1 ? "It's deleted without being sent to \(agentName)." : "They're deleted without being sent to \(agentName)."
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
@@ -181,8 +181,7 @@ struct DiffView: View {
             }
         } else if let lines, let layout {
             if lines.isEmpty {
-                ContentUnavailableView("No Differences", systemImage: "equal",
-                                       description: Text("This file has no text changes to show."))
+                EmptyState(title: "No Differences", message: "This file has no text changes to show.", symbol: "equal")
             } else {
                 VStack(spacing: 0) {
                     DiffTextView(layout: layout, path: change.path,
@@ -388,6 +387,7 @@ private struct CommentEditor: View {
                 }
             HStack {
                 Button("Cancel", action: cancel)
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button("Add Comment", action: save)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -405,11 +405,11 @@ private extension View {
     func commentBox() -> some View {
         padding(10)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.12))
             )
             .padding(.horizontal, 12)

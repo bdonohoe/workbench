@@ -73,7 +73,7 @@ struct ReviewView: View {
             }
         }
         .background(TerminalTheme.shared.canvas)
-        .task(id: LoadKey(target: target, refresh: target.commit == nil && target.turn == nil ? monitor.lastRefresh : nil)) {
+        .task(id: LoadKey(target: target, refresh: target.commit == nil && target.turn == nil ? monitor.revision : nil)) {
             if let turn = target.turn { await follow(turn) } else { await load() }
         }
         .onChange(of: target) { old, new in
@@ -99,7 +99,7 @@ struct ReviewView: View {
 
     private struct LoadKey: Equatable {
         var target: ReviewTarget
-        var refresh: Date?
+        var refresh: Int?
     }
 
     // MARK: Header
@@ -135,7 +135,7 @@ struct ReviewView: View {
                     Text(commit.shortHash).font(.caption.monospaced())
                     Text("\(commit.author) · \(commit.date.formatted(.relative(presentation: .named)))")
                     Button("Copy Hash") {
-                        Toasts.shared.copy(commit.hash, saying: "Hash Copied")
+                        Toasts.shared.copy(commit.hash, saying: "Commit hash copied")
                     }
                     .buttonStyle(.link)
                 } else if target.turn != nil {
@@ -179,14 +179,8 @@ struct ReviewView: View {
     @ViewBuilder private var sourceSwitch: some View {
         if target.commit == nil, tabID != nil, store != nil,
            target.turn != nil || project.tabs.contains(where: { $0.kind == .agent }) {
-            Picker("Show", selection: Binding(get: { target.turn == nil ? Source.branch : .turn }, set: { show($0) })) {
-                Text("Latest Turn").tag(Source.turn)
-                Text("Branch").tag(Source.branch)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            UnderlineTabs(label: "Show", selection: Binding(get: { target.turn == nil ? Source.branch : .turn }, set: { show($0) }),
+                          options: [("Latest Turn", Source.turn), ("Branch", Source.branch)], size: Theme.TypeScale.bodySmall)
             .help("Show what the agent's latest turn changed, or everything on this branch")
         }
     }
@@ -235,7 +229,7 @@ struct ReviewView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
-                        .background(RoundedRectangle(cornerRadius: 5)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
                             .fill(currentFile == file.path ? Color.primary.opacity(0.09) : .clear))
                     }
                     .buttonStyle(.pressable)
@@ -312,6 +306,8 @@ struct ReviewView: View {
         diff = next
         layout = DiffLayout(lines: next.lines)
         if currentFile == nil { currentFile = next.files.first?.path }
+        // A file asked for before its lines were here.
+        revealRequestedFile()
     }
 }
 

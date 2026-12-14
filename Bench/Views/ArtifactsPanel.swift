@@ -7,33 +7,83 @@ enum InspectorMode: String {
     case changes, files, artifacts
 }
 
-/// The switch at the top of the right sidebar. A folder without git has
-/// no changes, so it only gets Files and Artifacts.
+/// The switch at the top of the right sidebar: plain text tabs with the
+/// open one underlined, like the tabs over the main view. A folder without
+/// git has no changes, so it only gets Files and Artifacts.
 struct InspectorModePicker: View {
     @Binding var mode: InspectorMode
     var artifactCount: Int
     var hasChanges = true
+    /// Files with uncommitted changes, shown beside Changes.
+    var changeCount = 0
     @Environment(\.inspectorPickerFit) private var fit
 
     var body: some View {
-        Picker("Show", selection: $mode) {
-            if hasChanges { label("Changes", symbol: "plusminus", count: 0).tag(InspectorMode.changes) }
-            label("Files", symbol: "folder", count: 0).tag(InspectorMode.files)
-            label("Artifacts", symbol: "doc.richtext", count: artifactCount).tag(InspectorMode.artifacts)
+        HStack(spacing: 0) {
+            if hasChanges { tab(.changes, "Changes", symbol: "plusminus", count: changeCount) }
+            tab(.files, "Files", symbol: "folder", count: 0)
+            tab(.artifacts, "Artifacts", symbol: "doc.richtext", count: artifactCount)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
+        // Only sideways: the tabs fill the band's row top to bottom, so the
+        // underline sits on the line under the band, as it does under the
+        // main view's tabs.
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show")
     }
 
-    @ViewBuilder private func label(_ title: String, symbol: String, count: Int) -> some View {
-        switch fit {
-        case .full: Text(count > 0 ? "\(title) \(count)" : title)
-        case .noCounts: Text(title)
-        case .icons: Image(systemName: symbol).accessibilityLabel(title).help(title)
-        }
+    private func tab(_ value: InspectorMode, _ title: String, symbol: String, count: Int) -> some View {
+        InspectorTab(title: title, symbol: symbol, count: fit == .full ? count : 0,
+                     iconOnly: fit == .icons, isSelected: mode == value) { mode = value }
     }
+}
+
+/// One of the right sidebar's tabs: its name (or icon when the panel is
+/// narrow), an optional count, and the accent line under the open one.
+private struct InspectorTab: View {
+    let title: String
+    let symbol: String
+    let count: Int
+    let iconOnly: Bool
+    let isSelected: Bool
+    let select: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 4) {
+                if iconOnly {
+                    Image(systemName: symbol)
+                        .font(.ui(size: Theme.TypeScale.bodySmall))
+                } else {
+                    SteadyWeightText(text: title, size: Theme.TypeScale.bodySmall, weight: isSelected ? .semibold : .regular)
+                }
+                if count > 0 {
+                    Text(verbatim: "\(count)")
+                        .font(.ui(size: Theme.TypeScale.meta))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .rolls(with: count)
+                }
+            }
+            .foregroundStyle(isSelected ? Color.primary : isHovering ? Color.primary.opacity(0.85) : Color.secondary)
+            .padding(.horizontal, InspectorTab.sidePadding)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { TabUnderline(isOpen: isSelected) }
+        .onHover { isHovering = $0 }
+        .animation(Theme.Motion.hover, value: isHovering)
+        .help(title)
+        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// Room at each end of a tab. With the band's inset, the first tab's
+    /// text starts on the same 12pt edge as the panel's content.
+    static let sidePadding: CGFloat = 8
 }
 
 /// How much the right panel's switch shows, from most to least room.
@@ -59,7 +109,8 @@ struct InspectorBand<Picker: View>: View {
                 row(.icons)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 12 - InspectorTab.sidePadding)
+        .padding(.trailing, 8)
     }
 
     private func row(_ fit: InspectorPickerFit) -> some View {
@@ -179,7 +230,7 @@ private struct ServerRow: View {
                     .font(.ui(size: 12, weight: .semibold))
                     .foregroundStyle(Theme.Status.done)
                     .frame(width: 28, height: 28)
-                    .background(Theme.Status.done.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Theme.Status.done.opacity(0.15), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: "localhost:\(server.port.port)")
                         .font(.ui(size: Theme.TypeScale.ui, weight: .semibold, design: .monospaced))
@@ -240,12 +291,10 @@ private struct ServerRow: View {
 
     private func openInTab() { store.openPreview(url, in: projectID) }
 
-    private func openInBrowser() { NSWorkspace.shared.open(url) }
+    private func openInBrowser() { WebLinks.openInBrowser(url) }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        Toasts.shared.show("Link Copied", symbol: "link")
+        Toasts.shared.copy(url.absoluteString, saying: "Link copied", symbol: "link")
     }
 }
 
@@ -282,7 +331,7 @@ private struct ArtifactRow: View {
                     .font(.ui(size: 12, weight: .semibold))
                     .foregroundStyle(palette.accent)
                     .frame(width: 28, height: 28)
-                    .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(palette.accent.opacity(0.15), in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(link.title)
                         .font(.ui(size: Theme.TypeScale.ui, weight: .semibold))
@@ -383,12 +432,10 @@ private struct ArtifactRow: View {
     }
 
     private func openInBrowser() {
-        if let url = URL(string: link.url) { NSWorkspace.shared.open(url) }
+        if let url = URL(string: link.url) { WebLinks.openInBrowser(url) }
     }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(link.url, forType: .string)
-        Toasts.shared.show("Link Copied", symbol: "link")
+        Toasts.shared.copy(link.url, saying: "Link copied", symbol: "link")
     }
 }

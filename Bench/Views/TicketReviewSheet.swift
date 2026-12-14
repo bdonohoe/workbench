@@ -18,11 +18,14 @@ struct TicketReviewSheet: View {
                 VStack(spacing: 10) {
                     ForEach(model.tickets) { ticket in
                         TicketCard(ticket: binding(for: ticket.id), model: model)
+                            .transition(.opacity)
                     }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .frame(height: min(max(listHeight, 1), 540))
+            .frame(height: min(listHeight > 0 ? listHeight : CGFloat(model.tickets.count) * 150, 540))
+            // A ticket taken off makes room, and the sheet follows.
+            .animation(Theme.Motion.state, value: model.tickets.map(\.id))
             .disabled(model.step == .starting)
 
             if let error = model.error {
@@ -30,29 +33,40 @@ struct TicketReviewSheet: View {
                     .font(.ui(size: 12))
                     .foregroundStyle(Theme.Status.failed)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
 
             HStack {
                 Spacer()
                 // Back to the list, ticks intact.
                 Button("Cancel") { model.chooseAgain() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.step == .starting)
                 Button(action: start) {
-                    if model.step == .starting {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Text(model.tickets.count == 1 ? "Start 1 Agent" : "Start \(model.tickets.count) Agents")
+                    // As on the Brain Dump sheet: the label rolls over to the work.
+                    // One label whose words change, not two swapped: the button's
+                    // plate is drawn around each view in its label.
+                    HStack(spacing: 6) {
+                        if model.step == .starting {
+                            ProgressView().controlSize(.small)
+                                .transition(.opacity.combined(with: .scale(scale: 0.5)))
+                        }
+                        Text(model.step == .starting
+                             ? (model.tickets.count == 1 ? "Starting agent…" : "Starting agents…")
+                             : (model.tickets.count == 1 ? "Start 1 Agent" : "Start \(model.tickets.count) Agents"))
+                            .contentTransition(.opacity)
                     }
                 }
+                .animation(Theme.Motion.state, value: model.step == .starting)
                 .buttonStyle(.prominent)
                 // ⌘↩, not Return: Return in a field mustn't start agents.
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.step == .starting || !model.canStart)
             }
         }
-        .padding(20)
-        .frame(width: 620)
+        .animation(Theme.Motion.state, value: model.error)
+        .sheetFrame(.wide)
         .interactiveDismissDisabled(model.step == .starting)
     }
 
@@ -69,7 +83,15 @@ struct TicketReviewSheet: View {
     }
 
     private func start() {
-        Task { _ = await model.start(store: store, terminals: terminals) }
+        Task {
+            let count = model.tickets.count
+            let projectNames = model.tickets.compactMap { ticket in
+                model.projects.first { $0.id == ticket.projectID }?.name
+            }
+            if await model.start(store: store, terminals: terminals) {
+                Toasts.shared.startedAgents(count: count, in: projectNames)
+            }
+        }
     }
 }
 
@@ -144,8 +166,8 @@ private struct TicketCard: View {
             .contentShape(Rectangle())
             .onTapGesture { focus = .more }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             .strokeBorder(needsProject ? ActivityBackground.waiting.opacity(0.5)
                           : focus != nil ? Color.primary.opacity(0.4) : Color.primary.opacity(0.12),
                           lineWidth: focus != nil ? 1.5 : 1))

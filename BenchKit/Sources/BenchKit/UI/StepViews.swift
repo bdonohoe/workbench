@@ -276,19 +276,37 @@ enum StepRunLayout {
     }
 }
 
-/// A step that joins a run already on screen fades in rather than
-/// popping. Steps in a run that's merely scrolling into view don't: only
-/// the one under way when it first appears counts as new.
+/// A step that joins a run already on screen grows in and fades, rather
+/// than popping: its line opens out over a moment, so the chat above it
+/// rises smoothly and doesn't step up a line at a time. Steps in a run
+/// that's merely scrolling into view don't: only the one under way when it
+/// first appears counts as new. With motion off, it only fades.
 private struct FadesInWhenNew: ViewModifier {
     @State private var shown: Bool
+    @State private var grown: Bool
+    /// All there, so nothing needs cutting off any more.
+    @State private var settled: Bool
+    @Environment(\.motionLevel) private var motionLevel
 
-    init(isNew: Bool) { _shown = State(initialValue: !isNew) }
+    init(isNew: Bool) {
+        _shown = State(initialValue: !isNew)
+        _grown = State(initialValue: !isNew)
+        _settled = State(initialValue: !isNew)
+    }
 
     func body(content: Content) -> some View {
         content
+            .grownIn(grown ? 1 : 0, clips: !settled)
             .opacity(shown ? 1 : 0)
             .onAppear {
-                if !shown { withAnimation(.easeOut(duration: 0.15)) { shown = true } }
+                guard !shown else { return }
+                if motionLevel == .still {
+                    grown = true
+                    settled = true
+                } else {
+                    withAnimation(.snappy(duration: 0.2)) { grown = true } completion: { settled = true }
+                }
+                withAnimation(.easeOut(duration: 0.15)) { shown = true }
             }
     }
 }
@@ -349,6 +367,7 @@ private struct StepThread: View {
 /// after a few.
 private struct QuietRows: View {
     @Environment(\.stepFonts) private var fonts
+    @Environment(\.companionPalette) private var palette
     let steps: [TranscriptMessage]
     let results: [String: TranscriptMessage]
     let liveID: String?
@@ -367,7 +386,7 @@ private struct QuietRows: View {
                 }
                 .buttonStyle(.pressable)
                 .font(fonts.text)
-                .foregroundStyle(StepColors.link)
+                .foregroundStyle(palette.accent)
                 .padding(.vertical, 3)
             }
             ForEach(shown) { step in
@@ -421,7 +440,7 @@ private struct TimelineRow: View {
                     Button(target) { openFile(path) }
                         .buttonStyle(.pressable)
                         .font(fonts.monoSmall)
-                        .foregroundStyle(StepColors.link)
+                        .foregroundStyle(palette.code)
                         .help("Open \(path)")
                 } else {
                     Text(target)
@@ -621,7 +640,7 @@ private struct EditRow: View {
                     Button(name) { openFile(path) }
                         .buttonStyle(.pressable)
                         .font(fonts.mono)
-                        .foregroundStyle(StepColors.link)
+                        .foregroundStyle(palette.code)
                         .help("Open \(path)")
                 } else {
                     Text(name).font(fonts.mono).foregroundStyle(palette.ink)
@@ -658,18 +677,18 @@ private struct EditRow: View {
             }
             .accessibilityLabel("\(isNewFile ? "Wrote" : "Edited") \(name), \(added) added, \(removed) removed")
             .accessibilityValue(hasLines ? (isOpen ? "Showing its lines" : "Lines hidden") : "")
-            if isOpen, hasLines {
+            // Folded away a frame at a time, so when the next step arrives
+            // the chat settles with it. An animation on this row alone
+            // moved only the row: everything around it jumped.
+            Fold(isOpen: isOpen && hasLines) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(edits) { EditLines(step: $0) }
                 }
                 .padding(.leading, 22)
                 .padding(.top, 2)
                 .padding(.bottom, 5)
-                .transition(.opacity)
             }
         }
-        // Folding as the next step arrives is a change of its own.
-        .animation(.snappy(duration: 0.2), value: isNewest)
     }
 }
 
@@ -704,7 +723,7 @@ private struct EditLines: View {
                         }
                         .buttonStyle(.pressable)
                         .font(fonts.monoSmall)
-                        .foregroundStyle(StepColors.link)
+                        .foregroundStyle(palette.accent)
                         .padding(.horizontal, 10)
                         .padding(.top, 3)
                     } else {
@@ -906,7 +925,7 @@ private struct CommandRow: View {
                                     .rotationEffect(.degrees(showsAll ? 90 : 0))
                                 Text(showsAll ? "Show less" : "Show all \(output.count) lines")
                             }
-                            .foregroundStyle(StepColors.link)
+                            .foregroundStyle(palette.accent)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.pressable)
@@ -1032,10 +1051,12 @@ private struct ArtifactCard: View {
                     .font(fonts.caption)
                     .foregroundStyle(palette.inkMuted)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
             }
             Spacer(minLength: 8)
             if let link, let url = URL(string: link.url) {
                 Button("Open") { openURL(url) }
+                    .transition(.opacity)
                     .font(fonts.caption.weight(.semibold))
                     .buttonStyle(.pressable)
                     .foregroundStyle(palette.ink)
@@ -1051,6 +1072,8 @@ private struct ArtifactCard: View {
         .padding(.vertical, 9)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.hairline))
+        // "Publishing…" fades into "Published" and its Open button.
+        .animation(.easeOut(duration: 0.15), value: status)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(status)")
     }
@@ -1059,6 +1082,7 @@ private struct ArtifactCard: View {
         #if os(macOS)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        ClipboardFeedback.copied("Link copied", symbol: "link")
         #else
         UIPasteboard.general.string = text
         #endif
@@ -1082,8 +1106,11 @@ private struct PlanCard: View {
 
     /// In the colors meant for small text: the palette's amber and green
     /// are for fills, and too light to read at this size.
-    private var status: (text: String, color: Color) {
-        guard let result else { return ("Waiting for you", palette.waitingInk) }
+    /// Nil while it waits for an answer: the question card below already
+    /// says so, and saying it here too made the plan read as a second
+    /// thing to deal with.
+    private var status: (text: String, color: Color)? {
+        guard let result else { return nil }
         if result.isError == true || result.wasDeclined { return ("Not approved", palette.inkMuted) }
         return ("Approved", StepColors.added)
     }
@@ -1100,10 +1127,14 @@ private struct PlanCard: View {
                     .font(fonts.text.weight(.semibold))
                     .foregroundStyle(palette.ink)
                 Spacer(minLength: 8)
-                Text(status.text)
-                    .font(fonts.caption.weight(.medium))
-                    .foregroundStyle(status.color)
+                if let status {
+                    Text(status.text)
+                        .font(fonts.caption.weight(.medium))
+                        .foregroundStyle(status.color)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.15), value: status?.text)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
             .overlay(alignment: .bottom) { Rectangle().fill(palette.hairline).frame(height: 1) }
@@ -1131,7 +1162,7 @@ private struct PlanCard: View {
                 }
                 .buttonStyle(.pressable)
                 .font(fonts.text.weight(.medium))
-                .foregroundStyle(StepColors.link)
+                .foregroundStyle(palette.accent)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
                 .padding(.top, 2)
@@ -1140,6 +1171,6 @@ private struct PlanCard: View {
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.hairline))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Plan, \(status.text)")
+        .accessibilityLabel("Plan, \(status?.text ?? "waiting for your answer")")
     }
 }

@@ -16,6 +16,8 @@ struct NewAgentSheet: View {
     @State private var branchEdited = false
     @State private var base = ""
     @State private var branches: [String] = []
+    /// Branch names already in the repo, so a suggested name skips them.
+    @State private var taken: Set<String> = []
     @State private var isCreating = false
     @State private var error: String?
     /// Setup for the new worktree, saved on the project for next time.
@@ -45,11 +47,14 @@ struct NewAgentSheet: View {
     @Environment(ProjectIcons.self) private var icons
 
     /// The words and pictures are only passed in to draw the sheet filled in.
-    init(parent: Project, prompt: String = "", attachments: [RemoteAttachment] = []) {
+    /// An `issue` opens the sheet already started from it, as picking it
+    /// from the list here would.
+    init(parent: Project, prompt: String = "", attachments: [RemoteAttachment] = [], issue: GitHubIssue? = nil) {
         self.parent = parent
-        _prompt = State(initialValue: prompt)
-        _branch = State(initialValue: prompt.isEmpty ? "" : Worktrees.suggestBranch(from: prompt))
+        _prompt = State(initialValue: issue?.prompt ?? prompt)
+        _branch = State(initialValue: issue?.branch ?? (prompt.isEmpty ? "" : Worktrees.suggestBranch(from: prompt)))
         _attachments = State(initialValue: attachments)
+        _issue = State(initialValue: issue)
     }
 
     private var agentName: String { Agents.provider(agent)?.name ?? Agents.standard.name }
@@ -75,6 +80,7 @@ struct NewAgentSheet: View {
                         .foregroundStyle(ActivityBackground.waiting)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 2)
+                        .transition(.opacity)
                 }
             }
 
@@ -83,6 +89,7 @@ struct NewAgentSheet: View {
                     .font(.ui(size: 12))
                     .foregroundStyle(Theme.Status.failed)
                     .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
 
             HStack(spacing: 8) {
@@ -97,34 +104,34 @@ struct NewAgentSheet: View {
                     .help("The folder the agent works in")
                 Spacer(minLength: 12)
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
-                // The button you pressed says what it's doing: its label
-                // rolls over to the work in progress, and it grows to fit.
+                // The button you pressed says what it's doing: it stays put,
+                // turns off, and its label rolls over to the work in progress,
+                // growing to fit. One label, not two swapped in and out: the
+                // button's plate is drawn around each view in its label, so
+                // two crossfading labels would draw two buttons.
                 Button(action: create) {
-                    if isCreating {
-                        HStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        if isCreating {
                             LayerMotion(kind: .arc(NSColor(Theme.onAccent), lineWidth: 1.6))
                                 .frame(width: 10, height: 10)
-                            Text("Creating worktree…")
+                                .transition(.opacity.combined(with: .scale(scale: 0.5)))
                         }
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)),
-                                                removal: .opacity.combined(with: .offset(y: -5))))
-                    } else {
-                        Text("Start Agent")
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 5)),
-                                                    removal: .opacity.combined(with: .offset(y: -5))))
+                        Text(isCreating ? "Creating worktree…" : "Start Agent")
+                            .contentTransition(.opacity)
                     }
                 }
                 .buttonStyle(.prominent)
                 .keyboardShortcut(.return, modifiers: .command)
-                // Not dimmed while it works, so the label stays readable.
-                .allowsHitTesting(!isCreating)
-                .disabled(!isCreating && branch.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(isCreating || branch.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .animation(Theme.Motion.state, value: isCreating)
         }
-        .padding(20)
-        .frame(width: 500)
+        // A problem or a warning makes room for itself and fades in.
+        .animation(Theme.Motion.state, value: error)
+        .animation(Theme.Motion.state, value: ticket.map { !LinearTask.branchKeepsLink(branch, to: $0) } ?? false)
+        .sheetFrame(.regular)
         // Over everything, so a picture dropped on the prompt is attached
         // and its path isn't typed in.
         .overlay {
@@ -132,10 +139,9 @@ struct NewAgentSheet: View {
                 attachments += RemoteAttachment.pasted(from: pasteboard, numberedFrom: attachments.count + 1)
             }
         }
-        .terminalSheet()
         .onChange(of: prompt) { _, text in
             // An issue names the branch itself, whatever is typed after.
-            if !branchEdited, issue == nil, ticket == nil { branch = text.isEmpty ? "" : Worktrees.suggestBranch(from: text) }
+            if !branchEdited, issue == nil, ticket == nil { branch = suggestedBranch(from: text) }
         }
         .onAppear(perform: watchForPaste)
         .onDisappear(perform: stopWatchingForPaste)
@@ -158,6 +164,8 @@ struct NewAgentSheet: View {
             setupCommand = parent.setupCommand ?? ""
             let git = GitClient(root: parent.url)
             branches = await git.branches()
+            taken = await Worktrees.takenBranches(repo: parent.url)
+            if !branchEdited, ticket == nil, !branch.isEmpty { branch = BranchNames.unused(branch, taken: taken) }
             base = await AgentLauncher.preferredBase(repo: parent.url) ?? ""
             if !base.isEmpty, !branches.contains(base) { branches.insert(base, at: 0) }
         }
@@ -371,7 +379,7 @@ struct NewAgentSheet: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Setup")
             .accessibilityValue(showsSetup ? "Expanded" : setupSummary)
-            if showsSetup {
+            Fold(isOpen: showsSetup) {
                 VStack(alignment: .leading, spacing: 0) {
                     row("Copy files", symbol: nil, height: 28) {
                         TextField("Copy files", text: $setupFiles, prompt: Text(".env, .env.local").foregroundStyle(.tertiary))
@@ -395,7 +403,6 @@ struct NewAgentSheet: View {
                         .padding(.top, 4)
                         .padding(.bottom, 12)
                 }
-                .transition(.opacity)
             }
         }
         .background(Color.primary.opacity(0.04), in: shape)
@@ -542,7 +549,7 @@ struct NewAgentSheet: View {
         let own = ownWords
         issue = picked
         prompt = own.isEmpty ? picked.prompt : picked.prompt + "\n\n" + own
-        if !branchEdited { branch = picked.branch }
+        if !branchEdited { branch = BranchNames.unused(picked.branch, taken: taken) }
         showsIssues = false
         promptFocused = true
     }
@@ -563,14 +570,20 @@ struct NewAgentSheet: View {
         let own = ownWords
         ticket = nil
         prompt = own
-        if !branchEdited { branch = own.isEmpty ? "" : Worktrees.suggestBranch(from: own) }
+        if !branchEdited { branch = suggestedBranch(from: own) }
     }
 
     private func clearIssue() {
         let own = ownWords
         issue = nil
         prompt = own
-        if !branchEdited { branch = own.isEmpty ? "" : Worktrees.suggestBranch(from: own) }
+        if !branchEdited { branch = suggestedBranch(from: own) }
+    }
+
+    /// A branch named from the prompt that isn't taken yet, with -2, -3, …
+    /// added if it would be.
+    private func suggestedBranch(from text: String) -> String {
+        text.isEmpty ? "" : BranchNames.unused(Worktrees.suggestBranch(from: text), taken: taken)
     }
 
     private var fileList: [String] {
@@ -594,14 +607,19 @@ struct NewAgentSheet: View {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = base.isEmpty ? nil : base
         let fromIssue = issue != nil
+        let issue = issue
         let ticket = ticket
         let pictures = attachments.map(\.data)
+        // A suggested name is checked again, in case a branch or folder
+        // turned up since. One you typed, or Linear's, is used as is.
+        let suggested = !branchEdited && ticket == nil
         // Command-Return still reaches the button while it works.
         guard !isCreating else { return }
         isCreating = true
         error = nil
         Task {
             do {
+                let branch = suggested ? await Worktrees.unusedBranch(branch, repo: parent.url) : branch
                 if let ticket {
                     // The ticket is read again in full, with its comments
                     // and pictures, and saved for the agent.
@@ -610,8 +628,10 @@ struct NewAgentSheet: View {
                                                 command: command, select: true, savesSetup: true, store: store, terminals: terminals,
                                                 agent: agent, pictures: pictures)
                 } else {
-                    try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt, files: files,
-                                                  command: command, store: store, terminals: terminals, agent: agent, pictures: pictures)
+                    let id = try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt, files: files,
+                                                           command: command, store: store, terminals: terminals, agent: agent, pictures: pictures)
+                    // So the repo's GitHub page knows an agent has it.
+                    if let issue { store.setGitHub(GitHubLink(kind: .issue, number: issue.number, url: issue.url, title: issue.title), for: id) }
                 }
                 Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_issue": fromIssue,
                                                   "from_linear": ticket != nil, "pictures": pictures.count])
@@ -631,7 +651,7 @@ private struct PictureThumbnail: View {
     let remove: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
         Group {
             if let thumbnail = attachment.thumbnail {
                 Image(nsImage: thumbnail)

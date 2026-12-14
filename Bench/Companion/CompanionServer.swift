@@ -21,7 +21,12 @@ final class CompanionServer {
     nonisolated static let port: UInt16 = testPort ?? 48800
 
     private(set) var isRunning = false
-    private(set) var connectedDevices: [String] = []
+    private(set) var connectedDevices: [String] = [] {
+        // Background work keeps a livelier pace while a device shows this Mac.
+        didSet { Attention.shared.setRemoteWatching(!connectedDevices.isEmpty) }
+    }
+    /// The key fingerprints of devices connected by their own keys.
+    private(set) var connectedPairedDevices: Set<String> = []
     private(set) var lastError: String?
     /// Where the home network listener ended up, once it's ready.
     private(set) var localPort: UInt16?
@@ -40,21 +45,21 @@ final class CompanionServer {
     @ObservationIgnored private var isStarted = false
     /// Bad hellos on the home network listener, by address, against
     /// `throttledToken`. A new code starts the count over.
-    @ObservationIgnored private var throttle = HelloThrottle()
+    @ObservationIgnored var throttle = HelloThrottle()
     @ObservationIgnored private var throttledToken: String?
     /// The code before this one. A phone still using it isn't guessing.
     @ObservationIgnored private var previousToken: String?
-    @ObservationIgnored private var clients: [ObjectIdentifier: Client] = [:]
+    @ObservationIgnored var clients: [ObjectIdentifier: Client] = [:]
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var lastSnapshot: ProjectsSnapshot?
+    @ObservationIgnored var lastSnapshot: ProjectsSnapshot?
     /// What connected devices were last sent, at most a second old, or
     /// nil while nothing is connected.
     var latestSnapshot: ProjectsSnapshot? { lastSnapshot }
     @ObservationIgnored private var lastIcons: [UUID: Data] = [:]
-    @ObservationIgnored private let snapshots: CompanionSnapshots
-    @ObservationIgnored private let token: () -> String
+    @ObservationIgnored let snapshots: CompanionSnapshots
+    @ObservationIgnored let token: () -> String
     // Results are kept, and only go to clients that asked for them.
-    @ObservationIgnored private let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true))
+    @ObservationIgnored let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true))
     @ObservationIgnored private var lastTheme: TerminalColors?
     @ObservationIgnored private var lastPlanUsage: PlanUsage?
     @ObservationIgnored private var lastChanges: [UUID: ChangesSnapshot] = [:]
@@ -70,13 +75,33 @@ final class CompanionServer {
     /// Counts of what went through the relay, for the daily usage total.
     @ObservationIgnored var onRelayUsage: ((RelayUsage) -> Void)?
     @ObservationIgnored var onNotificationPrefs: ((_ token: String, _ muted: [CompanionNotificationKind]) -> Void)?
+    /// Called each time a phone says hello with the right pairing code.
+    @ObservationIgnored var onPhoneConnected: (() -> Void)?
     /// The usage and summary last sent, and when usage was last re-read.
     @ObservationIgnored private var lastUsage: CompanionUsage?
     @ObservationIgnored private var usageRefreshed = Date.distantPast
     /// Tabs whose side question changed and will be sent shortly.
     @ObservationIgnored private var pendingSideQuestions: Set<UUID> = []
 
-    private final class Client {
+    // The new app's side of things (CompanionServer+Sync.swift).
+    /// Devices paired by their own keys, and the codes to pair more.
+    let devices: DeviceRegistry
+    let offers = PairingOffers()
+    @ObservationIgnored let ledger: CommandLedger
+    /// The Mac's signing key for the device handshake, loaded the first
+    /// time a device says hello.
+    @ObservationIgnored lazy var deviceKey = MacDeviceKey.loadOrMake()
+    /// The numbered history of the project list, for sync clients.
+    @ObservationIgnored var journal = HostJournal()
+    /// Watches on the transcript files sync clients are reading, so new
+    /// messages go out as they're written instead of on the next tick.
+    @ObservationIgnored var transcriptWatches: [UUID: TranscriptFileWatch] = [:]
+    /// When artifacts and the day were last read for sync clients.
+    @ObservationIgnored var extrasRead = Date.distantPast
+    /// Called when a device pairs, with its name, so the Mac can say so.
+    @ObservationIgnored var onDeviceAdded: ((String) -> Void)?
+
+    final class Client {
         /// The socket, for a client that connected straight to this Mac.
         let connection: NWConnection?
         /// The sealed connection, for one that came through the relay.
@@ -101,6 +126,19 @@ final class CompanionServer {
         /// fresh; one that goes quiet for a minute has gone away.
         var lastHeard = Date.now
         var keepsAlive: Bool { features.contains(CompanionFeature.keepalive) }
+        /// The sealed channel, once a device has finished its handshake.
+        /// Everything after that goes through it both ways.
+        var channel: SealedChannel?
+        /// The handshake in progress.
+        var handshake: DeviceHandshake.Mac?
+        /// The device's key fingerprint, for a device paired by its key.
+        var pairedDevice: String?
+        /// Projects whose artifacts it watches, and what it was last sent.
+        var artifacts: [UUID: [ArtifactLink]] = [:]
+        /// The day it watches, and what it was last sent.
+        var day: Int?
+        var lastDay: CompanionDay?
+        var syncs: Bool { features.contains(CompanionFeature.sync) }
         /// Transcript frames in flight, in order. Making previews of a
         /// frame's pictures takes a moment, and a frame with none mustn't
         /// overtake one with some.
@@ -174,7 +212,7 @@ final class CompanionServer {
                            CompanionFeature.branchControls, CompanionFeature.agentLifecycle, CompanionFeature.shortcuts, CompanionFeature.dashboard,
                            CompanionFeature.codeReview, CompanionFeature.keepalive, CompanionFeature.offlineQueue,
                            CompanionFeature.localNetwork, CompanionFeature.sideQuestions, CompanionFeature.editFiles, CompanionFeature.addProject,
-                           CompanionFeature.relay]
+                           CompanionFeature.relay, CompanionFeature.sync]
 
     /// The port this server listens on: the app's, unless a test picks
     /// a free one of its own.
@@ -182,13 +220,18 @@ final class CompanionServer {
 
     /// `identity` turns on the home network listener; `advertises` puts it
     /// on Bonjour, which tests leave off.
+    let support: URL
+
     init(snapshots: CompanionSnapshots, token: @escaping () -> String, port: UInt16 = CompanionServer.port,
-         identity: LocalIdentity? = nil, advertises: Bool = true) {
+         identity: LocalIdentity? = nil, advertises: Bool = true, support: URL = BenchPaths.support) {
+        devices = DeviceRegistry(support: support)
+        ledger = CommandLedger(support: support)
         self.snapshots = snapshots
         self.token = token
         self.listeningPort = port
         self.identity = identity
         self.advertises = advertises
+        self.support = support
     }
 
     private static func webSocketOptions() -> NWProtocolWebSocket.Options {
@@ -219,6 +262,9 @@ final class CompanionServer {
     func start() {
         isStarted = true
         noteToken()
+        #if DEBUG
+        writeTestEnrollment()
+        #endif
         if identity != nil {
             wantsLocal = true
             startLocal()
@@ -422,7 +468,7 @@ final class CompanionServer {
     /// True when a device is connected through the relay right now.
     var hasRelayClients: Bool { clients.values.contains { $0.relay != nil } }
 
-    private func remove(_ client: Client) {
+    func remove(_ client: Client) {
         guard clients.removeValue(forKey: ObjectIdentifier(client)) != nil else { return }
         client.close()
         for monitor in client.watchingFiles.values { monitor.release() }
@@ -431,9 +477,12 @@ final class CompanionServer {
         sentRevisions[ObjectIdentifier(client)] = nil
         updateDevices()
         transcripts.forget(except: watchedTabs)
+        dropUnwatchedTranscriptWatches()
     }
 
-    private func updateDevices() {
+    func updateDevices() {
+        let paired = Set(clients.values.compactMap(\.pairedDevice))
+        if paired != connectedPairedDevices { connectedPairedDevices = paired }
         connectedDevices = clients.values.compactMap(\.device).sorted()
         if connectedDevices.isEmpty { stopTimer() } else { startTimer() }
     }
@@ -462,15 +511,34 @@ final class CompanionServer {
 
     private func handle(_ data: Data, from client: Client) {
         client.lastHeard = .now
+        var data = data
+        if client.channel != nil {
+            // A frame that doesn't open was tampered with, replayed or
+            // dropped: the connection is no use after that.
+            guard let plain = try? client.channel!.open(data) else {
+                remove(client)
+                return
+            }
+            data = plain
+        }
         guard let message = try? CompanionCoding.decoder.decode(ClientMessage.self, from: data) else {
             send(.error("Couldn't read that message."), to: client)
             return
         }
-        // Nothing but hello before the pairing code has been checked. The
-        // cases below check too, but this way a new message can't forget.
+        // Nothing but hello (or the device handshake) before the pairing
+        // has been checked. The cases below check too, but this way a new
+        // message can't forget.
         if !client.isAuthorized {
+            if case .device(let device) = message {
+                handleDevice(device, from: client)
+                return
+            }
             guard case .hello = message else { return }
         }
+        handle(message, from: client)
+    }
+
+    func handle(_ message: ClientMessage, from client: Client) {
         switch message {
         case .hello(let token, let device):
             if client.isLocal { noteToken() }
@@ -479,10 +547,10 @@ final class CompanionServer {
                 remove(client)
                 return
             }
-            guard token == self.token() else {
+            guard constantTimeEquals(token, self.token()) else {
                 // The code from before is a phone that hasn't scanned the
                 // new one yet, not a guess.
-                if client.isLocal, token != previousToken { throttle.failed(from: client.address, at: .now) }
+                if client.isLocal, !constantTimeEquals(token, previousToken ?? "") { throttle.failed(from: client.address, at: .now) }
                 send(.error(PairingInfo.rejectedMessage), to: client)
                 // Give the error time to go out before closing.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak client] in
@@ -492,19 +560,12 @@ final class CompanionServer {
             }
             client.device = device.isEmpty ? "iPhone" : device
             updateDevices()
-            if !UserDefaults.standard.bool(forKey: "analyticsPhonePaired") {
-                UserDefaults.standard.set(true, forKey: "analyticsPhonePaired")
-                Analytics.capture(.iphonePaired)
-            }
-            send(.welcome(macName: Host.current().localizedName ?? "Mac", protocolVersion: companionProtocolVersion,
-                          features: Self.offered,
-                          appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String), to: client)
-            let icons = snapshots.iconData()
-            lastIcons = icons
-            send(.icons(icons), to: client)
-            let snapshot = snapshots.build()
-            lastSnapshot = snapshot
-            send(.projects(snapshot), to: client)
+            welcome(client)
+        case .device:
+            break  // only before the device is in (see handle(_:from:))
+        case .sync(let sync):
+            guard client.isAuthorized, client.syncs else { return }
+            handleSync(sync, from: client)
         case .ping:
             guard client.isAuthorized else { return }
             send(.pong, to: client)
@@ -936,6 +997,26 @@ final class CompanionServer {
         }
     }
 
+    /// Tells a client that's in about this Mac, and sends what every
+    /// client gets at once: icons, and the project list to one that won't
+    /// subscribe to it.
+    func welcome(_ client: Client) {
+        if !UserDefaults.standard.bool(forKey: "analyticsPhonePaired") {
+            UserDefaults.standard.set(true, forKey: "analyticsPhonePaired")
+            Analytics.capture(.iphonePaired)
+        }
+        send(.welcome(macName: Host.current().localizedName ?? "Mac", protocolVersion: companionProtocolVersion,
+                      features: Self.offered,
+                      appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String), to: client)
+        let icons = snapshots.iconData()
+        lastIcons = icons
+        send(.icons(icons), to: client)
+        let snapshot = snapshots.build()
+        lastSnapshot = snapshot
+        send(.projects(snapshot), to: client)
+        onPhoneConnected?()
+    }
+
     /// Replaces a project's text file for another Mac. Returns why it
     /// couldn't, or nil once it's written.
     nonisolated static func write(_ text: String, toPath path: String, in root: URL) -> String? {
@@ -995,8 +1076,13 @@ final class CompanionServer {
     /// before what the client has, neither an addition at the end.
     /// `hasMore` says whether the conversation goes back further than
     /// the first message sent.
-    private func sendTranscript(sessionID: UUID, messages: [TranscriptMessage], replaces: Bool = false, earlier: Bool = false,
+    func sendTranscript(sessionID: UUID, messages: [TranscriptMessage], replaces: Bool = false, earlier: Bool = false,
                                 hasMore: Bool? = nil, to client: Client) {
+        if client.syncs {
+            sendChat(sessionID: sessionID, messages: messages, kind: replaces ? .reset : earlier ? .earlier : .append,
+                     hasMore: hasMore ?? false, to: client)
+            return
+        }
         var fitted = client.fitted(messages)
         var hasMore = hasMore
         if replaces {
@@ -1068,19 +1154,24 @@ final class CompanionServer {
         clients.values.reduce(into: Set<UUID>()) { $0.formUnion($1.watchingChanges) }
     }
 
-    private var watchedTabs: Set<UUID> {
+    var watchedTabs: Set<UUID> {
         clients.values.reduce(into: Set<UUID>()) { $0.formUnion($1.watching) }
     }
 
     /// The most a frame may be, under the 32 MB the clients accept.
     static let frameBudget = 24 << 20
 
-    private func send(_ message: ServerMessage, to client: Client) {
+    func send(_ message: ServerMessage, to client: Client) {
         guard let data = try? CompanionCoding.encoder.encode(message) else { return }
         send(data: data, to: client)
     }
 
-    private func send(data: Data, to client: Client) {
+    func send(data: Data, to client: Client) {
+        var data = data
+        if client.channel != nil {
+            guard let sealed = try? client.channel!.seal(data) else { return }
+            data = sealed
+        }
         // Binary, so neither end makes a UTF-8 string of a frame that can
         // run to megabytes. Clients have always taken both.
         guard let connection = client.connection else {
@@ -1130,6 +1221,7 @@ final class CompanionServer {
         }
         // In the common modes, so the phone keeps hearing from the Mac
         // through a long scroll or window resize.
+        timer.tolerance = timer.timeInterval * Timer.toleranceShare
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -1141,7 +1233,7 @@ final class CompanionServer {
         lastIcons = [:]
     }
 
-    private func tick() {
+    func tick() {
         guard !connectedDevices.isEmpty else { return }
         // A phone off Wi-Fi or a Mac asleep never says goodbye; its socket
         // just stops. Clients that ping are expected every fifteen
@@ -1154,8 +1246,10 @@ final class CompanionServer {
         let snapshot = snapshots.build()
         if snapshot != lastSnapshot {
             lastSnapshot = snapshot
-            broadcast(.projects(snapshot))
+            for client in clients.values where client.isAuthorized && !client.syncs { send(.projects(snapshot), to: client) }
+            syncTick(snapshot)
         }
+        syncExtrasTick()
         let icons = snapshots.iconData()
         if icons != lastIcons {
             lastIcons = icons

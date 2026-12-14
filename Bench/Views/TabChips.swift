@@ -78,8 +78,9 @@ struct TabChip<Badges: View>: View {
             if let rename {
                 TabChipNameField(rename: rename, isSelected: isSelected)
             } else {
-                Text(title)
-                    .font(.ui(size: Theme.TypeScale.bodySmall, weight: isSelected ? .semibold : .regular))
+                // The title keeps its bold width, so opening a tab never
+                // shifts the tabs after it.
+                SteadyWeightText(text: title, size: Theme.TypeScale.bodySmall, weight: isSelected ? .semibold : .regular)
                     .italic(isPreview)
                     .foregroundStyle(isSelected ? Color.primary : isHovering ? Color.primary.opacity(0.85) : Color.secondary)
                     .lineLimit(1)
@@ -100,7 +101,7 @@ struct TabChip<Badges: View>: View {
                         .font(.ui(size: 8.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 16, height: 16)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
                             .fill(isHovering ? Theme.Fill.hover : Color.clear))
                         .contentShape(Rectangle())
                 }
@@ -119,14 +120,36 @@ struct TabChip<Badges: View>: View {
         // A click anywhere on the tab, not only on its title, selects it.
         .background {
             Button(action: select) { Color.clear.contentShape(Rectangle()) }
-                .buttonStyle(.plain)
+                .buttonStyle(TabPressStyle(isHovering: isHovering && !isSelected && !embedded))
         }
         .overlay(alignment: .bottom) {
-            if !embedded { TabUnderline(isOpen: isSelected) }
+            // Under what shows, not under the room kept for a hidden
+            // close button, which left the line running long on the right.
+            if !embedded {
+                TabUnderline(isOpen: isSelected, trailingInset: canClose && !showsClose ? TabUnderline.inset + 16 : TabUnderline.inset)
+            }
         }
         .onHover { isHovering = $0 }
         .animation(Theme.Motion.hover, value: isHovering)
         .animation(Theme.Motion.hover, value: activity)
+    }
+}
+
+/// The tab's own click target, drawn behind its title: a faint fill under
+/// the pointer on a tab that isn't open, and a stronger one while the
+/// pointer is down, so a tab answers the press and not only the release.
+private struct TabPressStyle: ButtonStyle {
+    let isHovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                    .fill(configuration.isPressed ? Theme.Fill.pressed : isHovering ? Theme.Fill.hover : Color.clear)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 3)
+            }
+            .pressAnimation(configuration.isPressed)
     }
 }
 
@@ -153,12 +176,17 @@ private struct TabStatusWord: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .fixedSize()
+            // "Working" fades into "Needs you" as the tab's width eases.
+            .contentTransition(.opacity)
     }
 }
 
 /// The line under the open tab, along the row's bottom edge.
 struct TabUnderline: View {
+    /// How far the line stops short of each end of the tab.
+    static let inset: CGFloat = 4
     let isOpen: Bool
+    var trailingInset: CGFloat = TabUnderline.inset
 
     var body: some View {
         // Which tab is open changes at once, even while tabs slide to make
@@ -167,7 +195,8 @@ struct TabUnderline: View {
             Rectangle()
                 .fill(Theme.accent)
                 .frame(height: 2)
-                .padding(.horizontal, 4)
+                .padding(.leading, Self.inset)
+                .padding(.trailing, trailingInset)
                 .transition(.identity)
         }
     }
@@ -225,15 +254,19 @@ struct TabRow<Leading: View, Tabs: View, Trailing: View, End: View>: View {
     var body: some View {
         HStack(spacing: 2) {
             leading
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .bottom, spacing: 0) {
-                    tabs
+            // Only as wide as its tabs until they run out of room, so
+            // what follows sits right after the last tab.
+            TabsWidth {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .bottom, spacing: 0) {
+                        tabs
+                    }
+                    // A press on a tab drags the tab, never the window.
+                    .background(WindowHold())
+                    .padding(.horizontal, 6)
                 }
-                // A press on a tab drags the tab, never the window.
-                .background(WindowHold())
-                .padding(.horizontal, 6)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             trailing
             Spacer(minLength: 0)
             HStack(spacing: 4) {
@@ -247,6 +280,20 @@ struct TabRow<Leading: View, Tabs: View, Trailing: View, End: View>: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(Theme.Fill.hairline).frame(height: 1)
         }
+    }
+}
+
+/// A scroll view takes all the width it's offered. This gives it the
+/// width of what's in it, or what's offered when that's less.
+private struct TabsWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        let ideal = scroll.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height))
+        return CGSize(width: min(ideal.width, proposal.width ?? ideal.width), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -335,7 +382,7 @@ struct SplitTabPair<First: View, Second: View>: View {
                     .font(.ui(size: 11, weight: .medium))
                     .foregroundStyle(isOpen ? Color.primary.opacity(0.7) : Color.secondary)
                     .frame(width: 22, height: 20)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
                         .fill(isHovering ? Theme.Fill.pressed : Color.clear))
                     .contentShape(Rectangle())
             }
@@ -349,7 +396,9 @@ struct SplitTabPair<First: View, Second: View>: View {
             second
         }
         .padding(.horizontal, TabChipMetrics.sidePadding - 4)
-        .overlay(alignment: .bottom) { TabUnderline(isOpen: isOpen) }
+        // As far past the second title as it starts before the first
+        // icon: the second tab keeps room for a close button too.
+        .overlay(alignment: .bottom) { TabUnderline(isOpen: isOpen, trailingInset: TabUnderline.inset + 20) }
         .fixedSize()
         .animation(Theme.Motion.hover, value: isHovering)
     }

@@ -311,7 +311,8 @@ final class GhosttyRuntime {
 
         case GHOSTTY_ACTION_PROGRESS_REPORT:
             guard let view else { return false }
-            let active = action.action.progress_report.state != GHOSTTY_PROGRESS_STATE_REMOVE
+            let state = action.action.progress_report.state
+            let active = state == GHOSTTY_PROGRESS_STATE_SET || state == GHOSTTY_PROGRESS_STATE_INDETERMINATE
             view.delegate?.terminal(view, didReportProgress: active)
 
         case GHOSTTY_ACTION_MOUSE_SHAPE:
@@ -337,6 +338,15 @@ final class GhosttyRuntime {
             // Later, not inside libghostty's callback: the first artifact
             // link asks where to open it, and that waits for an answer.
             Task { @MainActor in ArtifactLinks.open(url) }
+
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            // Remembered for the right-click menu.
+            let link = action.action.mouse_over_link
+            var url: URL?
+            if let ptr = link.url, link.len > 0 {
+                url = String(data: Data(bytes: ptr, count: Int(link.len)), encoding: .utf8).flatMap(URL.init(string:))
+            }
+            view?.hoveredLink = url
 
         case GHOSTTY_ACTION_NEW_TAB:
             guard let view else { return false }
@@ -365,7 +375,7 @@ final class GhosttyRuntime {
             return true
 
         case GHOSTTY_ACTION_COLOR_CHANGE, GHOSTTY_ACTION_RENDERER_HEALTH,
-             GHOSTTY_ACTION_SCROLLBAR, GHOSTTY_ACTION_SELECTION_CHANGED, GHOSTTY_ACTION_MOUSE_OVER_LINK,
+             GHOSTTY_ACTION_SCROLLBAR, GHOSTTY_ACTION_SELECTION_CHANGED,
              GHOSTTY_ACTION_COMMAND_FINISHED, GHOSTTY_ACTION_KEY_SEQUENCE,
              GHOSTTY_ACTION_KEY_TABLE, GHOSTTY_ACTION_SECURE_INPUT, GHOSTTY_ACTION_INITIAL_SIZE,
              GHOSTTY_ACTION_SIZE_LIMIT:

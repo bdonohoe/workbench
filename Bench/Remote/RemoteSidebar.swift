@@ -6,6 +6,7 @@ import SwiftUI
 struct DevicePills: View {
     @Environment(RemoteMacs.self) private var macs
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showsAddMac = false
     @State private var forgetting: String?
     /// The Mac whose pill is being dragged to a new place in the row.
@@ -25,7 +26,7 @@ struct DevicePills: View {
                         dragging = mac.host
                         return NSItemProvider(object: mac.host as NSString)
                     }
-                    .onDrop(of: [.text], delegate: MacReorderDelegate(target: mac.host, dragging: $dragging, macs: macs))
+                    .sidebarDrop(MacReorderDelegate(target: mac.host, dragging: $dragging, macs: macs))
                     .contextMenu {
                         Button("Reconnect") { macs.reconnect(host: mac.host) }
                         if macs.macs.count > 1 {
@@ -45,8 +46,7 @@ struct DevicePills: View {
                     Image(systemName: "plus")
                         .font(.ui(size: 10, weight: .semibold))
                         .frame(width: 24, height: 24)
-                        .background(Color.primary.opacity(0.05), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.1)))
+                        .background { pillFace(Circle(), selected: false) }
                         .contentShape(Circle())
                 }
                 .buttonStyle(.pressable)
@@ -54,7 +54,7 @@ struct DevicePills: View {
                 .help("Add a Mac running Workbench")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 1)
+            .padding(.vertical, 3)
         }
         .scrollClipDisabled()
         .onChange(of: store.selectedRemote) { _, selection in
@@ -105,14 +105,50 @@ struct DevicePills: View {
             // Only the colors animate, never where the pills sit.
             .animation(.snappy(duration: 0.2)) { content in
                 content
-                    .foregroundStyle(selected ? Color(nsColor: .windowBackgroundColor) : Color.primary.opacity(0.85))
-                    .background(selected ? Color.primary.opacity(0.85) : Color.primary.opacity(0.05), in: Capsule())
-                    .overlay(Capsule().strokeBorder(selected ? .clear : Color.primary.opacity(0.1)))
+                    .foregroundStyle(selected ? Theme.onAccent : Color.primary.opacity(0.85))
+                    .background { pillFace(Capsule(style: .continuous), selected: selected) }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.pressable)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Shaped like BenchButtonStyle's primary and secondary buttons so the
+    /// Mac pills match the rest of the softened chrome in light and dark.
+    @ViewBuilder
+    private func pillFace<S: InsettableShape>(_ shape: S, selected: Bool) -> some View {
+        let dark = colorScheme == .dark
+        if selected {
+            shape.fill(Theme.accent.gradient)
+                .shadow(color: .black.opacity(dark ? 0.28 : 0.18), radius: 1.5, y: 1)
+                .overlay {
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.45 : 0.22), .white.opacity(0)],
+                                                      startPoint: .top, endPoint: .center), lineWidth: 1)
+                }
+        } else if !dark {
+            ZStack {
+                ZStack {
+                    shape.fill(.black).shadow(color: .black.opacity(0.09), radius: 1.5, y: 1)
+                    shape.fill(.black).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                shape.fill(LinearGradient(colors: [.white.opacity(0.90), .white.opacity(0.70)],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+            }
+        } else {
+            ZStack {
+                ZStack {
+                    shape.fill(.black).shadow(color: .black.opacity(0.16), radius: 0.75, y: 1)
+                    shape.fill(.black).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                shape.fill(LinearGradient(colors: [Color.primary.opacity(0.09), Color.primary.opacity(0.04)],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
+            }
+        }
     }
 
     /// Switches the sidebar to a Mac, and the main area to the project you
@@ -188,18 +224,19 @@ struct RemoteProjectList: View {
                         customGroups(grouped, client: client, snapshot: snapshot)
                     } else {
                         if !current.isEmpty {
-                            VStack(spacing: 2) {
+                            VStack(spacing: 5) {
                                 ForEach(Array(current.enumerated()), id: \.element.title) { index, section in
                                     SectionTitle(title: section.title, symbol: section.title == "Pinned" ? "pin.fill" : nil,
                                                  addsProject: index == 0 && canAdd, isLoading: index == 0 && isConnecting,
                                                  add: { showsAddProject = true }, addHelp: addHelp)
+                                        .padding(.top, index == 0 ? 0 : 6)
                                     rows(section.projects, compact: false, client: client, snapshot: snapshot)
                                 }
                             }
-                            .sidebarTray()
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
                         }
                         if !recent.isEmpty {
-                            // Inset to line up with the tray's titles and icons above.
                             SectionTitle(title: "Recent", hint: snapshot.recentHint, addsProject: current.isEmpty && canAdd,
                                          isLoading: current.isEmpty && isConnecting,
                                          add: { showsAddProject = true }, addHelp: addHelp)
@@ -213,7 +250,7 @@ struct RemoteProjectList: View {
                         if current.isEmpty && recent.isEmpty {
                             SectionTitle(title: "Projects", addsProject: canAdd, isLoading: isConnecting,
                                          add: { showsAddProject = true }, addHelp: addHelp)
-                                .padding(.horizontal, 6)
+                                .padding(.horizontal, 10)
                             Text(snapshot.projects.isEmpty
                                  ? "No projects in Workbench on \(macs.name(for: host))"
                                  : "Projects used on \(macs.name(for: host)) in the last day show up here.")
@@ -274,7 +311,7 @@ struct RemoteProjectList: View {
                               snapshot: ProjectsSnapshot) -> some View {
         let sections = grouped.sections.filter { !$0.projects.isEmpty }
         if !sections.isEmpty {
-            VStack(spacing: 2) {
+            VStack(spacing: 5) {
                 ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     let key = section.group.id.uuidString
                     let folded = RemoteGroupFolds.isFolded(key, in: folds)
@@ -284,14 +321,16 @@ struct RemoteProjectList: View {
                                       add: { showsAddProject = true }, addHelp: addHelp) {
                         folds = RemoteGroupFolds.toggling(key, in: folds)
                     }
+                    .padding(.top, index == 0 ? 0 : 4)
                     Fold(isOpen: !folded) {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 5) {
                             rows(section.projects, compact: false, client: client, snapshot: snapshot, reorders: false)
                         }
                     }
                 }
             }
-            .sidebarTray()
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
         }
         if !grouped.ungrouped.isEmpty {
             let key = RemoteGroupFolds.ungroupedKey(host: host)
@@ -315,7 +354,7 @@ struct RemoteProjectList: View {
         if sections.isEmpty && grouped.ungrouped.isEmpty {
             SectionTitle(title: "Projects", addsProject: canAdd, isLoading: isConnecting,
                          add: { showsAddProject = true }, addHelp: addHelp)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 10)
             Text("No projects in Workbench on \(macs.name(for: host))")
                 .font(.ui(size: 11))
                 .foregroundStyle(.tertiary)
@@ -359,7 +398,7 @@ struct RemoteProjectList: View {
                 dragging = project.id
                 return NSItemProvider(object: project.id.uuidString as NSString)
             }
-            .onDrop(of: [.text], delegate: RemoteReorderDelegate(
+            .sidebarDrop(RemoteReorderDelegate(
                 target: project.id, dragging: $dragging,
                 order: {
                     ordered(client.snapshot?.topLevel ?? [])
@@ -484,6 +523,7 @@ private struct RemoteGroupHeader: View {
                     Text("\(count)")
                         .font(.ui(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(.tertiary)
+                        .rolls(with: count)
                     Spacer(minLength: 4)
                     if collapsed, let busiest {
                         ActivityIndicator(activity: busiest, size: 9)
@@ -512,10 +552,10 @@ private struct RemoteGroupHeader: View {
         }
         .foregroundStyle(.secondary)
         .frame(minHeight: 20)
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
     }
 }
 
@@ -724,6 +764,7 @@ struct RemoteProjectRow: View {
     /// Recent and Inactive: a smaller icon, a lighter name, no status line.
     var compact = false
     @State private var isHovering = false
+    @State private var isPressed = false
     /// What a request sent from here (Clean Up, Discard, a new icon) was,
     /// while it waits on that Mac, so this row shows the problem if it fails.
     @State private var pendingFailure: String?
@@ -735,8 +776,10 @@ struct RemoteProjectRow: View {
     var body: some View {
         let client = macs.client(for: host)
         SidebarRowBody(model: model(client: client), isSelected: isSelected, compact: compact, actions: actions(client: client))
-            .modifier(SidebarRowChrome(activity: project.activity.tabActivity, isSelected: isSelected, isHovering: isHovering))
+            .modifier(SidebarRowChrome(activity: project.activity.tabActivity, isSelected: isSelected,
+                                       isHovering: isHovering, isPressed: isPressed, isCard: !compact))
             .onTapGesture { store.selectedRemote = RemoteSelection(host: host, projectID: project.id) }
+            .onPressing { isPressed = $0 }
             .onHover { isHovering = $0 }
             // The same button and selected traits as this Mac's rows.
             .accessibilityElement(children: .contain)
@@ -747,7 +790,7 @@ struct RemoteProjectRow: View {
             .onChange(of: macs.client(for: host)?.lastProblem) { _, problem in
             guard let failure = pendingFailure, let problem else { return }
             pendingFailure = nil
-            let alert = NSAlert()
+            let alert = BenchAlert()
             alert.messageText = failure
             alert.informativeText = problem
             alert.runModal()
@@ -908,14 +951,14 @@ struct RemoteProjectRow: View {
             guard panel.runModal() == .OK, let url = panel.url else { return }
             let ext = url.pathExtension.lowercased()
             guard ProjectIcons.extensions.contains(ext), let data = try? Data(contentsOf: url) else {
-                let alert = NSAlert()
+                let alert = BenchAlert()
                 alert.messageText = "Workbench can't use that file as an icon"
                 alert.informativeText = "Pick a PNG, JPEG, HEIC, WebP, TIFF, GIF, ICNS, SVG, or PDF."
                 alert.runModal()
                 return
             }
             guard data.count <= 8 << 20 else {
-                let alert = NSAlert()
+                let alert = BenchAlert()
                 alert.messageText = "That image is too big"
                 alert.informativeText = "Pick an image under 8 MB."
                 alert.runModal()
@@ -930,7 +973,7 @@ struct RemoteProjectRow: View {
     /// where nobody may be watching.
     private func confirmRemoveProject(_ client: CompanionClient) {
         DispatchQueue.main.async {
-            let alert = NSAlert()
+            let alert = BenchAlert()
             let place = macs.name(for: host)
             alert.messageText = "Remove \(project.name) from Workbench on \(place)?"
             alert.informativeText = "Its tabs on \(place) close. The folder stays where it is, and you can add it again later."
@@ -951,7 +994,7 @@ struct RemoteProjectRow: View {
     /// Asks with the same warnings as that Mac's own Clean Up and Discard,
     /// then sends the request.
     private func confirmRemove(_ client: CompanionClient, discard: Bool, cleanup: CompanionCleanup?) {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         let name = project.branch ?? project.name
         let place = macs.name(for: host)
         let risk: String = switch cleanup {

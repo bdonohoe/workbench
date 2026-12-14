@@ -36,6 +36,9 @@ import UniformTypeIdentifiers
     var sendQueueNow: (() -> Void)? { get }
     /// Switches Claude Code's permission mode, where that's possible.
     var setPermissionMode: ((PermissionMode) -> Void)? { get }
+    /// An agent's permission profiles, switched through its own picker in
+    /// the terminal, where there's no mode to report.
+    var permissions: ChatPermissions? { get }
     /// The slash commands to suggest while typing. Ones that open in the
     /// terminal are only offered where there's a terminal to show.
     var slashCommands: [SlashCommand] { get }
@@ -63,6 +66,21 @@ import UniformTypeIdentifiers
     func answer(_ answers: [CompanionAnswer])
     func clearProblem()
     func dismissSideQuestion()
+}
+
+/// An agent's permission profiles, for agents that switch them in a
+/// picker of their own instead of reporting a mode. The picker is the one
+/// open in the terminal, shown above the message box while it's up.
+struct ChatPermissions {
+    /// The profile last seen as current, or nil before the picker has
+    /// been opened this session.
+    var profile: String?
+    var picker: TerminalPermissionPicker?
+    var isOpening: Bool
+    /// Opens the picker, or closes it when it's open.
+    var toggle: () -> Void
+    /// Picks a row in the picker that was shown.
+    var choose: (Int, TerminalPermissionPicker) -> Void
 }
 
 /// A tab on another Mac, through its connection.
@@ -106,6 +124,7 @@ struct RemoteChatSource: ChatSource {
         let id = sessionID
         return { client.setPermissionMode(sessionID: id, mode: $0) }
     }
+    var permissions: ChatPermissions? { nil }
     var takeBackQueue: ((_ queued: [String], _ keep: [String]) -> Void)? {
         guard let client, client.canEditQueue else { return nil }
         let id = sessionID
@@ -225,8 +244,9 @@ struct ChatSessionView: View {
     /// than after its current step, like Ctrl+Return in its terminal.
     private func sendRightAway() {
         let busy = source.session?.activity == .working
+        let canSendNow = source.session?.agentCatalog.has(.queueEditing) ?? false
         send()
-        guard busy, let sendNow = source.sendQueueNow else { return }
+        guard busy, canSendNow, let sendNow = source.sendQueueNow else { return }
         Task {
             // Long enough for the message to land in Claude Code's queue.
             try? await Task.sleep(for: .milliseconds(900))
@@ -241,6 +261,10 @@ struct ChatSessionView: View {
         // Claude Code answers /btw in a pop-up only its terminal shows, so
         // it's asked here instead, and pictures stay for the next message.
         if let question = SideQuestion.question(in: text) {
+            if let session = source.session, !session.agentCatalog.has(.sideQuestions) {
+                problem = "\(session.agentTitle) doesn't support /btw side questions from the chat yet. Show the terminal to use /btw there."
+                return
+            }
             guard let ask = source.askSideQuestion else {
                 problem = "Side questions need a newer Workbench on the Mac this tab is on."
                 return
@@ -293,10 +317,18 @@ private struct LoadingConversation: View {
 }
 
 private struct ChatBody: View {
+    /// True while a question or a permission request is waiting on you and
+    /// nothing can be sent until it's answered: its card stands in for the
+    /// message box.
+    static func asksYou(_ session: CompanionSession) -> Bool {
+        !session.canReply && (session.questions != nil || session.isAllowOrDeny)
+    }
+
     @Environment(\.companionPalette) private var palette
     @Environment(AppStore.self) private var store
     /// Set where a turn's changes can be shown, as for this Mac's own tabs.
     @Environment(\.turnReview) private var turnReview
+    @AppStorage(LastTurn.shownKey) private var showsLastTurn = true
     let source: any ChatSource
     /// The messages as turns, grouped once per change.
     let turns: Conversation
@@ -307,6 +339,26 @@ private struct ChatBody: View {
 
     private var session: CompanionSession? { source.session }
 
+    /// Whether this tab's agent has the hooks it needs, for an agent
+    /// that keeps them in its own settings folder. Nil until checked.
+    @State private var hooksState: AgentHookInstall?
+
+    /// The agent and its installer, when this Mac's tab runs an agent
+    /// whose hooks aren't installed.
+    private var pluginNeeded: (name: String, installer: any AgentHookInstaller)? {
+        guard source is LocalChatSource, hooksState == .notInstalled, let agent = session?.agent,
+              let provider = Agents.provider(agent), let installer = provider.hookInstaller else { return nil }
+        return (provider.name, installer)
+    }
+
+    private func checkHooks() async {
+        guard source is LocalChatSource, let agent = session?.agent, let installer = Agents.provider(agent)?.hookInstaller else {
+            hooksState = nil
+            return
+        }
+        hooksState = await Task.detached { installer.state() }.value
+    }
+
     private struct StartingKey: Equatable {
         var session: UUID?
         var isStarting: Bool
@@ -316,8 +368,26 @@ private struct ChatBody: View {
     /// Starting takes a second or two, longer when resuming a long session.
     private static let startingGrace: Double = 8
 
-    /// An image is being dragged over the chat.
-    @State private var dropTargeted = false
+    /// What a drag over the chat would do when dropped, if anything.
+    @State private var dropTargeted: ImageDropCatcher.Drop?
+
+    /// Types dropped paths where the cursor is when the message box has
+    /// it, or at the end of the draft otherwise, with a space after so
+    /// what comes next doesn't run into them.
+    private func insertDropped(_ paths: String) {
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView, editor.isEditable,
+           editor.string == ComposerDraft.fieldText(for: draft) {
+            let range = editor.selectedRange()
+            let before = (editor.string as NSString).substring(to: range.location)
+            editor.insertText(Self.spaced(paths, after: before) + " ", replacementRange: range)
+        } else {
+            draft += Self.spaced(paths, after: draft) + " "
+        }
+    }
+
+    private static func spaced(_ text: String, after preceding: String) -> String {
+        preceding.isEmpty || preceding.last?.isWhitespace == true ? text : " " + text
+    }
     /// A card a command put above the message box, if one is showing.
     @State private var commandCard: CommandCard?
 
@@ -337,12 +407,14 @@ private struct ChatBody: View {
 
     var body: some View {
         // The conversation runs on under the message box, which floats on
-        // it as glass, with the system's soft edge where the two meet.
+        // it, with the system's soft edge where the two meet.
         // A conversation that had to load fades in. One that was ready
         // when its tab opened is just there. The stack gives the fade a
         // parent that stays put while what's in it changes.
         ZStack { conversation }
             .animation(Theme.Motion.hover, value: source.messages == nil || !turns.isLoaded)
+            // The offer to install the plugin fades out once it's in.
+            .animation(Theme.Motion.hover, value: pluginNeeded?.name)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .benchSafeAreaBar(edge: .bottom, spacing: 0) { dock }
         .environment(\.chatTimingID, source.timingID)
@@ -350,17 +422,19 @@ private struct ChatBody: View {
             ChatTiming.note("chat showing", tab: source.timingID, details: "\(screen) messages=\(source.messages?.count ?? 0)")
         }
         .overlay {
-            ImageDropCatcher(canDrop: session?.canReply ?? false, targeted: { dropTargeted = $0 }) { pasteboard in
+            ImageDropCatcher(canDrop: session?.canReply ?? false, canDropPaths: source.folderRoot != nil,
+                             targeted: { dropTargeted = $0 }) { pasteboard in
                 attachments += RemoteAttachment.pasted(from: pasteboard, numberedFrom: attachments.count + 1)
+                if source.folderRoot != nil, let paths = ImageDropCatcher.pathText(from: pasteboard) { insertDropped(paths) }
             }
         }
         .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+            if let dropTargeted {
+                RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous)
                     .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .background(palette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .background(palette.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
                     .overlay {
-                        Label("Drop to attach", systemImage: "photo.badge.plus")
+                        Label(dropTargeted.label, systemImage: dropTargeted.symbol)
                             .font(.ui(size: 14, weight: .semibold))
                             .foregroundStyle(palette.accent)
                     }
@@ -381,6 +455,9 @@ private struct ChatBody: View {
             LoadingConversation()
                 // Gone at once, so the conversation never fades in over it.
                 .transition(.identity)
+        } else if let messages = source.messages, messages.isEmpty, !turns.hasPendingSent, let needed = pluginNeeded {
+            AgentPluginPrompt(name: needed.name, installer: needed.installer)
+                .transition(.opacity)
         } else if let messages = source.messages, messages.isEmpty, !turns.hasPendingSent {
             EmptyStateScaffold(title: "Ready when you are",
                                message: "Tell \(session?.agentTitle ?? "your agent") what to work on. Type `/` for commands, `@` to point it at a file, or `/help` to see what else the chat can do.") {
@@ -398,7 +475,7 @@ private struct ChatBody: View {
             let queued = busy ? turns.filter(\.isQueued) : []
             // What each finished turn changed, by the row it goes under.
             // The newest turn gets its list once Claude is done with it.
-            let changes = turnReview == nil ? [:] : self.turns.changes.filter { !($0.value.isLatest && busy) }
+            let changes = turnReview == nil || !showsLastTurn ? [:] : self.turns.changes.filter { !($0.value.isLatest && busy) }
             // The newest turns sit in a plain stack, and the history above
             // them is drawn a chunk at a time as you scroll near it (see
             // ChatHistory). A lazy stack would guess the heights of rows it
@@ -518,8 +595,6 @@ private struct ChatBody: View {
     }
 
     private var dock: some View {
-        // One container for the glass pieces, so they render together.
-        BenchGlassContainer(spacing: 4) {
         VStack(spacing: 10) {
             if let session {
                 if session.isCompacting {
@@ -527,7 +602,7 @@ private struct ChatBody: View {
                         .transition(ChatMotion.card)
                 }
                 if let questions = session.questions {
-                    QuestionCard(questions: questions, plan: PlanText.forApproval(questions, in: source.messages), agentName: session.agentTitle) { answers in source.answer(answers) }
+                    QuestionCard(questions: questions, plan: PlanText.forApproval(questions, in: source.messages), agentName: session.agentTitle, since: session.since) { answers in source.answer(answers) }
                         .id(questions)
                         .transition(ChatMotion.card)
                 }
@@ -539,40 +614,34 @@ private struct ChatBody: View {
                 // comes up if starting goes on long enough to look stuck.
                 if !session.canReply, let reason = session.replyProblem, !session.isAllowOrDeny, session.questions == nil,
                    !session.isStarting || startsSlowly {
-                    BenchGlassContainer {
-                    HStack(spacing: 6) {
-                        Text(session.isStarting && source.showTerminal != nil
-                             ? "\(session.agentTitle) is taking a while to start. It may be waiting on a question in its terminal."
-                             : reason)
-                        if let showTerminal = source.showTerminal {
-                            Button("Show Terminal", action: showTerminal)
-                                .buttonStyle(.pressable)
-                                .foregroundStyle(ChatStyle.link)
-                        }
-                        Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Text(session.isStarting && source.showTerminal != nil
+                         ? "\(session.agentTitle) is taking a while to start. It may be waiting on a question in its terminal."
+                         : reason)
+                    if let showTerminal = source.showTerminal {
+                        Button("Show Terminal", action: showTerminal)
+                            .buttonStyle(.pressable)
+                            .foregroundStyle(ChatStyle.link)
                     }
-                    .font(ChatStyle.small)
-                    .foregroundStyle(palette.inkMuted)
-                    // It floats over the conversation, so it gets glass to sit on.
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .benchGlass(in: Capsule())
-                    .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .transition(ChatMotion.glassCard)
+                    Spacer(minLength: 0)
+                }
+                .font(ChatStyle.small)
+                .foregroundStyle(palette.inkMuted)
+                // It floats over the conversation, so it gets a plate to sit on.
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .plate(palette, in: Capsule(), level: .mark)
+                .fixedSize(horizontal: false, vertical: true)
+                    .transition(ChatMotion.card)
                 }
                 // The right panel shows these too, so only while it's hidden.
                 if !store.showsChanges {
                     if let items = session.checklist, !items.isEmpty {
-                        BenchGlassContainer {
-                            ChatChecklistBar(items: items, session: session, agents: session.pinnedAgents)
-                        }
-                        .transition(ChatMotion.glassCard)
+                        ChatChecklistBar(items: items, session: session, agents: session.pinnedAgents)
+                        .transition(ChatMotion.card)
                     } else if let agents = session.pinnedAgents {
-                        BenchGlassContainer {
-                            ChatAgentsBar(agents: agents)
-                        }
-                        .transition(ChatMotion.glassCard)
+                        ChatAgentsBar(agents: agents)
+                        .transition(ChatMotion.card)
                     }
                 }
                 if let question = source.sideQuestion {
@@ -593,8 +662,15 @@ private struct ChatBody: View {
                     }
                     .transition(ChatMotion.card)
                 }
+                // While Claude asks something, the question (or the permission
+                // request) takes the message box's place: you can't send until
+                // it's answered, so the box would only sit there disabled
+                // under a second "Waiting for you". The draft and attachments
+                // live here, so they're still there when the box comes back.
+                if !Self.asksYou(session) {
                 Composer(session: session, draft: $draft, attachments: $attachments, send: send, sendRightAway: sendRightAway,
                          interrupt: source.interrupt,
+                         closeSideQuestion: source.sideQuestion == nil ? nil : { source.dismissSideQuestion() },
                          switchModel: { source.reply($0.command, attachments: []) },
                          setEffort: { source.reply($0.command, attachments: []) },
                          runCommand: { source.reply($0.command, attachments: []) },
@@ -607,9 +683,12 @@ private struct ChatBody: View {
                          runChatCommand: source.showTerminal == nil ? nil : { run($0) },
                          sentMessages: turns.sentTexts,
                          setPermissionMode: source.setPermissionMode,
-                         showsStartingBeam: !startsSlowly)
+                         permissions: source.permissions,
+                         showsStartingBeam: !startsSlowly,
+                         liveStep: LiveStep.current(in: source.messages, for: session))
+                    .transition(ChatMotion.card)
+                }
             }
-        }
         }
         // When the window works out how small it can get, it measures this
         // at almost no width. Cards that wrap their text (compacting, a
@@ -630,11 +709,14 @@ private struct ChatBody: View {
         .animation(ChatMotion.dock, value: session?.isCompacting)
         .animation(ChatMotion.dock, value: session?.checklist?.isEmpty ?? true)
         .animation(ChatMotion.dock, value: session?.pinnedAgents == nil)
-        .animation(ChatMotion.dock, value: store.showsChanges)
         .animation(ChatMotion.dock, value: source.sideQuestion?.id)
         .animation(ChatMotion.dock, value: commandCard)
         .animation(ChatMotion.dock, value: startsSlowly)
+        // The "can't reply" note comes and goes with these.
+        .animation(ChatMotion.dock, value: session?.canReply)
+        .animation(ChatMotion.dock, value: session?.replyProblem)
         .onChange(of: source.draftKey) { _, _ in commandCard = nil }
+        .task(id: session?.agent) { await checkHooks() }
         .task(id: StartingKey(session: session?.id, isStarting: session?.isStarting ?? false)) {
             startsSlowly = false
             guard session?.isStarting == true else { return }
@@ -695,6 +777,7 @@ struct ChatChecklistBar: View {
                         Text(items.current?.label ?? "Every step done")
                             .foregroundStyle(palette.ink.opacity(0.85))
                             .lineLimit(1)
+                            .fades(with: items.current?.label)
                         Spacer(minLength: 6)
                         if let running = agents?.filter(\.isRunning).count, running > 0 {
                             Label("\(running)", systemImage: "person.2")
@@ -705,6 +788,7 @@ struct ChatChecklistBar: View {
                         Text("\(items.doneCount)/\(items.count)")
                             .monospacedDigit()
                             .foregroundStyle(palette.inkMuted)
+                            .rolls(with: [items.doneCount, items.count])
                         Image(systemName: "chevron.up")
                             .font(.system(size: 10 * type.scale, weight: .semibold))
                             .foregroundStyle(palette.inkMuted)
@@ -721,9 +805,8 @@ struct ChatChecklistBar: View {
             .help(expanded ? "Hide the checklist" : "Show every step")
             .accessibilityLabel("Checklist, \(items.doneCount) of \(items.count) steps done")
         }
-        // Clipped before the glass, whose shadow reaches past the shape.
+        .plate(palette, in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
-        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
     }
 }
 
@@ -764,11 +847,13 @@ struct ChatAgentsBar: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(palette.ink)
                         .fixedSize()
+                        .contentTransition(.numericText())
                     if let action = running.first?.action {
                         Text(action)
                             .foregroundStyle(palette.inkMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .contentTransition(.opacity)
                     }
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.up")
@@ -785,9 +870,8 @@ struct ChatAgentsBar: View {
             .help(expanded ? "Hide the agents" : "Show each agent")
             .accessibilityLabel(running.isEmpty ? "Agents done" : "\(running.count) agents working")
         }
-        // Clipped before the glass, whose shadow reaches past the shape.
+        .plate(palette, in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
-        .benchGlass(in: RoundedRectangle(cornerRadius: ChatTypography.dockRadius, style: .continuous))
         .animation(.snappy(duration: 0.25), value: agents)
     }
 }
@@ -839,9 +923,27 @@ private struct LiveRow: View {
 /// working on something or waiting on you, for how long, and how to stop
 /// it. It's part of the box, so the status, the typing and the stopping
 /// are one object.
+/// The step under way: its words and when it began, as its row in the
+/// conversation shows them.
+struct LiveStep: Equatable {
+    let text: String
+    let since: Date
+
+    /// The last line of the conversation, while it's a step with no result
+    /// yet. Between steps, while Claude thinks, there's none.
+    static func current(in messages: [TranscriptMessage]?, for session: CompanionSession) -> LiveStep? {
+        guard session.activity == .working,
+              let last = messages?.last, last.role == .tool, last.resultOf == nil, last.toolUseID != nil,
+              let since = last.at, !last.text.isEmpty else { return nil }
+        return LiveStep(text: last.text, since: since)
+    }
+}
+
 private struct ComposerStatus: View {
     @Environment(\.companionPalette) private var palette
     let session: CompanionSession
+    /// The running step, whose name and clock match its row above.
+    var liveStep: LiveStep? = nil
     let interrupt: (() -> Void)?
     /// With something typed, Escape belongs to the message, so the
     /// control says Stop instead of naming the key.
@@ -860,8 +962,9 @@ private struct ComposerStatus: View {
             Text(text)
                 .foregroundStyle(palette.ink(for: session.activity))
                 .lineLimit(1)
+                .fades(with: text)
                 .help(text)
-            if let since = session.since {
+            if let since = liveStep?.since ?? session.since {
                 ActiveTimer(since: since, activity: session.activity)
                     .fontWeight(.regular)
                     .opacity(0.75)
@@ -879,7 +982,7 @@ private struct ComposerStatus: View {
                     .font(ChatTypography.shared.text(10.5, weight: .medium))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(palette.inkMuted.opacity(0.45)))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous).strokeBorder(palette.inkMuted.opacity(0.45)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
@@ -899,7 +1002,7 @@ private struct ComposerStatus: View {
         case .remoteWorking:
             return (session.actionText ?? "Working") + (session.remoteHost.map { " on \($0)" } ?? "")
         default:
-            return session.actionText ?? "Working"
+            return liveStep?.text ?? session.actionText ?? "Working"
         }
     }
 }
@@ -984,13 +1087,13 @@ private struct PermissionDock: View {
             Button { answer(true) } label: {
                 KeyedLabel(title: "Allow", key: "↩")
             }
-            .buttonStyle(DockButtonStyle(fill: palette.waiting, ink: .black.opacity(0.85), font: style.action, bold: true))
+            .buttonStyle(.bench(.answer, .regular, scale: ChatTypography.shared.scale))
             .keyboardShortcut(.defaultAction)
             .help("Answer Yes, once.")
             Button { answer(false) } label: {
                 KeyedLabel(title: "Deny", key: "esc")
             }
-            .buttonStyle(DockButtonStyle(fill: palette.raised, ink: palette.ink, font: style.action))
+            .buttonStyle(.bench(.secondary, .regular, scale: ChatTypography.shared.scale))
             .keyboardShortcut(.cancelAction)
             .help("Answer No. \(session.agentTitle) stops and waits for you to say what to do instead.")
         }
@@ -1027,24 +1130,6 @@ private struct KeyedLabel: View {
             Text(title)
             Text(key).font(.system(size: 10.5 * ChatTypography.shared.scale)).opacity(0.6)
         }
-    }
-}
-
-private struct DockButtonStyle: ButtonStyle {
-    let fill: Color
-    let ink: Color
-    /// The cards' button font, so it grows with the chat's text.
-    let font: Font
-    var bold = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(font.weight(bold ? .semibold : .regular))
-            .foregroundStyle(ink)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 
@@ -1110,26 +1195,63 @@ struct RemoteAttachment: Identifiable, Equatable {
     }
 }
 
-/// Takes pictures dropped anywhere on the chat and attaches them to the
-/// next message, the same as pasting them. Other files are turned away.
-/// It's an AppKit view so it sits above the message box: otherwise the
-/// box would take a dropped file and type its path. Clicks pass through.
+/// Takes things dropped anywhere on the chat. Pictures are attached to
+/// the next message, the same as pasting them. Other files and folders
+/// type their paths into the message box, as they would in the terminal,
+/// but only where the session is on this Mac. It's an AppKit view so it
+/// sits above the message box, which would otherwise take every drop
+/// itself. Clicks pass through.
 struct ImageDropCatcher: NSViewRepresentable {
     let canDrop: Bool
-    let targeted: (Bool) -> Void
+    /// Whether paths on this Mac mean anything to the session.
+    let canDropPaths: Bool
+    let targeted: (Drop?) -> Void
     let drop: (NSPasteboard) -> Void
+
+    init(canDrop: Bool, canDropPaths: Bool, targeted: @escaping (Drop?) -> Void, drop: @escaping (NSPasteboard) -> Void) {
+        self.canDrop = canDrop
+        self.canDropPaths = canDropPaths
+        self.targeted = targeted
+        self.drop = drop
+    }
+
+    /// Pictures only, with a plain on/off hint.
+    init(canDrop: Bool, targeted: @escaping (Bool) -> Void, drop: @escaping (NSPasteboard) -> Void) {
+        self.init(canDrop: canDrop, canDropPaths: false, targeted: { targeted($0 != nil) }, drop: drop)
+    }
+
+    /// What a drop does, for the hint shown while dragging.
+    enum Drop: Equatable {
+        case attach, paths
+
+        var label: String { self == .attach ? "Drop to attach" : "Drop to add the path" }
+        var symbol: String { self == .attach ? "photo.badge.plus" : "doc.badge.plus" }
+    }
+
+    /// The escaped paths of the files and folders on a pasteboard that
+    /// aren't pictures, or nil when there are none.
+    static func pathText(from pasteboard: NSPasteboard) -> String? {
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return TerminalDrop.text(forPaths: files.filter { !isPicture($0) }.map(\.path))
+    }
+
+    private static func isPicture(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true
+    }
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
 
     func updateNSView(_ view: CatcherView, context: Context) {
         view.canDrop = canDrop
+        view.canDropPaths = canDropPaths
         view.targeted = targeted
         view.drop = drop
     }
 
     final class CatcherView: NSView {
         var canDrop = false
-        var targeted: (Bool) -> Void = { _ in }
+        var canDropPaths = false
+        var targeted: (Drop?) -> Void = { _ in }
         var drop: (NSPasteboard) -> Void = { _ in }
 
         override init(frame: NSRect) {
@@ -1141,22 +1263,27 @@ struct ImageDropCatcher: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        private func operation(_ info: NSDraggingInfo) -> NSDragOperation {
-            canDrop && RemoteAttachment.hasPicture(info.draggingPasteboard) ? .copy : []
+        /// Paths win the hint when there are any, since a picture
+        /// dropped with them is attached all the same.
+        private func kind(_ info: NSDraggingInfo) -> Drop? {
+            guard canDrop else { return nil }
+            let pasteboard = info.draggingPasteboard
+            if canDropPaths, ImageDropCatcher.pathText(from: pasteboard) != nil { return .paths }
+            return RemoteAttachment.hasPicture(pasteboard) ? .attach : nil
         }
 
         override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation {
-            let operation = operation(info)
-            targeted(!operation.isEmpty)
-            return operation
+            let kind = kind(info)
+            targeted(kind)
+            return kind == nil ? [] : .copy
         }
 
-        override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { operation(info) }
-        override func draggingExited(_ info: NSDraggingInfo?) { targeted(false) }
-        override func draggingEnded(_ info: NSDraggingInfo) { targeted(false) }
+        override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { kind(info) == nil ? [] : .copy }
+        override func draggingExited(_ info: NSDraggingInfo?) { targeted(nil) }
+        override func draggingEnded(_ info: NSDraggingInfo) { targeted(nil) }
 
         override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
-            guard !operation(info).isEmpty else { return false }
+            guard kind(info) != nil else { return false }
             drop(info.draggingPasteboard)
             return true
         }
@@ -1168,10 +1295,15 @@ struct ImageDropCatcher: NSViewRepresentable {
 private struct Composer: View {
     @Environment(\.companionPalette) private var palette
 
-    /// The permission mode, beside the model, when Claude reports one.
+    /// Permission controls beside the model.
     @ViewBuilder private var modePill: some View {
         if let raw = session.permissionMode, let mode = PermissionMode(rawValue: raw), let setPermissionMode {
             ModePill(mode: mode, set: setPermissionMode)
+        } else if let permissions {
+            ProfilePill(permissions: permissions, agentName: session.agentTitle,
+                        canOpen: session.canReply && session.activity != .working) {
+                modelPicker = nil
+            }
         }
     }
 
@@ -1184,6 +1316,8 @@ private struct Composer: View {
     let sendRightAway: () -> Void
     /// Stops Claude, where that's possible.
     var interrupt: (() -> Void)?
+    /// Closes the `/btw` card above the box. Nil while there isn't one.
+    var closeSideQuestion: (() -> Void)? = nil
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
     let runCommand: (QuickCommand) -> Void
@@ -1203,9 +1337,13 @@ private struct Composer: View {
     var sentMessages: [String] = []
     /// Switches Claude Code's permission mode, where that's possible.
     var setPermissionMode: ((PermissionMode) -> Void)?
+    var permissions: ChatPermissions?
     /// False once Claude has been starting for a while, when the light
     /// around the box stops and the chat points at the terminal instead.
     var showsStartingBeam = true
+    /// The step running now, as the conversation shows it, so the line on
+    /// the box names it and times it the same way.
+    var liveStep: LiveStep? = nil
     @Environment(\.motionLevel) private var motionLevel
     /// Claude Code is starting in the tab, so there's nothing to type to yet.
     private var isStarting: Bool { session.isStarting && !session.canReply }
@@ -1232,6 +1370,10 @@ private struct Composer: View {
     /// The highlighted row of the model list `/model` opens over the box,
     /// or nil while it's closed.
     @State private var modelPicker: Int?
+    /// The highlighted row of the agent's permissions picker, while it's open.
+    @State private var permissionRow = 0
+    /// The permissions, for the key monitor, which sees state only.
+    @State private var permissionControls: ChatPermissions?
     /// A model chosen in that list. Checked against the session before it
     /// goes on to `modelRequest`.
     @State private var chosenModel: ModelChoice?
@@ -1252,6 +1394,9 @@ private struct Composer: View {
     /// What Escape in an empty box does while Claude works: stops it.
     /// State, so the key monitor sees the latest.
     @State private var stopper: (() -> Void)?
+    /// What Escape does before it stops Claude: closes the `/btw` card.
+    /// State, so the key monitor sees the latest.
+    @State private var sideQuestionCloser: (() -> Void)?
 
     /// True while the top of the box has a line to show: Claude's status,
     /// or dictation's while you talk.
@@ -1375,6 +1520,7 @@ private struct Composer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ComposerStatus(session: ComposerStatus.shows(for: session) ? session : lastStatus ?? session,
+                               liveStep: ComposerStatus.shows(for: session) ? liveStep : nil,
                                interrupt: interrupt, hasDraft: !draft.isEmpty)
             }
             // Edge to edge, past the box's padding.
@@ -1443,6 +1589,126 @@ private struct Composer: View {
     @State private var suggestion: String?
 
     var body: some View {
+        // In two parts: as one, Xcode 26.3 gives up type-checking it.
+        box
+        .overlay(alignment: .top) {
+            // Shown whenever it's open, not only while the box has focus:
+            // focus arrives a beat after a click on the model pill, too
+            // late for the animation. Losing focus closes it (below).
+            if let permissions, let picker = permissions.picker {
+                PermissionList(picker: picker, highlighted: min(permissionRow, picker.options.count - 1),
+                               pick: { permissions.choose($0, picker) }, highlight: { permissionRow = $0 })
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomTrailing))
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            } else if let row = modelPicker {
+                ModelPicker(catalog: session.agentCatalog, current: session.model, highlighted: row, canSwitch: session.canRunCommand,
+                            effort: pickerEffort, pick: { chosenModel = $0 },
+                            pickEffort: { pickerEffort = $0; effortChanged = true },
+                            highlight: { modelPicker = $0 })
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomTrailing))
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            } else if focused, let suggestions {
+                Group {
+                    switch suggestions.list {
+                    case .commands(let commands):
+                        CommandSuggestions(commands: commands, highlighted: min(highlighted, commands.count - 1),
+                                           runs: suggestions.token.isWholeMessage, highlight: { highlighted = $0 }) { command in
+                            accept(command, for: suggestions.token, sending: false)
+                        }
+                    case .files(let mentions):
+                        FileSuggestions(mentions: mentions, highlighted: min(highlighted, mentions.count - 1),
+                                        highlight: { highlighted = $0 }) { mention in
+                            fill(suggestions.token, with: mention.insertion)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomLeading))
+                // A zero-height frame at the box's top edge, with the list
+                // hanging up out of it, so it floats above the box.
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            }
+        }
+        // Pictures fade in and the box grows to hold them, rather than
+        // jumping taller.
+        .animation(.easeOut(duration: 0.15), value: attachments.map(\.id))
+        .animation(.easeOut(duration: 0.12), value: suggestions == nil)
+        // Opening takes a moment longer than closing, which gets out of the way.
+        .animation(.easeOut(duration: modelPicker == nil ? 0.11 : 0.18), value: modelPicker == nil)
+        .animation(.easeOut(duration: permissions?.picker == nil ? 0.11 : 0.18), value: permissions?.picker == nil)
+        // The list follows the terminal: a confirmation replaces it, and
+        // picking or backing out closes it there.
+        .onChange(of: permissions?.picker, initial: true) { _, picker in
+            permissionRow = picker?.current ?? 0
+            permissionControls = permissions
+        }
+        .onChange(of: session.id) { _, _ in permissionControls = permissions }
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { modelPicker = nil }
+        }
+        // The dictation key works on whichever message box has the cursor.
+        .onChange(of: focused, initial: true) { _, isFocused in
+            if isFocused { dictation.focus(dictationTarget) } else { dictation.blur(session.id) }
+        }
+        .onDisappear { dictation.blur(session.id) }
+        .animation(.easeOut(duration: 0.15), value: dictation.isEnabled)
+        .onChange(of: showsStatus, initial: true) { was, shows in
+            showStatus(shows, animated: was != shows)
+        }
+        .onChange(of: session, initial: true) { _, session in
+            guard ComposerStatus.shows(for: session) else { return }
+            lastStatus = session
+            if dictation.activeTarget != session.id { lastWasDictation = false }
+        }
+        .onChange(of: dictation.activeTarget == session.id, initial: true) { _, dictating in
+            lastWasDictation = dictating || (lastWasDictation && !ComposerStatus.shows(for: session))
+        }
+        .animation(.easeOut(duration: 0.15), value: dictation.activeTarget == session.id)
+        .onChange(of: showsStop, initial: true) { _, stops in
+            stopper = stops ? interrupt : nil
+        }
+        .onChange(of: [session.id.uuidString, String(closeSideQuestion == nil)], initial: true) { _, _ in
+            sideQuestionCloser = closeSideQuestion
+        }
+        .onChange(of: chosenModel) { _, choice in
+            guard let choice else { return }
+            chosenModel = nil
+            guard session.canRunCommand else { return }
+            modelPicker = nil
+            let newModel = choice.matches(session.model) ? nil : choice
+            let effort = effortChanged && (newModel != nil || pickerEffort != session.effortLevel) ? pickerEffort : nil
+            if newModel != nil || effort != nil { modelRequest = ModelRequest(model: newModel, effort: effort) }
+        }
+        .animation(.easeOut(duration: 0.12), value: ComposerDraft.mode(of: draft))
+        .onChange(of: draft) { _, new in
+            highlighted = 0
+            if new != dismissedFor { dismissedFor = nil }
+            history.draftChanged(to: new)
+        }
+        .onChange(of: field) { _, text in fieldChanged(to: text) }
+        .onChange(of: draft, initial: true) { _, new in draftChanged(to: new) }
+        .onChange(of: sentMessages, initial: true) { _, new in history.update(entries: new) }
+        .onAppear { commandList = commands }
+        .onChange(of: commands) { _, new in commandList = new }
+        .onAppear { mentionList = FileMention.all(from: files) }
+        .onChange(of: files) { _, new in mentionList = FileMention.all(from: new) }
+        .onChange(of: folderRoot, initial: true) { _, new in folders.root = new }
+        .onAppear(perform: watchPastes)
+        .onAppear { suggestion = session.canReply ? session.suggestion : nil }
+        .onChange(of: session.suggestion) { _, new in suggestion = session.canReply ? new : nil }
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
+        }
+    }
+
+    /// The box itself: the field, its buttons, and the plate under them.
+    private var box: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Always here, at no height while there's nothing to say. It
             // opens upward a frame at a time, so the box grows from its
@@ -1479,7 +1745,7 @@ private struct Composer: View {
                         .foregroundStyle(shellTint)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(shellTint.opacity(0.2)))
+                        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(shellTint.opacity(0.2)))
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
                         .accessibilityLabel("Shell command")
                 } else if isSideQuestion {
@@ -1493,7 +1759,7 @@ private struct Composer: View {
                     .foregroundStyle(palette.accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(palette.accent.opacity(0.18)))
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(palette.accent.opacity(0.18)))
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     .accessibilityLabel("Side question")
                 }
@@ -1516,6 +1782,13 @@ private struct Composer: View {
                     // Closing a picture opened over the window hands the
                     // cursor back here rather than leaving it nowhere.
                     .onChange(of: pictureClosings) {
+                        Task { await takeFocus() }
+                    }
+                    // ⌘I: the cursor back in the box, on request from the
+                    // menu or the command bar.
+                    .onReceive(NotificationCenter.default.publisher(for: .focusComposer)) { note in
+                        guard let tabs = note.userInfo?[ComposerFocus.tabsKey] as? [UUID],
+                              tabs.contains(session.id) else { return }
                         Task { await takeFocus() }
                     }
                     // Past eight lines the box scrolls. Fade whichever edge has
@@ -1576,7 +1849,9 @@ private struct Composer: View {
                 .foregroundStyle(palette.inkMuted)
                 .disabled(!session.canReply)
                 .help("Attach an image")
-                QuickCommandMenu(session: session, run: runCommand)
+                if !session.agentCatalog.quickCommands.isEmpty {
+                    QuickCommandMenu(session: session, run: runCommand)
+                }
                 if dictation.isEnabled {
                     DictationMicButton(target: session.id, isEnabled: session.canReply) {
                         focused = true
@@ -1621,132 +1896,31 @@ private struct Composer: View {
         .padding(.vertical, 10)
         // The shadow goes on the box's shape only. On the whole stack it
         // would fall under each line of text, picture and selection too.
-        // Glass, so the conversation shows through as it scrolls under.
-        // The border is part of what the glass holds: drawn after the
-        // glass, the shell color never showed.
+        // The border is drawn before the plate, so it's part of the box.
         .overlay {
             if isShellCommand {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(shellTint.opacity(0.55))
+                RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).strokeBorder(shellTint.opacity(0.55))
             } else if isSideQuestion {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.accent.opacity(0.55))
+                RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).strokeBorder(palette.accent.opacity(0.55))
             } else if focused {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(palette.ink.opacity(0.18))
+                RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous).strokeBorder(palette.ink.opacity(0.18))
             }
         }
+        .animation(Theme.Motion.hover, value: focused)
         // Light runs around the box while Claude starts. It's a thin line
         // that stops within seconds, so it plays at the Calm setting too,
         // which is about areas that would otherwise move for as long as
         // Claude works.
         .overlay {
             if isStarting, showsStartingBeam, motionLevel != .still {
-                LayerMotion(kind: .beam(NSColor(palette.accent)), cornerRadius: 18)
+                LayerMotion(kind: .beam(NSColor(palette.accent)), cornerRadius: Theme.Radius.dock)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
-        .benchGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .animation(.easeOut(duration: 0.3), value: isStarting)
+        .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
+        .animation(.easeOut(duration: 0.2), value: isStarting)
         .animation(.easeOut(duration: 0.5), value: showsStartingBeam)
-        .overlay(alignment: .top) {
-            // Shown whenever it's open, not only while the box has focus:
-            // focus arrives a beat after a click on the model pill, too
-            // late for the animation. Losing focus closes it (below).
-            if let row = modelPicker {
-                // Its own glass group, so the panel and what's in it grow
-                // as one piece.
-                BenchGlassContainer {
-                    ModelPicker(catalog: session.agentCatalog, current: session.model, highlighted: row, canSwitch: session.canRunCommand,
-                                effort: pickerEffort, pick: { chosenModel = $0 },
-                                pickEffort: { pickerEffort = $0; effortChanged = true },
-                                highlight: { modelPicker = $0 })
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(Self.listTransition(from: .bottomTrailing))
-                .frame(height: 0, alignment: .bottom)
-                .offset(y: -8)
-            } else if focused, let suggestions {
-                BenchGlassContainer {
-                    switch suggestions.list {
-                    case .commands(let commands):
-                        CommandSuggestions(commands: commands, highlighted: min(highlighted, commands.count - 1),
-                                           runs: suggestions.token.isWholeMessage, highlight: { highlighted = $0 }) { command in
-                            accept(command, for: suggestions.token, sending: false)
-                        }
-                    case .files(let mentions):
-                        FileSuggestions(mentions: mentions, highlighted: min(highlighted, mentions.count - 1),
-                                        highlight: { highlighted = $0 }) { mention in
-                            fill(suggestions.token, with: mention.insertion)
-                        }
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(Self.listTransition(from: .bottomLeading))
-                // A zero-height frame at the box's top edge, with the list
-                // hanging up out of it, so it floats above the box.
-                .frame(height: 0, alignment: .bottom)
-                .offset(y: -8)
-            }
-        }
-        // Pictures fade in and the box grows to hold them, rather than
-        // jumping taller.
-        .animation(.easeOut(duration: 0.15), value: attachments.map(\.id))
-        .animation(.easeOut(duration: 0.12), value: suggestions == nil)
-        // Opening takes a moment longer than closing, which gets out of the way.
-        .animation(.easeOut(duration: modelPicker == nil ? 0.11 : 0.18), value: modelPicker == nil)
-        .onChange(of: focused) { _, isFocused in
-            if !isFocused { modelPicker = nil }
-        }
-        // The dictation key works on whichever message box has the cursor.
-        .onChange(of: focused, initial: true) { _, isFocused in
-            if isFocused { dictation.focus(dictationTarget) } else { dictation.blur(session.id) }
-        }
-        .onDisappear { dictation.blur(session.id) }
-        .animation(.easeOut(duration: 0.15), value: dictation.isEnabled)
-        .onChange(of: showsStatus, initial: true) { was, shows in
-            showStatus(shows, animated: was != shows)
-        }
-        .onChange(of: session, initial: true) { _, session in
-            guard ComposerStatus.shows(for: session) else { return }
-            lastStatus = session
-            if dictation.activeTarget != session.id { lastWasDictation = false }
-        }
-        .onChange(of: dictation.activeTarget == session.id, initial: true) { _, dictating in
-            lastWasDictation = dictating || (lastWasDictation && !ComposerStatus.shows(for: session))
-        }
-        .animation(.easeOut(duration: 0.15), value: dictation.activeTarget == session.id)
-        .onChange(of: showsStop, initial: true) { _, stops in
-            stopper = stops ? interrupt : nil
-        }
-        .onChange(of: chosenModel) { _, choice in
-            guard let choice else { return }
-            chosenModel = nil
-            guard session.canRunCommand else { return }
-            modelPicker = nil
-            let newModel = choice.matches(session.model) ? nil : choice
-            let effort = effortChanged && (newModel != nil || pickerEffort != session.effortLevel) ? pickerEffort : nil
-            if newModel != nil || effort != nil { modelRequest = ModelRequest(model: newModel, effort: effort) }
-        }
-        .animation(.easeOut(duration: 0.12), value: ComposerDraft.mode(of: draft))
-        .onChange(of: draft) { _, new in
-            highlighted = 0
-            if new != dismissedFor { dismissedFor = nil }
-            history.draftChanged(to: new)
-        }
-        .onChange(of: field) { _, text in fieldChanged(to: text) }
-        .onChange(of: draft, initial: true) { _, new in draftChanged(to: new) }
-        .onChange(of: sentMessages, initial: true) { _, new in history.update(entries: new) }
-        .onAppear { commandList = commands }
-        .onChange(of: commands) { _, new in commandList = new }
-        .onAppear { mentionList = FileMention.all(from: files) }
-        .onChange(of: files) { _, new in mentionList = FileMention.all(from: new) }
-        .onChange(of: folderRoot, initial: true) { _, new in folders.root = new }
-        .onAppear(perform: watchPastes)
-        .onAppear { suggestion = session.canReply ? session.suggestion : nil }
-        .onChange(of: session.suggestion) { _, new in suggestion = session.canReply ? new : nil }
-        .onDisappear {
-            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
-            pasteMonitor = nil
-        }
     }
 
     /// The text field pastes text only, so a picture on the clipboard is
@@ -1764,6 +1938,8 @@ private struct Composer: View {
         let highlighted = $highlighted
         let dismissedFor = $dismissedFor
         let modelPicker = $modelPicker
+        let permissionRow = $permissionRow
+        let permissionControls = $permissionControls
         let chosenModel = $chosenModel
         let pickerEffort = $pickerEffort
         let effortChanged = $effortChanged
@@ -1771,11 +1947,32 @@ private struct Composer: View {
         let accept: (SlashCommand, ComposerToken, Bool) -> Void = { self.accept($0, for: $1, sending: $2) }
         let fill = fill
         let stopper = $stopper
+        let sideQuestionCloser = $sideQuestionCloser
         pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [focused = $focused] event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // While dictating: Space (with the key held) goes hands-free,
             // and Escape throws the recording away.
             if focused.wrappedValue, Dictation.shared.keyDown(event) { return nil }
+            // While the agent's permissions picker shows: up and down move,
+            // Return or a number picks, Escape backs out of it. Not only
+            // while the box has focus: it can't keep focus while the picker
+            // is open, as it can't send.
+            if let controls = permissionControls.wrappedValue, let picker = controls.picker {
+                let count = picker.options.count
+                let row = min(permissionRow.wrappedValue, count - 1)
+                let plain = modifiers.subtracting([.numericPad, .function]).isEmpty
+                switch event.keyCode {
+                case 125 where plain: permissionRow.wrappedValue = (row + 1) % count; return nil
+                case 126 where plain: permissionRow.wrappedValue = (row + count - 1) % count; return nil
+                case 36 where plain, 76 where plain: controls.choose(row, picker); return nil
+                case 53: controls.toggle(); return nil
+                default:
+                    if plain, let digit = event.characters.flatMap(Int.init), (1...count).contains(digit) {
+                        controls.choose(digit - 1, picker)
+                        return nil
+                    }
+                }
+            }
             // While the model list shows: up and down move, left and right
             // change the effort, Return or a number switches, Escape closes
             // it. Any other key closes it and types.
@@ -1893,6 +2090,13 @@ private struct Composer: View {
                !modifiers.intersection([.shift, .option]).isEmpty, modifiers.isDisjoint(with: [.command, .control]),
                let editor = event.window?.firstResponder as? NSTextView {
                 Self.insertNewline(in: editor)
+                return nil
+            }
+            // Escape closes a `/btw` answer before it does anything to
+            // Claude: reading one and pressing Escape to get back to the
+            // chat shouldn't stop the work it was asked beside.
+            if focused.wrappedValue, event.keyCode == 53, modifiers.isEmpty, let close = sideQuestionCloser.wrappedValue {
+                close()
                 return nil
             }
             // Escape in an empty box stops Claude, as it does in the
@@ -2016,10 +2220,9 @@ private struct Composer: View {
     }
 
     /// How the lists above the box arrive: growing a little out of the
-    /// corner they belong to. Never a fade. Glass can't cross-fade, so
-    /// fading one in shows the conversation through it until it lands.
+    /// corner they belong to as they fade in.
     private static func listTransition(from corner: UnitPoint) -> AnyTransition {
-        ChatMotion.glassList(from: corner)
+        ChatMotion.list(from: corner)
     }
 
     private var placeholder: String {
@@ -2059,7 +2262,7 @@ private struct AttachmentThumbnail: View {
     private let side: CGFloat = 56
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
         Group {
             if let thumbnail = attachment.thumbnail {
                 Image(nsImage: thumbnail)
@@ -2182,7 +2385,7 @@ private struct ModelPill: View {
             .background(background, in: Capsule())
             .overlay { if costly { Capsule().strokeBorder(ModelChoice.costlyColor.opacity(0.35), lineWidth: 0.5) } }
             .contentShape(Capsule())
-            .animation(.easeInOut(duration: 0.15), value: current)
+            .animation(Theme.Motion.hover, value: current)
         }
         .buttonStyle(.pressable)
         .fixedSize()
@@ -2269,7 +2472,7 @@ private struct ModePill: View {
             .padding(.vertical, 3)
             .background(hovering ? palette.raised : .clear, in: Capsule())
             .contentShape(Capsule())
-            .animation(.easeInOut(duration: 0.15), value: shown)
+            .animation(Theme.Motion.hover, value: shown)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -2285,6 +2488,153 @@ private struct ModePill: View {
 
     /// The same color as the model beside it, whatever the mode.
     private var tint: Color { hovering ? palette.ink : palette.inkMuted }
+}
+
+/// The permission profile, beside the model, for an agent that switches
+/// profiles in a picker of its own. It reads "Permissions" until the
+/// picker has been open once and marked the current one.
+private struct ProfilePill: View {
+    @Environment(\.companionPalette) private var palette
+    let permissions: ChatPermissions
+    let agentName: String
+    let canOpen: Bool
+    /// After a click: the list takes the keyboard.
+    let clicked: () -> Void
+    @State private var hovering = false
+
+    private var isOpen: Bool { permissions.picker != nil }
+
+    var body: some View {
+        Button {
+            permissions.toggle()
+            clicked()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "shield")
+                    .font(.ui(size: 9, weight: .semibold))
+                Text(permissions.profile ?? "Permissions")
+                    .font(.ui(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                if permissions.isOpening {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.7)
+                        .frame(width: 8, height: 8)
+                } else {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.ui(size: 8, weight: .semibold))
+                }
+            }
+            .foregroundStyle(hovering || isOpen ? palette.ink : palette.inkMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(hovering || isOpen ? palette.raised : .clear, in: Capsule())
+            .contentShape(Capsule())
+            .animation(Theme.Motion.hover, value: permissions.profile)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .disabled(!isOpen && !canOpen)
+        .help(permissions.profile.map { "\($0). Change \(agentName)'s permissions (/permissions in the terminal)" }
+              ?? "Change \(agentName)'s permissions (/permissions in the terminal)")
+        .accessibilityLabel(permissions.profile.map { "Permissions \($0)" } ?? "Permissions")
+    }
+}
+
+/// The agent's permission profiles, floating above the message box while
+/// its picker is open in the terminal. Picking one here picks it there.
+private struct PermissionList: View {
+    @Environment(\.companionPalette) private var palette
+    let picker: TerminalPermissionPicker
+    let highlighted: Int
+    let pick: (Int) -> Void
+    let highlight: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 5) {
+                if picker.isConfirmation {
+                    Image(systemName: "exclamationmark.shield.fill")
+                        .font(.ui(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.waiting)
+                }
+                Text(picker.title)
+                    .font(.ui(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.ink)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+            if let note = picker.note {
+                Text(note)
+                    .font(.ui(size: 12))
+                    .foregroundStyle(palette.inkMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
+            }
+            ForEach(Array(picker.options.enumerated()), id: \.offset) { index, option in
+                row(option, index: index)
+            }
+            Text("↑↓ to move · Return to choose · Esc to close")
+                .font(.ui(size: Theme.TypeScale.meta))
+                .foregroundStyle(palette.inkMuted.opacity(0.8))
+                .padding(.horizontal, 10)
+                .padding(.top, 4)
+                .padding(.bottom, 2)
+        }
+        .padding(5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
+    }
+
+    private var longestLabel: String { picker.options.map(\.label).max { $0.count < $1.count } ?? "" }
+
+    private func name(_ label: String, current: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.ui(size: 13, weight: .semibold))
+                .foregroundStyle(palette.ink)
+            if current {
+                Image(systemName: "checkmark")
+                    .font(.ui(size: 10, weight: .bold))
+                    .foregroundStyle(palette.accent)
+            }
+        }
+    }
+
+    private func row(_ option: TerminalPermissionPicker.Option, index: Int) -> some View {
+        let isCurrent = index == picker.current
+        return Button { pick(index) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(index + 1).")
+                    .font(.ui(size: 12).monospacedDigit())
+                    .foregroundStyle(palette.inkMuted)
+                // Every row's name takes the width of the longest, with
+                // its checkmark, so the descriptions line up.
+                name(longestLabel, current: true)
+                    .hidden()
+                    .overlay(alignment: .leading) { name(option.label, current: isCurrent) }
+                if let detail = option.detail {
+                    Text(detail)
+                        .font(.ui(size: 12))
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 6)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .fill(index == highlighted ? palette.accent.opacity(0.16) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ListRowPress())
+        .onHover { if $0 { highlight(index) } }
+        .accessibilityLabel(isCurrent ? "\(option.label), current" : option.label)
+    }
 }
 
 /// A row in one of the lists above the message box, dimmed while the
@@ -2311,6 +2661,9 @@ private struct ModelPicker: View {
     let pickEffort: (EffortLevel) -> Void
     /// The pointer moved onto a row, which takes the highlight.
     let highlight: (Int) -> Void
+    /// The row the pointer last took, so scrolling under it doesn't chase
+    /// the highlight and fight the trackpad.
+    @State private var hovered: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -2320,54 +2673,24 @@ private struct ModelPicker: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 4)
                 .padding(.bottom, 4)
-            ForEach(Array(catalog.models.enumerated()), id: \.element.id) { index, choice in
-                let isCurrent = choice.matches(current)
-                Button { pick(choice) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(index + 1).")
-                            .font(.ui(size: 12).monospacedDigit())
-                            .foregroundStyle(palette.inkMuted)
-                        HStack(spacing: 4) {
-                            Text(isCurrent ? current ?? choice.name : choice.name)
-                                .font(.ui(size: 13, weight: .semibold))
-                                .foregroundStyle(palette.ink)
-                            if choice.isEconomy {
-                                Image(systemName: "leaf.fill")
-                                    .font(.ui(size: 10, weight: .semibold))
-                                    .foregroundStyle(palette.done)
-                                    .accessibilityHidden(true)
-                            }
-                            if isCurrent {
-                                Image(systemName: "checkmark")
-                                    .font(.ui(size: 10, weight: .bold))
-                                    .foregroundStyle(palette.accent)
-                            }
-                        }
-                        .frame(minWidth: 96, alignment: .leading)
-                        Text(choice.summary)
-                            .font(.ui(size: 12))
-                            .foregroundStyle(palette.inkMuted)
-                            .lineLimit(1)
-                        if choice.usesLimitsFaster {
-                            Label(ModelChoice.usesLimitsFasterNote, systemImage: "flame.fill")
-                                .font(.ui(size: 11, weight: .medium))
-                                .foregroundStyle(ModelChoice.costlyColor)
-                                .lineLimit(1)
-                                .help(ModelChoice.usesLimitsFasterHelp)
-                        }
-                        Spacer(minLength: 6)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(index == highlighted ? palette.accent.opacity(0.16) : .clear))
-                    .contentShape(Rectangle())
+            // A long catalog (OpenRouter lists hundreds) scrolls in a capped
+            // box rather than running off the top of the window, and keeps
+            // the highlighted row in sight as the arrow keys move it.
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) { rows }
                 }
-                .buttonStyle(ListRowPress())
-                .onHover { if $0, canSwitch { highlight(index) } }
-                .disabled(!canSwitch)
-                .opacity(canSwitch ? 1 : 0.6)
-                .accessibilityLabel(isCurrent ? "\(choice.name), current model" : choice.name)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: Self.maxListHeight)
+                .onAppear { scroll(proxy, anchor: .center) }
+                .onChange(of: highlighted) { _, row in
+                    // A keyboard move ends pointer tracking: clear the
+                    // remembered row so arrowing back to it scrolls again.
+                    if row != hovered {
+                        hovered = nil
+                        scroll(proxy, anchor: nil)
+                    }
+                }
             }
             effortRow
             Text(canSwitch ? "↑↓ model · ←→ effort · Return to switch · Esc to cancel"
@@ -2380,7 +2703,68 @@ private struct ModelPicker: View {
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .benchGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
+    }
+
+    /// Taller than this and the list scrolls: about a dozen rows.
+    private static let maxListHeight: CGFloat = 360
+
+    private var rows: some View {
+        ForEach(Array(catalog.models.enumerated()), id: \.element.id) { index, choice in
+            let isCurrent = choice.matches(current)
+            Button { pick(choice) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(index + 1).")
+                        .font(.ui(size: 12).monospacedDigit())
+                        .foregroundStyle(palette.inkMuted)
+                    HStack(spacing: 4) {
+                        Text(isCurrent ? current ?? choice.name : choice.name)
+                            .font(.ui(size: 13, weight: .semibold))
+                            .foregroundStyle(palette.ink)
+                        if choice.isEconomy {
+                            Image(systemName: "leaf.fill")
+                                .font(.ui(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.done)
+                                .accessibilityHidden(true)
+                        }
+                        if isCurrent {
+                            Image(systemName: "checkmark")
+                                .font(.ui(size: 10, weight: .bold))
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                    .frame(minWidth: 96, alignment: .leading)
+                    Text(choice.summary)
+                        .font(.ui(size: 12))
+                        .foregroundStyle(palette.inkMuted)
+                        .lineLimit(1)
+                    if choice.usesLimitsFaster {
+                        Label(ModelChoice.usesLimitsFasterNote, systemImage: "flame.fill")
+                            .font(.ui(size: 11, weight: .medium))
+                            .foregroundStyle(ModelChoice.costlyColor)
+                            .lineLimit(1)
+                            .help(ModelChoice.usesLimitsFasterHelp)
+                    }
+                    Spacer(minLength: 6)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                    .fill(index == highlighted ? palette.accent.opacity(0.16) : .clear))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ListRowPress())
+            .onHover { if $0, canSwitch { hovered = index; highlight(index) } }
+            .disabled(!canSwitch)
+            .opacity(canSwitch ? 1 : 0.6)
+            .accessibilityLabel(isCurrent ? "\(choice.name), current model" : choice.name)
+        }
+    }
+
+    /// Brings the highlighted row into view; a nil anchor scrolls only as far as it takes.
+    private func scroll(_ proxy: ScrollViewProxy, anchor: UnitPoint?) {
+        guard catalog.models.indices.contains(highlighted) else { return }
+        proxy.scrollTo(catalog.models[highlighted].id, anchor: anchor)
     }
 
     /// Effort, as five steps to click, like the dots in Claude Code's list.
@@ -2624,7 +3008,7 @@ private struct FileSuggestions: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                         .fill(index == highlighted ? palette.accent.opacity(0.16) : .clear))
                     .contentShape(Rectangle())
                 }
@@ -2641,7 +3025,7 @@ private struct FileSuggestions: View {
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .benchGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
     }
 }
 
@@ -2689,7 +3073,7 @@ private struct CommandSuggestions: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                         .fill(index == highlighted ? palette.accent.opacity(0.16) : .clear))
                     .contentShape(Rectangle())
                 }
@@ -2707,7 +3091,7 @@ private struct CommandSuggestions: View {
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .benchGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
     }
 
     private func tag(_ command: SlashCommand) -> String? {
@@ -2728,8 +3112,8 @@ private struct ScrollEdgesWatcher: NSViewRepresentable {
     /// Passed so a change in the text or focus checks again.
     let text: String
     let isFocused: Bool
-    /// The cursor's color. Over glass in dark mode the system's own came
-    /// out dark on dark, so it's set to the text's color.
+    /// The cursor's color. In dark mode the system's own came out dark
+    /// on dark, so it's set to the text's color.
     let caret: NSColor
     let report: (Edge.Set) -> Void
     /// Where the cursor is while typing (a UTF-16 offset), -1 with text
@@ -2767,18 +3151,27 @@ private struct ScrollEdgesWatcher: NSViewRepresentable {
 
         /// The text field drawn over this view.
         private var field: NSTextField? {
-            guard let root = window?.contentView else { return nil }
-            let frame = convert(bounds, to: nil)
+            guard let window, let root = window.contentView else { return nil }
+            let frame = convert(bounds, to: nil).insetBy(dx: 2, dy: 2)
+            func covers(_ field: NSTextField) -> Bool {
+                field.isEditable && field.convert(field.bounds, to: nil).intersects(frame)
+            }
+            // Found once and kept while it's still over this view: the
+            // search goes through every view in the window, kept chats
+            // included, and this runs on every update of the message box.
+            if let found = foundField, found.window === window, covers(found) { return found }
             func search(_ view: NSView) -> NSTextField? {
-                if let field = view as? NSTextField, field.isEditable,
-                   field.convert(field.bounds, to: nil).intersects(frame.insetBy(dx: 2, dy: 2)) { return field }
+                if view.isHidden { return nil }
+                if let field = view as? NSTextField, covers(field) { return field }
                 for child in view.subviews {
                     if let found = search(child) { return found }
                 }
                 return nil
             }
-            return search(root)
+            foundField = search(root)
+            return foundField
         }
+        private weak var foundField: NSTextField?
 
         func check() {
             guard let field else { return }
@@ -3051,11 +3444,9 @@ enum ComposerRig {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .benchSafeAreaBar(edge: .bottom, spacing: 0) {
-                BenchGlassContainer(spacing: 4) {
-                    VStack(spacing: 10) {
-                        Composer(session: session, draft: $draft, attachments: $attachments, send: {}, sendRightAway: {},
-                                 interrupt: {}, switchModel: { _ in }, setEffort: { _ in }, runCommand: { _ in })
-                    }
+                VStack(spacing: 10) {
+                    Composer(session: session, draft: $draft, attachments: $attachments, send: {}, sendRightAway: {},
+                             interrupt: {}, switchModel: { _ in }, setEffort: { _ in }, runCommand: { _ in })
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)

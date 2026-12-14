@@ -26,6 +26,10 @@ settings:
 packages:
   BenchKit:
     path: BenchKit
+  # The new iPhone app's database (BenchNext/Store).
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    exactVersion: 7.5.0
   # Updates for the Mac app. Keep in step with scripts/sparkle-tools.sh.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
@@ -59,6 +63,14 @@ targets:
         buildPhase: resources
       # Icons people can switch to in Settings (AppIconChoice in BenchKit).
       - path: AppIcons
+        buildPhase: resources
+      # The website's night scenes, behind the welcome (NightScene). The same
+      # files the site serves.
+      - path: website/assets/img/sunset.webp
+        buildPhase: resources
+      - path: website/assets/img/forest.webp
+        buildPhase: resources
+      - path: website/assets/img/lake.webp
         buildPhase: resources
       # libghostty looks for these next to the app binary (Contents/Resources).
       - path: vendor/ghostty-resources/ghostty
@@ -97,6 +109,12 @@ targets:
         # refuses without asking.
         NSRemindersFullAccessUsageDescription: An agent or tool running in one of your Workbench tabs wants to see and change your reminders.
         NSAppleEventsUsageDescription: An agent or tool running in one of your Workbench tabs wants to use AppleScript to control this app.
+        # Calendar works the same way as Reminders (issue #119). A tool can
+        # ask to read and change events or only to add them, and each ask
+        # has its own text. Tools built before macOS 14 ask with the old key.
+        NSCalendarsFullAccessUsageDescription: An agent or tool running in one of your Workbench tabs wants to see and change your calendar events.
+        NSCalendarsWriteOnlyAccessUsageDescription: An agent or tool running in one of your Workbench tabs wants to add events to your calendar.
+        NSCalendarsUsageDescription: An agent or tool running in one of your Workbench tabs wants to see and change your calendar events.
         # The sessions dashboard in the menu bar, on macOS 27.3 and later
         # (MacActivity, and the BenchWidgets extension that draws it).
         NSSupportsLiveActivities: true
@@ -168,8 +186,8 @@ targets:
         # installs keep their settings and updates.
         PRODUCT_NAME: Workbench
         PRODUCT_MODULE_NAME: Bench
-        MARKETING_VERSION: "0.11.3"
-        CURRENT_PROJECT_VERSION: 75
+        MARKETING_VERSION: "0.14"
+        CURRENT_PROJECT_VERSION: 81
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -186,8 +204,6 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         DEAD_CODE_STRIPPING: YES
         OTHER_LDFLAGS: "-lc++"
-        # libghostty is built for Apple silicon only.
-        ARCHS: arm64
 
   # The Mac app's Live Activity: the sessions dashboard in the menu bar.
   # Live Activities need macOS 27.3, and Xcode 27.3 to build them in. An
@@ -219,14 +235,13 @@ targets:
         # Widget extensions must be sandboxed, though the app isn't.
         CODE_SIGN_ENTITLEMENTS: BenchMacWidgets/BenchMacWidgets.entitlements
         ENABLE_HARDENED_RUNTIME: YES
-        MARKETING_VERSION: "0.11.3"
-        CURRENT_PROJECT_VERSION: 75
+        MARKETING_VERSION: "0.14"
+        CURRENT_PROJECT_VERSION: 81
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
-        ARCHS: arm64
 
   # Tests for the Mac app's own model and companion code. BenchKit has its
   # own tests under BenchKit/Tests. Run with `make test`.
@@ -261,7 +276,6 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: YES
-        ARCHS: arm64
 
   # The session keeper and tab relay (see bench-session/main.swift).
   bench-session:
@@ -277,7 +291,6 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_HARDENED_RUNTIME: YES
         SKIP_INSTALL: YES
-        ARCHS: arm64
 
   # The iPhone companion. Installed on Matt's own phone only.
   BenchPhone:
@@ -291,6 +304,19 @@ targets:
       # The Lock Screen dashboard's and the widgets' drawing, which a debug
       # build of the app can show for a look without the Lock Screen.
       - path: BenchPhoneWidgets/DashboardViews.swift
+      # The website's night scenes and display face, behind the welcome
+      # (NightScene in BenchKit). The same files the site serves and the
+      # Mac app bundles, plus the Sunset painted tall for a phone.
+      - path: website/assets/img/sunset.webp
+        buildPhase: resources
+      - path: website/assets/img/sunset-portrait.webp
+        buildPhase: resources
+      - path: website/assets/img/forest.webp
+        buildPhase: resources
+      - path: website/assets/img/lake.webp
+        buildPhase: resources
+      - path: Bench/Resources/Fonts
+        buildPhase: resources
       - path: bench-icon.icon
         buildPhase: resources
       # Icons people can switch to in Settings (AppIconChoice in BenchKit).
@@ -322,8 +348,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: BenchPhone/BenchPhone.entitlements
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         PRODUCT_NAME: Bench
-        MARKETING_VERSION: "1.2.7"
-        CURRENT_PROJECT_VERSION: 85
+        MARKETING_VERSION: "1.2.8"
+        CURRENT_PROJECT_VERSION: 91
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -344,6 +370,105 @@ targets:
         INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: bench-icon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: icon-classic icon-ultraviolet icon-ember-ridge icon-lagoon icon-coral-pop
+
+  # The new iPhone and iPad app, built from scratch beside the current one
+  # (docs/sync-protocol.md). Its own bundle id, so both can be installed.
+  BenchNext:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: BenchNext
+      - path: Bench/Resources/Fonts
+        buildPhase: resources
+      # The website's Sunset, painted tall, behind the welcome (NightScene
+      # in BenchKit), as in the 1.x app.
+      - path: website/assets/img/sunset-portrait.webp
+        buildPhase: resources
+      - path: bench-icon.icon
+        buildPhase: resources
+    dependencies:
+      - package: BenchKit
+      - package: GRDB
+      - target: BenchNextWidgets
+    info:
+      path: BenchNext/Info.plist
+      properties:
+        # Where the app leaves what the widgets show.
+        BenchSharedKeychainGroup: $(AppIdentifierPrefix)$(BENCH_BUNDLE_PREFIX).BenchNext.shared
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: Workbench looks for your Mac on your home network.
+        NSBonjourServices:
+          - _workbench._tcp
+        UIBackgroundModes:
+          - remote-notification
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(BENCH_BUNDLE_PREFIX).BenchNext.refresh
+        CFBundleURLTypes:
+          - CFBundleURLName: $(BENCH_BUNDLE_PREFIX).BenchNext
+            CFBundleURLSchemes:
+              - workbench-next
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchNext
+        CODE_SIGN_ENTITLEMENTS: BenchNext/BenchNext.entitlements
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
+        PRODUCT_NAME: BenchNext
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: 6.0
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Workbench Next
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_NSCameraUsageDescription: "Workbench uses the camera to scan the pairing code shown in Workbench on your Mac."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Workbench can ask for Face ID before opening, and before pushing or discarding work."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Workbench listens while you hold the talk button, to type what you say."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Workbench turns what you say into text on this device."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents: YES
+        INFOPLIST_KEY_UIApplicationSupportsMultipleScenes: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: bench-icon
+
+  # The new app's widgets and Live Activity.
+  BenchNextWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: BenchNextWidgets
+      - path: BenchNext/Shared
+      - path: BenchPhoneWidgets/DashboardViews.swift
+    dependencies:
+      - package: BenchKit
+    info:
+      path: BenchNextWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Workbench Next
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        BenchSharedKeychainGroup: $(AppIdentifierPrefix)$(BENCH_BUNDLE_PREFIX).BenchNext.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchNext.widgets
+        PRODUCT_NAME: BenchNextWidgets
+        CODE_SIGN_ENTITLEMENTS: BenchNextWidgets/BenchNextWidgets.entitlements
+        MARKETING_VERSION: "2.0"
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: 6.0
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
 
   # Opens sealed notifications from the Mac before they're shown.
   BenchPhoneNotifications:
@@ -368,8 +493,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.notifications
         PRODUCT_NAME: BenchPhoneNotifications
         CODE_SIGN_ENTITLEMENTS: BenchPhoneNotifications/BenchPhoneNotifications.entitlements
-        MARKETING_VERSION: "1.2.7"
-        CURRENT_PROJECT_VERSION: 85
+        MARKETING_VERSION: "1.2.8"
+        CURRENT_PROJECT_VERSION: 91
         SWIFT_VERSION: 6.0
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -399,8 +524,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BENCH_BUNDLE_PREFIX).BenchPhone.widgets
         PRODUCT_NAME: BenchPhoneWidgets
         CODE_SIGN_ENTITLEMENTS: BenchPhoneWidgets/BenchPhoneWidgets.entitlements
-        MARKETING_VERSION: "1.2.7"
-        CURRENT_PROJECT_VERSION: 85
+        MARKETING_VERSION: "1.2.8"
+        CURRENT_PROJECT_VERSION: 91
         SWIFT_VERSION: 6.0
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES

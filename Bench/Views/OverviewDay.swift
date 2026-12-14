@@ -63,6 +63,7 @@ struct OverviewDay: View {
         .task(id: daysBack) {
             UsageLedger.shared.refresh()
             while !Task.isCancelled {
+                await Attention.shared.untilOnScreen()
                 await activity.refresh(day: dayStart, sources: DayActivity.sources(store.dayProjects(since: dayStart)), live: daysBack == 0 ? DayActivity.live(store: store, terminals: terminals) : [:])
                 try? await Task.sleep(for: .seconds(15))
             }
@@ -85,9 +86,9 @@ struct OverviewDay: View {
             if let parentID = project.parentID, store.project(parentID) != nil { store.selectedProjectID = parentID }
             return
         }
-        // The tab that needs you, or is working, when there is one.
+        // The tab that needs you, or the project's first session.
         let tab = items.first { $0.project.id == project.id && $0.activity == .waiting }
-            ?? items.first { $0.project.id == project.id && $0.activity != .idle }
+            ?? items.first { $0.project.id == project.id }
         store.selectedProjectID = project.id
         if let tab { store.selectTab(tab.tab.id, in: project.id) }
     }
@@ -193,7 +194,7 @@ struct OverviewDay: View {
             "Latest"
         }
         return VStack(alignment: .leading, spacing: 10) {
-            DayHeading(title)
+            SectionHeader(title, count: fresh.isEmpty ? nil : fresh.count)
             VStack(spacing: 0) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, event in
                     if index > 0 { Divider().opacity(0.6) }
@@ -227,9 +228,11 @@ struct OverviewDay: View {
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if event.kind == .needsYou {
+                    // An action, so the accent. The amber dot beside the
+                    // project already says it's waiting.
                     Text("Answer")
                         .font(.ui(size: 12, weight: .semibold))
-                        .foregroundStyle(Theme.Status.waiting)
+                        .foregroundStyle(Theme.accent)
                 }
             }
             .padding(.vertical, 9)
@@ -248,7 +251,7 @@ struct OverviewDay: View {
         let most = max(top.first?.day.workingTime ?? 1, 1)
         let cost = daysBack == 0 ? UsageLedger.shared.cost(since: dayStart) : 0
         return VStack(alignment: .leading, spacing: 10) {
-            DayHeading("Where the day went")
+            SectionHeader("Where the day went")
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(top) { row in
                     let (project, day) = (row.project, row.day)
@@ -430,7 +433,7 @@ private struct DayTimelinePanel: View {
             let width = geo.size.width
             let x = { (date: Date) in width * min(1, max(0, date.timeIntervalSince(range.start) / length)) }
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.045))
+                RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Color.primary.opacity(0.045))
                 ForEach(day.work, id: \.self) { span in
                     bar(span, color: ActivityBackground.working, x: x)
                 }
@@ -441,7 +444,7 @@ private struct DayTimelinePanel: View {
                     Circle()
                         .fill(Theme.Status.done)
                         .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(UsagePanel.fill, lineWidth: 1.5))
                         .offset(x: x(finish.at) - 4.5)
                         .help("Finished at \(finish.at.formatted(date: .omitted, time: .shortened))" + (finish.summary.map { "\n\($0)" } ?? ""))
                 }
@@ -463,7 +466,7 @@ private struct DayTimelinePanel: View {
         let left = x(span.start)
         let time = "\(span.start.formatted(date: .omitted, time: .shortened)) to \(span.end.formatted(date: .omitted, time: .shortened))"
         let what = span.kind == .working ? "Worked" : "Waited on you"
-        return RoundedRectangle(cornerRadius: 4, style: .continuous)
+        return RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
             .fill(color)
             .frame(width: max(3, x(span.end) - left), height: 16)
             .offset(x: left)
@@ -489,11 +492,11 @@ private struct DayTimelinePanel: View {
 
     @ViewBuilder private var legendItems: some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3).fill(ActivityBackground.working).frame(width: 14, height: 8)
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(ActivityBackground.working).frame(width: 14, height: 8)
             Text("Working")
         }
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3).fill(Theme.Status.waiting).frame(width: 14, height: 8)
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Theme.Status.waiting).frame(width: 14, height: 8)
             Text("Waiting on you")
         }
         HStack(spacing: 6) {
@@ -519,16 +522,7 @@ private struct DayTimelinePanel: View {
 
 /// The card behind each part of the day.
 private struct DayPanel: View {
-    var tint: Color?
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Color(nsColor: .controlBackgroundColor))
-            .overlay {
-                if let tint { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(0.1)) }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint?.opacity(0.5) ?? Color.primary.opacity(0.08)))
-    }
+    var body: some View { CardBackground() }
 }
 
 private struct DayTile<Value: View>: View {
@@ -552,21 +546,10 @@ private struct DayTile<Value: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 66, alignment: .topLeading)
-        .background(DayPanel(tint: tint))
+        // A long wait shows in the figure's color alone. An amber box
+        // around it too made it the loudest thing on the page.
+        .background(DayPanel())
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct DayHeading: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.ui(size: 11, weight: .bold))
-            .kerning(0.5)
-            .foregroundStyle(.secondary)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -32,7 +32,7 @@ public struct PairingInfo: Codable, Sendable, Hashable {
         self.relay = relay
     }
 
-    private static let localOnlySuffix = ".local-only.workbench"
+    static let localOnlySuffix = ".local-only.workbench"
 
     /// A stand-in host for a Mac paired without Tailscale. It isn't a real
     /// name, so it only identifies the Mac on the phone.

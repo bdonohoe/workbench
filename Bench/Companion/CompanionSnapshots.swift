@@ -17,7 +17,6 @@ struct CompanionSnapshots {
     let ports: PortScanner
     /// Each project's dev command, read from disk at most every 10 seconds
     /// rather than on every snapshot.
-    private let devCommands = DevCommandCache()
     /// Which projects were working at the last snapshot, to read a repo
     /// again when its agent stops.
     private let finishes = FinishTracker()
@@ -115,6 +114,9 @@ struct CompanionSnapshots {
         let problem = terminals.companionReplyProblem(tabID: tab.id, here: here)
         let trust = terminals.startupPrompt(tabID: tab.id)?.question
         let plan = trust == nil && details?.questions == nil ? terminals.planApproval(tabID: tab.id) : nil
+        // Before the first message, some agents' hooks haven't said which
+        // model it is, but their screen has.
+        let shown = session.model == nil || session.effort == nil ? terminals.screenModel(tabID: tab.id) : nil
         var snapshot = CompanionSession(
             id: tab.id,
             title: tab.customTitle ?? session.terminalTitle ?? tab.title,
@@ -122,12 +124,12 @@ struct CompanionSnapshots {
             prompt: details?.prompt,
             action: details?.action,
             question: trust?.question ?? details?.question,
-            isAllowOrDeny: details?.isAllowOrDeny ?? false,
+            isAllowOrDeny: trust == nil && details?.isAllowOrDeny == true,
             summary: details?.summary,
             stoppedAt: details?.stoppedAt,
             contextTokens: session.usage?.contextTokens,
             contextWindow: session.usage?.window,
-            model: session.model,
+            model: session.model ?? shown?.model,
             remoteHost: session.remoteHost,
             canReply: problem == nil,
             replyProblem: problem,
@@ -141,7 +143,7 @@ struct CompanionSnapshots {
             note: session.note,
             noteAt: session.noteAt,
             promptAt: details?.promptAt,
-            effort: session.effort,
+            effort: session.effort ?? shown?.effort,
             command: details?.command,
             permissionMode: terminals.permissionMode(tabID: tab.id)?.rawValue,
             isStarting: terminals.isStartingClaude(tabID: tab.id))
@@ -271,7 +273,7 @@ struct CompanionSnapshots {
     /// server first, then your own.
     func companionShortcuts(for project: Project) -> [CompanionShortcut] {
         var found: [(id: String, name: String, symbol: String, command: String, inTabBar: Bool)] = []
-        if shortcuts.showsDevButton, let dev = devCommands.command(in: project.url) {
+        if shortcuts.showsDevButton, let dev = PackageManager.cachedDevCommand(in: project.url) {
             found.append(("dev", dev, "play.fill", dev, true))
         }
         for shortcut in shortcuts.shortcuts(for: project) {
@@ -293,7 +295,7 @@ struct CompanionSnapshots {
     /// it reuses a running tab.
     private func shortcut(_ id: String, in project: Project) -> (command: String, reuses: Bool)? {
         if id == "dev" {
-            return shortcuts.showsDevButton ? PackageManager.devCommand(in: project.url).map { ($0, true) } : nil
+            return shortcuts.showsDevButton ? PackageManager.cachedDevCommand(in: project.url).map { ($0, true) } : nil
         }
         return shortcuts.shortcuts(for: project).first { $0.id.uuidString == id }.map { ($0.command, $0.reusesRunningTab) }
     }
@@ -362,7 +364,8 @@ struct CompanionSnapshots {
     func startAgent(parentID: UUID, prompt: String, branch: String, base: String?,
                     fromQueue: Bool = false) async throws -> (project: UUID, tab: UUID?)? {
         guard let parent = store.project(store.rootID(of: parentID)) else { return nil }
-        let branch = branch.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? Worktrees.suggestBranch(from: prompt)
+        let typed = branch.trimmingCharacters(in: .whitespaces).nilIfEmpty
+        let branch = if let typed { typed } else { await Worktrees.unusedBranch(Worktrees.suggestBranch(from: prompt), repo: parent.url) }
         var start = base?.trimmingCharacters(in: .whitespaces).nilIfEmpty
         if start == nil { start = await AgentLauncher.preferredBase(repo: parent.url) }
         let id = try await AgentLauncher.start(parent: parent, branch: branch, base: start, prompt: prompt,
@@ -530,17 +533,5 @@ struct CompanionSnapshots {
         guard let data = rep.representation(using: .png, properties: [:]) else { return nil }
         pngCache[id] = (ObjectIdentifier(image), data)
         return data
-    }
-}
-
-/// `PackageManager.devCommand`, remembered for a few seconds per folder.
-private final class DevCommandCache {
-    private var cache: [URL: (read: Date, command: String?)] = [:]
-
-    func command(in folder: URL) -> String? {
-        if let hit = cache[folder], Date().timeIntervalSince(hit.read) < 10 { return hit.command }
-        let command = PackageManager.devCommand(in: folder)
-        cache[folder] = (Date(), command)
-        return command
     }
 }

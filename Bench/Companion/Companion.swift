@@ -95,6 +95,10 @@ final class Companion {
         push.pairingToken = token
         server.onRegisterDashboard = { [weak self] token, ended in self?.push.registerDashboard(token: token, ended: ended) }
         server.onNotificationPrefs = { [weak self] token, muted in self?.push.setMuted(muted, token: token) }
+        server.onPhoneConnected = { [weak self] in self?.onPhoneConnected?() }
+        server.onDeviceAdded = { name in
+            Toasts.shared.show("\(name) is paired", subtitle: "You can remove it in Settings, under Remote Access.", symbol: "iphone")
+        }
         snapshots.terminals.notifier.remote = { [weak self] event in self?.handle(event) }
         // As saved, until Tailscale and the identity have been checked.
         push.hostName = identityHost
@@ -218,6 +222,9 @@ final class Companion {
     /// Called when the companion is switched on, so queued prompts are
     /// checked right away. Set by the app.
     @ObservationIgnored var onTurnedOn: (() -> Void)?
+    /// Called when a paired phone connects, so prompts it queued while it
+    /// couldn't reach this Mac are picked up then. Set by the app.
+    @ObservationIgnored var onPhoneConnected: (() -> Void)?
 
     /// The host plus any path, as the phone connects to it.
     var address: String? { hostName.map { $0 + servePath } }
@@ -225,6 +232,15 @@ final class Companion {
     /// What the QR code holds. With the local identity, always there, with
     /// the home network part. Without it (it failed to load), only when
     /// Tailscale has an address, as before.
+    /// The new app's pairing code: how to reach this Mac, its key, and a
+    /// code that works once. Nil until there's a way to reach the Mac.
+    func enrollOffer(now: Date = .now) -> EnrollOffer? {
+        guard let host = pairing?.host else { return nil }
+        let key = DeviceKeys.fingerprint(server.deviceKey.publicKey.x963Representation)
+        return EnrollOffer(host: host, mac: localIdentity?.macID, certificate: localIdentity?.fingerprint, key: key,
+                           code: server.offers.current(now: now), macName: Host.current().localizedName ?? "Mac")
+    }
+
     var pairing: PairingInfo? {
         if let localIdentity, let identityHost {
             return PairingInfo(host: identityHost, token: token,
@@ -261,6 +277,7 @@ final class Companion {
             MainActor.assumeIsolated { self?.sweep() }
         }
         // In the common modes, so a long scroll or resize doesn't pause it.
+        timer.tolerance = timer.timeInterval * Timer.toleranceShare
         RunLoop.main.add(timer, forMode: .common)
         activityTimer = timer
     }

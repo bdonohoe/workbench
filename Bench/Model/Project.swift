@@ -11,6 +11,8 @@ enum TabKind: String, Codable, CaseIterable {
     case preview
     case file
     case review
+    /// The project's GitHub repo: its open issues and pull requests.
+    case github
 
     var defaultTitle: String {
         switch self {
@@ -20,6 +22,7 @@ enum TabKind: String, Codable, CaseIterable {
         case .preview: "Browser"
         case .file: "File"
         case .review: "Review"
+        case .github: "GitHub"
         }
     }
 
@@ -31,6 +34,7 @@ enum TabKind: String, Codable, CaseIterable {
         case .preview: "globe"
         case .file: "doc.text"
         case .review: "checklist"
+        case .github: "arrow.triangle.pull"
         }
     }
 }
@@ -218,6 +222,21 @@ struct LinearLink: Codable, Hashable {
     /// Like "ENG-412".
     var identifier: String
     var url: URL
+    /// The ticket's title when the agent started, for the name of its
+    /// row. Nil for agents started before titles were kept.
+    var title: String?
+}
+
+/// The GitHub issue or pull request an agent was started from.
+struct GitHubLink: Codable, Hashable {
+    enum Kind: String, Codable { case issue, pullRequest }
+
+    var kind: Kind
+    var number: Int
+    var url: URL
+    /// Its title when the agent started, for the name of its row. Nil
+    /// for agents started before titles were kept.
+    var title: String?
 }
 
 struct Project: Codable, Identifiable, Hashable {
@@ -242,7 +261,8 @@ struct Project: Codable, Identifiable, Hashable {
     /// yours. Workbench lists it but never deletes it. nil for any worktree
     /// Workbench made, including ones saved before this existed.
     var madeOutsideWorkbench: Bool?
-    /// A name you gave the project in the sidebar. nil shows the folder's.
+    /// A name you gave the project in the sidebar. nil shows the folder's,
+    /// or for an agent, the name worked out from its ticket or branch.
     var customName: String?
 
     /// Worktree setup, set on a regular project: files copied into each new
@@ -263,6 +283,9 @@ struct Project: Codable, Identifiable, Hashable {
     /// For an agent started from a Linear ticket: which ticket, for the
     /// badge on its row. nil for every other project.
     var linear: LinearLink?
+    /// For an agent started from a GitHub issue or pull request: which
+    /// one, so its page can say an agent is on it. nil for the rest.
+    var github: GitHubLink?
 
     /// Pairs of tabs (terminals, or a page beside one) shown side by side or stacked. A tab is in
     /// at most one pair. nil when there are none.
@@ -369,6 +392,9 @@ struct ReviewTarget: Codable, Hashable {
     /// Set to read through what one turn of a Claude tab changed, rather
     /// than a commit or the branch.
     var turn: Turn?
+    /// Set for a pull request's page: its number. The page explains the
+    /// pull request in plain words instead of showing a diff.
+    var pullRequest: Int?
 
     /// A turn of a Claude tab's conversation.
     struct Turn: Codable, Hashable {
@@ -384,6 +410,10 @@ struct ReviewTarget: Codable, Hashable {
 
     static func commit(_ commit: Commit) -> ReviewTarget {
         ReviewTarget(commit: commit.hash, title: commit.subject)
+    }
+
+    static func pullRequest(_ number: Int) -> ReviewTarget {
+        ReviewTarget(commit: nil, title: "Pull Request #\(number)", pullRequest: number)
     }
 
     static func branch(_ name: String?) -> ReviewTarget {

@@ -114,7 +114,7 @@ enum Chime {
               let window = NSApp.keyWindow ?? NSApp.mainWindow, window.attachedSheet == nil else { return }
         UserDefaults.standard.set(true, forKey: askedKey)
 
-        let alert = NSAlert()
+        let alert = BenchAlert()
         switch kind {
         case .finished:
             alert.messageText = "That sound means an agent finished"

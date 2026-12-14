@@ -153,7 +153,8 @@ struct SessionView: View {
                           switching: $switchingModel,
                           switchTab: { navigator.switchTab(projectID: projectID, sessionID: $0, isSplit: isSplitLayout) },
                           switchModel: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
-                          setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) })
+                          setEffort: { client.reply(sessionID: sessionID, text: $0.command, attachments: []) },
+                          setMode: { client.setPermissionMode(sessionID: sessionID, mode: $0) })
         } else {
             // The tab is gone from the Mac (or hasn't been heard of yet,
             // while connecting): keep a way back.
@@ -175,7 +176,7 @@ struct SessionView: View {
                     // permission first, else the checklist (with the agents
                     // counted on it), else the agents, else a note.
                     if let session, let questions = session.questions {
-                        QuestionCard(questions: questions, plan: PlanText.forApproval(questions, in: messages), agentName: session.agentTitle) { answers in
+                        QuestionCard(questions: questions, plan: PlanText.forApproval(questions, in: messages), agentName: session.agentTitle, since: session.since) { answers in
                             answersSent += 1
                             client.answerQuestions(sessionID: sessionID, answers: answers)
                         }
@@ -204,7 +205,13 @@ struct SessionView: View {
                             .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
                             .transition(ChatMotion.card)
                     }
-                    if let session { composeBar(session) }
+                    // While a question or permission waits and nothing can be
+                    // sent, its card stands in for the message box, as on the
+                    // Mac. The draft lives here, so it's kept.
+                    if let session, !(!session.canReply && (session.questions != nil || session.isAllowOrDeny)) {
+                        composeBar(session)
+                            .transition(ChatMotion.card)
+                    }
                 }
                 .frame(maxWidth: Self.column)
                 .frame(maxWidth: .infinity)
@@ -701,8 +708,19 @@ private struct SessionHeader: View {
     let switchTab: (UUID) -> Void
     let switchModel: (ModelChoice) -> Void
     let setEffort: (EffortLevel) -> Void
+    /// Switches the permission mode, from the Bypass warning.
+    let setMode: (PermissionMode) -> Void
 
     private var tint: Color { PhoneTheme.color(for: session.activity) ?? PhoneTheme.inkMuted }
+
+    /// Bypass is the one mode worth a warning on screen. It sits up here
+    /// with the session's status, not in the message box, where it took
+    /// room from what you type. Tap it to pick another mode.
+    @ViewBuilder private func bypassPill(compact: Bool, bare: Bool = false) -> some View {
+        if session.permissionMode.flatMap(PermissionMode.init(rawValue:)) == .bypass {
+            ModePill(mode: .bypass, set: setMode, compact: compact, bare: bare)
+        }
+    }
 
     /// On an iPad the inspector's button sits beside the details button.
     @Environment(\.inspector) private var inspector
@@ -749,6 +767,7 @@ private struct SessionHeader: View {
                     .font(.caption.weight(.medium))
                     .lineLimit(1)
                 }
+                bypassPill(compact: true, bare: true)
                 if let tokens = session.contextTokens, let window = session.contextWindow {
                     ContextRing(tokens: tokens, window: window)
                         .padding(.leading, 2)
@@ -859,6 +878,7 @@ private struct SessionHeader: View {
                 .lineLimit(1)
                 .contentTransition(.opacity)
             if !inTitleRow { Spacer(minLength: 6) }
+            bypassPill(compact: inTitleRow)
             // Kept whole: the status beside it gives way first.
             if let tokens = session.contextTokens, let window = session.contextWindow {
                 if !inTitleRow {
@@ -1188,6 +1208,8 @@ private struct ModePill: View {
     let set: (PermissionMode) -> Void
     /// Only its symbol, where there's no room for its name.
     var compact = false
+    /// Only the symbol, with no capsule or arrows, for the tightest spots.
+    var bare = false
     @State private var switching: PermissionMode?
 
     private var shown: PermissionMode { switching ?? mode }
@@ -1209,6 +1231,12 @@ private struct ModePill: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
+            if bare {
+                Image(systemName: shown.symbol)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(shown == .bypass ? PhoneTheme.error : PhoneTheme.inkMuted)
+                    .touchArea(horizontal: 8, vertical: 10)
+            } else {
             HStack(spacing: 4) {
                 Image(systemName: shown.symbol)
                     .imageScale(.small)
@@ -1226,6 +1254,7 @@ private struct ModePill: View {
             .foregroundStyle(shown == .bypass ? PhoneTheme.error : PhoneTheme.inkMuted)
             .composerPill(fill: shown == .bypass ? PhoneTheme.error.opacity(0.14) : PhoneTheme.ink.opacity(0.07))
             .animation(.easeInOut(duration: 0.15), value: shown)
+            }
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.selection, trigger: shown)
@@ -1799,7 +1828,7 @@ private struct ComposeBar: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.8)))
                         }
                         TextField(isShellCommand ? "Command to run" : isSideQuestion ? "Ask a side question" : !session.canReply ? "Can't send right now" : session.activity == .working ? "Queue a message for \(session.agentTitle)" : "Message \(session.agentTitle)",
-                                  text: $field, axis: .vertical)
+                                  text: $field, selection: $selection, axis: .vertical)
                             // An iPad has room for a pasted paragraph or two;
                             // an iPhone keeps it short, above the keyboard.
                             .lineLimit(1...(horizontalSizeClass == .regular ? 14 : 6))
@@ -1814,11 +1843,22 @@ private struct ComposeBar: View {
                             .focused(focused)
                             .disabled(!session.canReply)
                             // With a hardware keyboard (an iPad's, usually),
-                            // Return sends and Shift-Return starts a new line,
-                            // as on the Mac. The on-screen keyboard is unchanged.
+                            // Return sends and Shift-Return (or Option-Return)
+                            // starts a new line, as on the Mac. The field
+                            // adds no line itself, and ends editing on any
+                            // hardware Return even when it's handled here,
+                            // so the line goes in from here and the field
+                            // is focused again. (Sending puts the keyboard
+                            // away, as before.) The on-screen keyboard is
+                            // unchanged.
                             .onKeyPress(.return, phases: .down) { press in
-                                guard !press.modifiers.contains(.shift), !press.modifiers.contains(.option) else { return .ignored }
-                                if canSend { submit() }
+                                if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
+                                    insertNewline()
+                                    // After the field lets go: a moment later.
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { focused.wrappedValue = true }
+                                } else if canSend {
+                                    submit()
+                                }
                                 return .handled
                             }
                             // Also with a hardware keyboard: Escape, or
@@ -1834,21 +1874,6 @@ private struct ComposeBar: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                    // Bypass is the one mode worth seeing while you type.
-                    if mode == .bypass, !isShellCommand, !isSideQuestion {
-                        Button { showsSheet = true } label: {
-                            Label("Bypass", systemImage: PermissionMode.bypass.symbol)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(PhoneTheme.error)
-                                .padding(.horizontal, 9)
-                                .frame(height: 28)
-                                .background(PhoneTheme.error.opacity(0.14), in: Capsule())
-                                .frame(height: 40)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Permission mode, Bypass")
-                        .accessibilityHint("Shows the model, effort and permission mode")
-                    }
                     sendButton
             }
             .padding(8)
@@ -2103,6 +2128,25 @@ private struct ComposeBar: View {
     /// typed has landed in what it's bound to. Bound to the draft through
     /// a mapping, it kept showing the `!` beside the chip.
     @State private var field = ""
+    /// Where the cursor is in the field, so Shift-Return can put a new
+    /// line there.
+    @State private var selection: TextSelection?
+
+    /// Puts a line break in place of what's selected, or at the cursor,
+    /// and leaves the cursor after it. With no cursor known, it goes at
+    /// the end.
+    private func insertNewline() {
+        var text = field
+        var range = text.endIndex..<text.endIndex
+        if case .selection(let selected)? = selection?.indices,
+           selected.lowerBound >= text.startIndex, selected.upperBound <= text.endIndex {
+            range = selected
+        }
+        let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+        text.replaceSubrange(range, with: "\n")
+        field = text
+        selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: offset + 1))
+    }
 
     /// Works the draft out from what was typed, then takes the `!` (and a
     /// space typed after it out of habit) back out of the field.

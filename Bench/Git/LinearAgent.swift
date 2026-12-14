@@ -35,7 +35,7 @@ enum LinearAgent {
         ) { folder in
             try save(prepared, in: folder)
         }
-        store.setLinear(LinearLink(identifier: prepared.issue.identifier, url: prepared.issue.url), for: id)
+        store.setLinear(LinearLink(identifier: prepared.issue.identifier, url: prepared.issue.url, title: prepared.issue.title), for: id)
         return id
     }
 

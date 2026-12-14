@@ -64,8 +64,9 @@ nonisolated struct ClaudeTerminalDriver: AgentTerminalDriver {
     func trustFolder(in screen: String) -> String? {
         guard screen.contains("Yes, I trust this folder"), screen.contains("No, exit") else { return nil }
         let lines = screen.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        // Still asking, not left on screen after Claude Code quit.
-        guard lines.last(where: { !$0.isEmpty })?.hasPrefix("Enter to confirm") == true else { return nil }
+        // Still asking, not left on screen after Claude Code quit. Claude
+        // Code 2.1 writes the line in lowercase; older ones capitalized it.
+        guard lines.last(where: { !$0.isEmpty })?.lowercased().hasPrefix("enter to confirm") == true else { return nil }
         // A long path wraps onto more lines, up to the blank line after it.
         guard let heading = lines.firstIndex(where: { $0.hasPrefix("Accessing workspace") }) else { return "" }
         let rest = lines[(heading + 1)...].drop { $0.isEmpty }
@@ -123,8 +124,9 @@ nonisolated struct ClaudeTerminalDriver: AgentTerminalDriver {
 
     /// The keys that answer Claude's picker. A number picks an option (or
     /// ticks one, where several are allowed), Right moves on from a
-    /// multiple-choice question, and the last Return confirms the review
-    /// screen that several questions get. Writing your own answer picks
+    /// multiple-choice question (to the next question, or to Submit when
+    /// it's the only one), and the last Return confirms the review screen
+    /// that several questions get, or that Submit. Writing your own answer picks
     /// "Type something" and types it.
     ///
     /// A question with previews is laid out side by side, where a number
@@ -158,8 +160,10 @@ nonisolated struct ClaudeTerminalDriver: AgentTerminalDriver {
                 steps.append(.key(.digit(answer.selected[0] + 1)))
             }
         }
-        // With several questions, the picker ends on "Submit answers".
-        if questions.count > 1 { steps.append(.key(.returnKey)) }
+        // With several questions, the picker ends on "Submit answers". A
+        // lone multiple-choice question has its own Submit row instead,
+        // which Right moves to, so Return is needed there too.
+        if questions.count > 1 || questions.first?.multiSelect == true { steps.append(.key(.returnKey)) }
         return .success(steps)
     }
 }

@@ -4,8 +4,10 @@ import Foundation
 /// It answers the same messages a Mac would, from sample projects, and moves
 /// one session along on a timer so the list looks alive.
 @MainActor
-final class DemoServer {
-    var output: (ServerMessage) -> Void = { _ in }
+public final class DemoServer {
+    public var output: (ServerMessage) -> Void = { _ in }
+
+    public init() {}
 
     private var projects: [CompanionProject] = []
     private var transcripts: [UUID: [TranscriptMessage]] = [:]
@@ -28,7 +30,7 @@ final class DemoServer {
     private let notesSession = UUID(uuidString: "D3E00000-0000-4000-8000-000000000014")!
     private let blog = UUID(uuidString: "D3E00000-0000-4000-8000-000000000005")!
 
-    func start() {
+    public func start() {
         build()
         output(.welcome(macName: "Demo Mac", protocolVersion: companionProtocolVersion,
                         features: [CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.placement,
@@ -56,12 +58,12 @@ final class DemoServer {
         }
     }
 
-    func stop() {
+    public func stop() {
         timer?.cancel()
         timer = nil
     }
 
-    func receive(_ message: ClientMessage) {
+    public func receive(_ message: ClientMessage) {
         switch message {
         case .watchTranscript(let id):
             watching.insert(id)
@@ -129,7 +131,7 @@ final class DemoServer {
             place(id) { $0.section = active ? .active : .inactive }
         case .hello, .ping, .unwatchChanges, .unwatchFiles, .registerPush, .notificationPrefs, .registerActivity, .registerActivityStart, .registerDashboard, .features, .takeBackQueue, .sendQueueNow, .image, .earlierTranscript, .setBaseRef, .refreshChanges, .closeSession, .removeAgent, .runShortcut, .stopShortcut, .dismissSideQuestion,
              .renameProject, .setProjectIcon, .showHiddenWorktrees, .removeProject, .hideExternalWorktree, .setNotifiesPhone,
-             .setClaudeAccount, .setPermissionMode, .writeFile, .browseFolder, .addProject:
+             .setClaudeAccount, .setPermissionMode, .writeFile, .browseFolder, .addProject, .device, .sync:
             break
         }
     }

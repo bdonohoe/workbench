@@ -69,7 +69,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
         guard let installNow else { return }
         if let terminals, case let kept = terminals.tabsKeptThroughQuit(), terminals.quitInterruptsWork(keeping: kept) {
             let busy = terminals.busyTabNames(skipping: kept)
-            let alert = NSAlert()
+            let alert = BenchAlert()
             alert.messageText = "Restart to update Workbench?"
             alert.informativeText = AppDelegate.interruptionText(busy, action: "Restarting")
             alert.addButton(withTitle: "Restart Now")
@@ -97,7 +97,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
     func restartWhenIdle() {
         restartsWhenIdle = true
         idleWatch?.invalidate()
-        idleWatch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        idleWatch = Timer.repeating(every: 3) { [weak self] _ in
             MainActor.assumeIsolated { self?.restartIfClaudeIsDone() }
         }
     }
@@ -140,7 +140,7 @@ final class Updater: NSObject, SPUUpdaterDelegate {
 
     private func watchForUnattended() {
         guard idleTimer == nil else { return }
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 5 * 60, repeats: true) { [weak self] _ in
+        idleTimer = Timer.repeating(every: 5 * 60) { [weak self] _ in
             MainActor.assumeIsolated { self?.installIfUnattended() }
         }
     }

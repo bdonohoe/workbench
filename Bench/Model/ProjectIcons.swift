@@ -147,7 +147,7 @@ final class ProjectIcons {
         do {
             try icons.setIcon(from: url, for: project)
         } catch {
-            NSAlert(error: error).runModal()
+            BenchAlert(error: error).runModal()
         }
     }
 

@@ -135,15 +135,15 @@ struct StickToBottom<Key: Equatable>: ViewModifier {
                 if !pinned {
                     Button {
                         pinned = true
-                        withAnimation(.easeOut(duration: 0.3)) { position.scrollTo(edge: .bottom) }
+                        withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
                     } label: {
                         Image(systemName: "arrow.down")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(palette.ink)
                             .frame(width: 32, height: 32)
                             #if os(macOS)
-                            // Glass on the Mac, floating with the message box.
-                            .benchGlass(in: .circle, interactive: true)
+                            // A plate on the Mac, like the message box it floats with.
+                            .plate(palette, in: Circle(), level: .mark)
                             #else
                             .background(Circle().fill(palette.surface).shadow(color: .black.opacity(0.12), radius: 6, y: 2))
                             .overlay(Circle().strokeBorder(palette.hairline))
@@ -347,17 +347,20 @@ public struct ChatHistory<Row: View>: View {
 
         var body: some View {
             Group {
-                switch stage {
-                case .space:
+                if stage == .space {
                     Color.clear.frame(height: space)
-                case .measuring:
-                    Color.clear.frame(height: space)
-                        .overlay(alignment: .top) {
-                            rows.fixedSize(horizontal: false, vertical: true).hidden()
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured($0) }
-                        }
-                case .drawn:
-                    rows
+                } else {
+                    // Measured and drawn as the same views: while measuring
+                    // they're invisible and the chunk keeps the space's
+                    // height, then they show where they are. Measuring in
+                    // an overlay and drawing elsewhere built every row twice.
+                    let measuring = stage == .measuring
+                    rows.fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measured($0) }
+                        .frame(height: measuring ? space : nil, alignment: .top)
+                        .opacity(measuring ? 0 : 1)
+                        .allowsHitTesting(!measuring)
+                        .accessibilityHidden(measuring)
                 }
             }
             .onGeometryChange(for: Extent.self) { proxy in

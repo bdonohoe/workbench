@@ -22,7 +22,7 @@ final class WorktreeCleaner {
     @ObservationIgnored private weak var terminals: TerminalManager?
     @ObservationIgnored private weak var pullRequests: PullRequests?
     @ObservationIgnored private var inFlight: Set<UUID> = []
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var timer: PacedTimer?
 
     init(store: AppStore, terminals: TerminalManager, pullRequests: PullRequests) {
         self.store = store
@@ -30,8 +30,10 @@ final class WorktreeCleaner {
         self.pullRequests = pullRequests
         // PR status updates itself; this also catches Claude going idle
         // after the merge, and new commits made since.
-        timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sweep() }
+        // Slower in the background, where nobody's waiting on the button,
+        // but still often enough for automatic cleanup to happen.
+        timer = PacedTimer(pace: { Attention.shared.pace(focused: 20, glance: 30, away: 120) }) { [weak self] in
+            self?.sweep()
         }
     }
 
@@ -95,7 +97,7 @@ final class WorktreeCleaner {
                 ? " \(names) may have uncommitted changes or unpushed commits, which will be lost."
                 : " These may have uncommitted changes or unpushed commits, which will be lost: \(names)."
         }
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Clean up \(worktrees.count) merged worktrees?"
         alert.informativeText = message
         alert.alertStyle = risky.isEmpty ? .warning : .critical
@@ -112,7 +114,7 @@ final class WorktreeCleaner {
                 }
             }
             guard !failures.isEmpty else { return }
-            let failed = NSAlert()
+            let failed = BenchAlert()
             failed.messageText = failures.count == 1 ? "One worktree couldn't be cleaned up" : "\(failures.count) worktrees couldn't be cleaned up"
             failed.informativeText = failures.joined(separator: "\n")
             failed.runModal()
@@ -149,7 +151,7 @@ final class WorktreeCleaner {
     }
 
     private func confirmAndRemove(_ worktree: Project, title: String, message: String, critical: Bool, button: String) {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.alertStyle = critical ? .critical : .warning
@@ -160,7 +162,7 @@ final class WorktreeCleaner {
             do {
                 try await remove(worktree)
             } catch {
-                NSAlert(error: error).runModal()
+                BenchAlert(error: error).runModal()
             }
         }
     }

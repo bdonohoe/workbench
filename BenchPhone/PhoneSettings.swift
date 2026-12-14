@@ -130,7 +130,7 @@ struct PhoneSettings: View {
         if !client.canMuteNotifications, client.status == .connected {
             return "Update Workbench on your Mac to choose which of these you get."
         }
-        return "These choices go to each Mac you pair. To see every session at a glance, tap the Lock Screen button at the top of Projects."
+        return "These choices go to each Mac you pair. To see every session on your Lock Screen, open the menu and tap Live Activity."
     }
 
     private func usageSection(_ usage: CompanionUsage) -> some View {
@@ -641,12 +641,12 @@ private struct MonthSpendPanel: View {
                             Text("\(Int(percent.rounded()))%")
                                 .fontWeight(.semibold)
                                 .monospacedDigit()
-                                .foregroundStyle(UsageColor.color(for: percent))
+                                .foregroundStyle(UsageColor.color(for: limit, at: now))
                         }
                     }
                     if limit.budget != nil {
                         ProgressView(value: percent, total: 100)
-                            .tint(UsageColor.color(for: percent))
+                            .tint(UsageColor.color(for: limit, at: now))
                     }
                     if let reset = limit.resetsAt, reset > now {
                         Text("Starts over \(reset.formatted(.dateTime.month(.wide).day())).\(limit.budget == nil ? " Set a monthly budget in Usage on your Mac." : "")")

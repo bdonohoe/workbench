@@ -45,11 +45,11 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     /// The line under the page's title.
     var subtitle: String {
         switch self {
-        case .general: "The editor your projects open in, what Workbench shares, and moving your setup to another Mac."
+        case .general: "The editor your projects open in, where links open, what Workbench shares, and moving your setup to another Mac."
         case .appearance: "Colors, fonts, and text size. The preview shows your choices as you make them."
         case .sidebar: "How your projects are sorted, and what the sidebar and the menu bar show while you work."
         case .notifications: "How Workbench gets your attention when an agent finishes or needs you, here and on your iPhone."
-        case .claude: "Claude Code and Codex: which you use, how their tabs open, and how their work is kept going and tidied up."
+        case .claude: "Claude Code, Codex and Antigravity: which you use, how their tabs open, and how their work is kept going and tidied up."
         case .accounts: "The accounts your agents sign in with. Give a project its own, like a work account for work projects."
         case .integrations: "Other services Workbench can read from, so agents can start from work you already have."
         case .shortcuts: "One-click tabs for commands you run often, and one-click messages to your agent."
@@ -180,8 +180,8 @@ struct SettingsSidebar: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             .strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Color.primary.opacity(0.07)))
         .padding(.horizontal, 2)
         .padding(.bottom, 4)
@@ -243,7 +243,7 @@ private struct SearchResultRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                     .fill(Color.primary.opacity(isCurrent ? 0.08 : (isHovering ? 0.05 : 0)))
             }
             .contentShape(Rectangle())
@@ -275,7 +275,7 @@ private struct SidebarNavRow: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                     .fill(isSelected ? TerminalTheme.shared.selectedRow ?? Color(nsColor: .controlBackgroundColor)
                                      : Color.primary.opacity(isHovering ? 0.05 : 0))
                     .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 3, y: 1)
@@ -308,6 +308,7 @@ struct SettingsPage: View {
                     }
                     content
                 }
+                .revealsSettingsGroups()
                 .padding(28)
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -325,7 +326,9 @@ struct SettingsPage: View {
         case .notifications: NotificationSettings()
         case .claude: ClaudeSettings()
         case .accounts: ClaudeAccountsSettings()
-        case .integrations: LinearSettings()
+        case .integrations:
+            GitHubSettings()
+            LinearSettings()
         case .shortcuts: ShortcutsSettings()
         case .dictation: DictationSettings()
         case .iphone: CompanionSettings()
@@ -418,6 +421,26 @@ struct SettingsScroll<Content: View>: View {
     }
 }
 
+/// The switches that show or hide whole groups of settings. Flipping one
+/// opens its groups out and moves the rest of the page down with them,
+/// rather than the page jumping to its new length.
+private struct RevealsSettingsGroups: ViewModifier {
+    @Environment(AppStore.self) private var store
+    @Environment(Companion.self) private var companion
+
+    func body(content: Content) -> some View {
+        content.animation(Theme.Motion.layout, value: [
+            companion.isEnabled, companion.relay.isOn, Dictation.shared.isEnabled,
+            store.grouping == .activity, TerminalTheme.shared.source == .builtIn,
+        ])
+    }
+}
+
+extension View {
+    /// For the stack that holds a settings page's groups.
+    func revealsSettingsGroups() -> some View { modifier(RevealsSettingsGroups()) }
+}
+
 /// A titled panel of rows, with an optional note under it.
 struct SettingsGroup<Content: View>: View {
     var title: String?
@@ -431,16 +454,17 @@ struct SettingsGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                Text(title)
-                    .font(.ui(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                SectionHeader(title)
                     .padding(.leading, 4)
                     .settingsTarget(isHighlighted)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Group(subviews: content) { rows in
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        if index > 0 { Divider().opacity(0.6) }
+                    // By the row's own identity, not its place in the list:
+                    // rows a switch adds fade in under it, and the ones
+                    // already there keep their state.
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id { Divider().opacity(0.6) }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)
@@ -448,8 +472,8 @@ struct SettingsGroup<Content: View>: View {
                     }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(UsagePanel.fill))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(UsagePanel.fill))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                 .strokeBorder(isHighlighted ? Theme.accent.opacity(0.8) : Color.primary.opacity(0.07), lineWidth: isHighlighted ? 1.5 : 1))
             if let footer {
                 Text(footer)
@@ -481,9 +505,9 @@ struct SettingsAdvanced<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(Theme.Motion.layout) { isOpen.toggle() }
+                withAnimation(Fold<EmptyView>.animation) { isOpen.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.right")
@@ -501,17 +525,18 @@ struct SettingsAdvanced<Content: View>: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .fill(Color.primary.opacity(isHovering ? 0.05 : 0)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
             .onHover { isHovering = $0 }
             .accessibilityLabel("Advanced: \(summary)")
             .accessibilityValue(isOpen ? "Open" : "Closed")
-            if isOpen {
-                content
+            Fold(isOpen: isOpen) {
+                VStack(alignment: .leading, spacing: 22) { content }
+                    .padding(.top, 22)
             }
         }
         // A search result inside opens it.
@@ -564,7 +589,7 @@ struct SettingsRow<Accessory: View>: View {
         // A wash behind the row a search result asked for, reaching into
         // the group's padding so it reads as the whole row.
         .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                 .fill(Theme.accent.opacity(highlight == title ? 0.16 : 0))
                 .padding(.horizontal, -8)
                 .padding(.vertical, -6)
@@ -633,6 +658,9 @@ private struct GeneralSettings: View {
         SettingsGroup(title: "Editor") {
             EditorRow()
         }
+        SettingsGroup(title: "Links") {
+            WebLinksRow()
+        }
         SettingsGroup(title: "Privacy") {
             SettingsRow("Share anonymous usage data",
                         detail: "Counts of what you use and crash reports. Never your code or prompts.",
@@ -684,7 +712,7 @@ private struct SidebarSettings: View {
         SettingsGroup(title: "Plan Usage") {
             SettingsRow("Show plan usage in the sidebar",
                         detail: "Rings at the foot of the sidebar for your Claude plan's limits.",
-                        more: "They show your plan's 5-hour, weekly, and per-model limits, and stay grey until a limit is half used. Rest the pointer on them for percentages and reset times. Accounts without plan limits, like API keys, get one ring for this month's estimated spending instead.",
+                        more: "They show your plan's 5-hour, weekly, and per-model limits, and stay grey while you're on pace to make it to the reset. They turn yellow if you'd run out a little early at your current pace, and orange if you'd run out well before. Rest the pointer on them for percentages and reset times. Accounts without plan limits, like API keys, get one ring for this month's estimated spending instead.",
                         isOn: $showsPlanUsage)
             SettingsRow("Mark how far into each window you are",
                         detail: "A tick on each ring: an arc past its tick is going faster than the window.",
@@ -828,6 +856,33 @@ private struct EditorRow: View {
     }
 }
 
+/// Where web links you click in chats, terminals and files open.
+private struct WebLinksRow: View {
+    @AppStorage(WebLinks.targetKey) private var chosen = ""
+    @State private var browsers: [InstalledBrowser] = []
+
+    var body: some View {
+        SettingsRow(title: "Open web links in",
+                    detail: "Where links you click in chats, terminals, and files go.",
+                    more: "A Workbench tab opens next to the one you're in. Links to apps, mail, and files still open in the app that handles them. Artifacts have their own setting under Agents, and when they open in a browser they use the one you pick here.") {
+            Picker("Open web links in", selection: $chosen) {
+                Text(WebLinks.defaultBrowserName.map { "Default Browser (\($0))" } ?? "Default Browser")
+                    .tag(WebLinkTarget.defaultBrowser.rawValue)
+                Text("A Workbench Tab").tag(WebLinkTarget.workbench.rawValue)
+                if !browsers.isEmpty { Divider() }
+                ForEach(browsers) { Text($0.name).tag($0.bundleID) }
+                // Picked before, and uninstalled since.
+                if case .app(let id) = WebLinkTarget(rawValue: chosen), !browsers.contains(where: { $0.bundleID == id }) {
+                    Text("Missing Browser").tag(id)
+                }
+            }
+            .labelsHidden()
+            .fixedSize()
+        }
+        .onAppear { browsers = WebLinks.installedBrowsers() }
+    }
+}
+
 /// How long projects stay in Active and Recent, and whether their tabs
 /// close when they go Inactive. Only with the sidebar sorted by activity.
 private struct SidebarTimesRows: View {
@@ -955,34 +1010,56 @@ private struct AgentSwitchRow: View {
     }
 }
 
-/// The command an agent's new tabs run.
-private struct AgentCommandRow: View {
+/// Workbench's plugin for an agent that only reads hooks from its own
+/// settings folder: whether it's installed, and a way to install or
+/// remove it. Nothing is installed until you press the button.
+private struct AgentPluginRow: View {
     let name: String
-    let program: String
-    @AppStorage private var command: String
+    let installer: any AgentHookInstaller
+    @State private var state: AgentHookInstall?
+    @State private var isWorking = false
+    @State private var problem: String?
 
-    init(name: String, program: String, key: String) {
-        self.name = name
-        self.program = program
-        _command = AppStorage(wrappedValue: "", key)
+    private var detail: String {
+        if let problem { return problem }
+        return switch state {
+        case .installed: "Installed. Workbench can follow \(name) in its tabs."
+        case .outdated: "Installed by an older Workbench. Update it to match this version."
+        case .notInstalled: "Lets Workbench see when \(name) is working, waiting, or done. Not installed."
+        case nil: "Lets Workbench see when \(name) is working, waiting, or done."
+        }
     }
 
     var body: some View {
-        SettingsRow(title: "\(name) command",
-                    detail: "What new \(name) tabs run. Leave it empty for plain \(program).",
-                    more: "For example, your own wrapper script, or \(program) with options you always want. Workbench adds its own options after it. It never changes \(name)'s own settings.") {
-            VStack(alignment: .trailing, spacing: 6) {
-                TextField("", text: $command, prompt: Text(program))
-                    .accessibilityLabel("\(name) command")
-                    .font(.ui(size: 12, design: .monospaced))
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                    .frame(width: 320)
-                Button("Use Default") { command = "" }
-                    .controlSize(.small)
-                    .disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityHint("Goes back to plain \(program).")
+        SettingsRow(title: "\(name) plugin", detail: detail,
+                    more: "\(name) only reads hooks from its own settings folder, so Workbench installs a small plugin at \(installer.location). It reports what \(name) is doing in a Workbench tab and does nothing anywhere else. The rest of \(name)'s settings stay as they are, and you can remove the plugin here any time.") {
+            if isWorking || state == nil {
+                ProgressView().controlSize(.small)
+            } else {
+                HStack(spacing: 8) {
+                    if state != .notInstalled {
+                        Button("Remove") { run { installer.uninstall() } }
+                    }
+                    if state != .installed {
+                        Button(state == .outdated ? "Update" : "Install") { run { installer.install() } }
+                    }
+                }
             }
+        }
+        .task { await check() }
+    }
+
+    private func check() async {
+        let installer = installer
+        state = await Task.detached { installer.state() }.value
+    }
+
+    private func run(_ work: @escaping @Sendable () -> String?) {
+        isWorking = true
+        Task {
+            problem = await Task.detached { work() }.value
+            await check()
+            isWorking = false
         }
     }
 }
@@ -990,30 +1067,33 @@ private struct AgentCommandRow: View {
 /// Which agent new tabs run, shown once there's more than one to choose.
 private struct AgentChoiceSettings: View {
     @AppStorage(Agents.defaultAgentKey) private var defaultAgent = AgentID.claude.rawValue
-    /// Bumped when a switch changes, so the rows under it redraw.
+    /// Bumped when a switch changes, so the rows redraw.
     @State private var refresh = 0
-    /// Tells the page, whose Advanced rows depend on the switches too.
-    var changed: () -> Void = {}
     var check = SetupCheck.shared
 
     var body: some View {
         let _ = refresh
         SettingsGroup(title: "Coding Agents",
-                      footer: "Workbench is built for Claude Code. Codex support is in beta: the everyday work is there, and a few things, like its own questions and plans, still happen in its terminal. Installing an agent here runs its own installer in a small terminal.") {
+                      footer: "Workbench is built for Claude Code. Codex and Antigravity support is in beta: the everyday work is there, and a few things, like their own questions and plans, still happen in the terminal. Installing an agent here runs its own installer in a small terminal.") {
             ForEach(check.agents) { agent in
-                AgentStatusRow(agent: agent)
+                AgentStatusRow(agent: agent, provider: Agents.provider(agent.id), isOffered: Agents.isOffered(agent.id))
             }
             // A switch for an agent that's here but you'd rather not see.
             ForEach(Agents.optional.filter { AgentPrograms.isInstalled($0.program) }, id: \.id) { agent in
                 AgentSwitchRow(name: agent.name, isOn: Agents.isOffered(agent.id), key: Agents.switchKey(for: agent.id)) {
                     refresh += 1
-                    changed()
+                }
+            }
+            // An agent that needs Workbench's hooks installed, with your say-so.
+            ForEach(Agents.offered.filter { $0.hookInstaller != nil }, id: \.id) { agent in
+                if let installer = agent.hookInstaller {
+                    AgentPluginRow(name: agent.name, installer: installer)
                 }
             }
             if Agents.offered.count > 1 {
                 SettingsRow(title: "New tabs run",
                             detail: "The agent a new tab, a new agent on a branch, and Workbench's own recaps use.",
-                            more: "You can still open a tab with the other one from the New Tab menu. Tabs you already have keep the agent they started with.") {
+                            more: "You can still open a tab with another one from the New Tab menu. Tabs you already have keep the agent they started with.") {
                     Picker("New tabs run", selection: $defaultAgent) {
                         ForEach(Agents.offered, id: \.id) { agent in
                             Text(agent.name).tag(agent.id.rawValue)
@@ -1029,9 +1109,34 @@ private struct AgentChoiceSettings: View {
     }
 }
 
-/// One agent: whether it's ready, and a way to install it or sign in.
+/// One agent: whether it's ready, a way to install it or sign in, and an
+/// inline disclosure for the command its new tabs run.
 private struct AgentStatusRow: View {
     let agent: AgentSetup
+    let provider: (any AgentProvider)?
+    let isOffered: Bool
+    @AppStorage private var command: String
+    @State private var isCommandOpen = false
+    @State private var isCommandHovering = false
+    @Environment(AppStore.self) private var store
+    @Environment(\.settingsHighlight) private var highlight
+
+    init(agent: AgentSetup, provider: (any AgentProvider)?, isOffered: Bool) {
+        self.agent = agent
+        self.provider = provider
+        self.isOffered = isOffered
+        _command = AppStorage(wrappedValue: "", provider?.commandKey ?? "agentCommand.\(agent.id.rawValue)")
+    }
+
+    private var trimmedCommand: String {
+        command.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasCustomCommand: Bool { !trimmedCommand.isEmpty }
+
+    private var commandTitle: String? {
+        provider.map { "\($0.name) command" }
+    }
 
     private var detail: String {
         switch agent.state {
@@ -1042,39 +1147,175 @@ private struct AgentStatusRow: View {
         }
     }
 
+    @ViewBuilder private var statusAccessory: some View {
+        switch agent.state {
+        case .checking:
+            ProgressView().controlSize(.small)
+        case .ready:
+            Label("Ready", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(Theme.Status.done)
+                .font(.ui(size: 12, weight: .medium))
+        case .signedOut:
+            AgentSetupButton(agent: agent, action: .signIn)
+        case .notInstalled:
+            AgentSetupButton(agent: agent, action: .install)
+        }
+    }
+
     var body: some View {
-        SettingsRow(title: agent.title, detail: detail) {
-            switch agent.state {
-            case .checking:
-                ProgressView().controlSize(.small)
-            case .ready:
-                Label("Ready", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(Theme.Status.done)
-                    .font(.ui(size: 12, weight: .medium))
-            case .signedOut:
-                AgentSetupButton(agent: agent, action: .signIn)
-            case .notInstalled:
-                AgentSetupButton(agent: agent, action: .install)
+        let warnings = provider.map { ClaudeCommandCheck.warnings(for: command, provider: $0) } ?? []
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsRow(title: agent.title, detail: detail) {
+                HStack(spacing: 10) {
+                    statusAccessory
+                    if isOffered, let provider {
+                        commandToggleButton(for: provider)
+                    }
+                }
+            }
+            if isOffered, let provider, !isCommandOpen, hasCustomCommand {
+                commandPreviewChip(for: provider, warnings: warnings)
+            }
+            if isOffered, let provider {
+                // The gap above the editor is its own, so it grows with it.
+                Fold(isOpen: isCommandOpen) {
+                    commandEditor(for: provider, warnings: warnings).padding(.top, 10)
+                }
+                .padding(.top, -10)
             }
         }
+        .onChange(of: store.settingsTarget, initial: true) { _, target in
+            if isOffered, let commandTitle, let target, target.page == .claude, target.target == commandTitle {
+                withAnimation(Theme.Motion.layout) { isCommandOpen = true }
+            }
+        }
+        .onChange(of: isOffered) { _, offered in
+            if !offered { isCommandOpen = false }
+        }
+    }
+
+    private func commandToggleButton(for provider: any AgentProvider) -> some View {
+        Button {
+            withAnimation(Theme.Motion.layout) { isCommandOpen.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .font(.ui(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isCommandOpen ? 90 : 0))
+                    .frame(width: 9)
+                Text("Command")
+                    .font(.ui(size: 12, weight: .medium))
+                    .foregroundStyle(isCommandOpen || hasCustomCommand ? Color.primary : Color.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .fill(Color.primary.opacity(isCommandOpen || isCommandHovering ? 0.06 : 0.03)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isCommandOpen ? 0.14 : 0.07)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressableChip)
+        .onHover { isCommandHovering = $0 }
+        .animation(Theme.Motion.hover, value: isCommandHovering)
+        .accessibilityLabel("\(provider.name) command")
+        .accessibilityValue(isCommandOpen ? "Open" : (hasCustomCommand ? trimmedCommand : "Default"))
+    }
+
+    private func commandPreviewChip(for provider: any AgentProvider, warnings: [String]) -> some View {
+        Button {
+            withAnimation(Theme.Motion.layout) { isCommandOpen = true }
+        } label: {
+            HStack(spacing: 6) {
+                if !warnings.isEmpty {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.ui(size: 11))
+                        .foregroundStyle(Theme.Status.waiting)
+                }
+                Text("Runs")
+                    .font(.ui(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(trimmedCommand)
+                    .font(.ui(size: 11, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .fill(Color.primary.opacity(0.045)))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+                .strokeBorder(warnings.isEmpty ? Color.primary.opacity(0.07) : Theme.Status.waiting.opacity(0.45)))
+        }
+        .buttonStyle(.pressableChip)
+        .accessibilityLabel("\(provider.name) command: \(trimmedCommand)")
+        .accessibilityHint("Opens the launch command editor.")
+    }
+
+    private func commandEditor(for provider: any AgentProvider, warnings: [String]) -> some View {
+        let title = "\(provider.name) command"
+        let isHighlighted = highlight == title
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.ui(size: 12, weight: .medium))
+                SettingsInfoButton(title: title,
+                                   text: "For example, your own wrapper script, or \(provider.program) with options you always want. Workbench adds its own options after it, so a wrapper needs to pass them on to \(provider.program). It never changes \(provider.name)'s own settings.")
+            }
+            HStack(spacing: 8) {
+                TextField("", text: $command, prompt: Text(provider.program))
+                    .accessibilityLabel(title)
+                    .font(.ui(size: 12, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                Button("Use Default") { command = "" }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(!hasCustomCommand)
+                    .accessibilityHint("Goes back to plain \(provider.program).")
+            }
+            Text("What new \(provider.name) tabs run. Leave it empty for plain \(provider.program).")
+                .font(.ui(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !warnings.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(warnings, id: \.self) { warning in
+                        Label {
+                            Text(warning)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Theme.Status.waiting)
+                        }
+                        .font(.ui(size: 12))
+                    }
+                }
+                .padding(.top, 2)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+            .fill(isHighlighted ? Theme.accent.opacity(0.16) : Color.primary.opacity(0.03)))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
+            .strokeBorder(isHighlighted ? Theme.accent.opacity(0.55) : Color.primary.opacity(0.07)))
+        .settingsTarget(isHighlighted)
     }
 }
 
 private struct ClaudeSettings: View {
-    @Environment(AppStore.self) private var store
     @AppStorage(AppStore.newTabsShowChatKey) private var newTabsShowChat = false
     @AppStorage(Recaps.enabledKey) private var writesRecaps = true
-    @AppStorage(Agents.claude.commandKey) private var claudeCommand = ""
+    @AppStorage(LastTurn.shownKey) private var showsLastTurn = true
     /// Empty until the first artifact click asks.
     @AppStorage(ArtifactLinks.targetKey) private var artifactTarget = ""
 
-    /// Bumped when an agent is switched on or off, so its command row
-    /// comes and goes.
-    @State private var refresh = 0
-
     var body: some View {
-        let _ = refresh
-        AgentChoiceSettings { refresh += 1 }
+        AgentChoiceSettings()
         SettingsGroup(title: "Agent Tabs") {
             SettingsRow(title: "Show new agent tabs as",
                         detail: "Chat shows the conversation with cards for questions and permissions.",
@@ -1101,6 +1342,11 @@ private struct ClaudeSettings: View {
         }
         KeepWorkingSettings()
         WorktreeSettings()
+        SettingsGroup(title: "Last Turn") {
+            SettingsRow("Show what the last turn changed",
+                        detail: "A list of the files a turn changed under it in the chat, and a Last turn filter in Changes.",
+                        isOn: $showsLastTurn)
+        }
         SettingsGroup(title: "Written by Your Agent",
                       footer: "These run the agent you chose for new tabs in the background, with no tools and nothing saved to your past sessions. They use a small, fast model and count toward Usage.") {
             SettingsRow("Recaps when an agent finishes",
@@ -1110,44 +1356,7 @@ private struct ClaudeSettings: View {
         if FeedbackAgent.isAvailable {
             FeedbackAgentSettings()
         }
-        SettingsAdvanced(page: .claude, summary: "Your own agent commands, and where worktrees go.") {
-            SettingsGroup(title: "Commands") {
-                SettingsRow(title: "Claude command",
-                            detail: "What new Claude tabs run. Leave it empty for plain claude.",
-                            more: "For example, claude --permission-mode acceptEdits or your own wrapper script. Workbench adds its own options after it, so a wrapper needs to pass them on to claude.") {
-                    VStack(alignment: .trailing, spacing: 6) {
-                        TextField("", text: $claudeCommand, prompt: Text("claude"))
-                            .accessibilityLabel("Command")
-                            .font(.ui(size: 12, design: .monospaced))
-                            .textFieldStyle(.roundedBorder)
-                            .autocorrectionDisabled()
-                            .frame(width: 320)
-                        Button("Use Default") { claudeCommand = "" }
-                            .controlSize(.small)
-                            .disabled(claudeCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityHint("Goes back to plain claude.")
-                    }
-                }
-                let warnings = ClaudeCommandCheck.warnings(for: claudeCommand)
-                if !warnings.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(warnings, id: \.self) { warning in
-                            Label {
-                                Text(warning)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(Theme.Status.waiting)
-                            }
-                            .font(.ui(size: 12))
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-                ForEach(Agents.offered.filter { $0.id != AgentID.standard }, id: \.id) { agent in
-                    AgentCommandRow(name: agent.name, program: agent.program, key: agent.commandKey)
-                }
-            }
+        SettingsAdvanced(page: .claude, summary: "Where worktrees go and whether removed ones go to the Trash.") {
             WorktreeFolderSettings()
         }
     }
@@ -1287,7 +1496,7 @@ private struct ClaudeActionsSettings: View {
 
     /// Asks first: restoring throws away every action you wrote or changed.
     private func confirmRestoreDefaults() {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Restore the default actions?"
         alert.informativeText = "Commit, Push, and Open PR come back as they were. Actions you added or changed are deleted."
         alert.addButton(withTitle: "Restore Defaults").hasDestructiveAction = true
@@ -1322,6 +1531,8 @@ private struct RelayAddressField: View {
 
 private struct CompanionSettings: View {
     @Environment(Companion.self) private var companion
+    /// Which iPhone app the pairing code is for: 1.x until 2.0 is out.
+    @AppStorage("pairsNewPhoneApp") private var pairsNewApp = false
 
     var body: some View {
         @Bindable var companion = companion
@@ -1337,7 +1548,30 @@ private struct CompanionSettings: View {
         }
         if companion.isEnabled {
             SettingsGroup(title: "Pair Your iPhone or Another Mac") {
-                pairing
+                // One code at a time: the two apps read different codes,
+                // and two on screen invited scanning the wrong one.
+                SettingsRow(title: "Workbench on your iPhone is",
+                            detail: "The version is at the bottom of Settings in the iPhone app. Version 2.0 is in beta as Workbench Next.") {
+                    Picker("iPhone app version", selection: $pairsNewApp) {
+                        Text("Version 1.x").tag(false)
+                        Text("Version 2.0 or later").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                if pairsNewApp {
+                    NewAppPairing()
+                } else {
+                    pairing
+                }
+            }
+            // Devices on 2.0 each have their own key, so they're listed
+            // and removed one at a time.
+            if pairsNewApp || !companion.server.devices.devices.isEmpty {
+                SettingsGroup(title: "Devices on Version 2.0") {
+                    PairedDevicesList()
+                }
             }
             SettingsGroup(title: "How Devices Reach This Mac",
                           footer: "Workbench uses the first of these that answers. Your home network and Tailscale connect your devices straight to this Mac, with no server in between, and they always come first. The relay is an optional fallback: with it on, a device that can't reach this Mac directly connects through a relay server instead. Everything the relay carries is encrypted on your devices, and the relay never has the key.") {
@@ -1419,7 +1653,7 @@ private struct CompanionSettings: View {
     /// Asks first: a new code cuts off every device that paired with the
     /// old one.
     private func confirmNewCode() {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Make a new pairing code?"
         alert.informativeText = "Every paired iPhone, iPad and Mac stops connecting until it pairs again with the new code."
         alert.addButton(withTitle: "Make New Code").hasDestructiveAction = true
@@ -1436,7 +1670,7 @@ private struct CompanionSettings: View {
                     .resizable()
                     .frame(width: 168, height: 168)
                     .padding(6)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                    .background(.white, in: RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Open Workbench on your iPhone and scan this code.")
                         .font(.ui(size: 13, weight: .medium))
@@ -1457,7 +1691,7 @@ private struct CompanionSettings: View {
                     }
                     HStack {
                         Button("Copy Pairing Link") {
-                            Toasts.shared.copy(url.absoluteString, saying: "Pairing Link Copied", symbol: "link")
+                            Toasts.shared.copy(url.absoluteString, saying: "Pairing link copied", symbol: "link")
                         }
                         Button("Make a New Code…") { confirmNewCode() }
                             .help("Paired iPhones, iPads and Macs will need the new code.")
@@ -1542,7 +1776,7 @@ private struct PhoneNotificationSettings: View {
     /// Asks first: this deletes Workbench's copy of the key, and Apple only
     /// lets a key be downloaded once.
     private func confirmRemoveKey() {
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Remove the key file?"
         alert.informativeText = "Workbench deletes its copy of your APNs key and sends notifications through its own push service instead. To use the key again you'll need the .p8 file you downloaded from Apple."
         alert.addButton(withTitle: "Remove").hasDestructiveAction = true

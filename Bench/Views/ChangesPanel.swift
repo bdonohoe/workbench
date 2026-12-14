@@ -9,6 +9,7 @@ struct ChangesPanel: View {
     @Environment(ClaudeActions.self) private var actions
     @Environment(PullRequests.self) private var pullRequests
     @Environment(ProjectIcons.self) private var icons
+    @AppStorage(LastTurn.shownKey) private var showsLastTurn = true
     let project: Project
     /// How many of the files this project's Claude edited in each other
     /// project are still changed there.
@@ -35,7 +36,8 @@ struct ChangesPanel: View {
                         actions: actions.all,
                         pullRequest: pullRequests.info[project.id],
                         isWaitingToMerge: pullRequests.mergeWhenReady[project.id] != nil,
-                        otherProjects: otherProjects(elsewhere)
+                        otherProjects: otherProjects(elsewhere),
+                        lastTurn: lastTurn
                     ) { file in
                         menu(for: file)
                     } keepDiff: { file in
@@ -51,6 +53,8 @@ struct ChangesPanel: View {
                     } reviewLatestTurn: {
                         guard let tab = TurnReview.latestClaudeTab(in: project, terminals: terminals) else { return }
                         store.openTurnReview(.turn(nil, inTab: tab), in: project.id)
+                    } reviewPullRequest: { pr in
+                        store.openPullRequestReview(pr, in: project.id, baseRef: snapshot.baseRef)
                     } runAction: { prompt in
                         terminals.sendToClaude(prompt, in: project, send: true)
                     } mergeWhenReady: { prompt in
@@ -61,8 +65,7 @@ struct ChangesPanel: View {
                 } else {
                     // The inspector shows the files instead; this only
                     // shows for a moment if a repository goes away.
-                    ContentUnavailableView("Not a Git Repository", systemImage: "folder",
-                                           description: Text(project.name))
+                    EmptyState(title: "Not a Git Repository", message: project.name, symbol: "folder", size: .compact)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
@@ -72,19 +75,42 @@ struct ChangesPanel: View {
         }
         .onAppear { monitors.focus(on: project.id) }
         .onChange(of: project.id) { _, id in monitors.focus(on: id) }
-        .task(id: EditsKey(project: project.id, edits: elsewhere, refreshed: monitor.lastRefresh)) {
+        .task(id: EditsKey(project: project.id, edits: elsewhere, refreshed: monitor.revision)) {
             // Again now and then, since a commit over there changes nothing here.
             while !Task.isCancelled {
+                await Attention.shared.untilOnScreen()
                 await countStillChanged(elsewhere)
                 try? await Task.sleep(for: .seconds(15))
             }
         }
     }
 
+    /// The files the agent edited here in its latest turn: the agent tab
+    /// whose prompt came last, and the files it edited since that prompt.
+    /// nil when no agent has edited anything in this project yet.
+    private var lastTurn: LastTurnFiles? {
+        guard showsLastTurn else { return nil }
+        let latest = project.tabs.filter { $0.kind == .agent }
+            .compactMap { terminals.existingSession($0.id) }
+            .compactMap { session in session.details?.promptAt.map { (session, $0) } }
+            .max { $0.1 < $1.1 }
+        guard let (session, prompt) = latest else { return nil }
+        let root = (project.path as NSString).standardizingPath
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        // A second of slack, since the prompt's time comes from a hook
+        // file and the edits' from the transcript.
+        let since = prompt.addingTimeInterval(-1)
+        let paths = session.editedFiles.compactMap { path, at -> String? in
+            guard at >= since, path.hasPrefix(prefix) else { return nil }
+            return String(path.dropFirst(prefix.count))
+        }
+        return paths.isEmpty ? nil : LastTurnFiles(paths: Set(paths), startedAt: prompt)
+    }
+
     private struct EditsKey: Equatable {
         let project: UUID
         let edits: [UUID: [String: Date]]
-        let refreshed: Date?
+        let refreshed: Int
     }
 
     /// The other projects Claude edited from here, with what's still changed.
@@ -110,9 +136,8 @@ struct ChangesPanel: View {
             guard let other = store.project(id) else { continue }
             let prefix = other.path.hasSuffix("/") ? other.path : other.path + "/"
             let relative = files.keys.map { String($0.dropFirst(prefix.count)) }
-            if let data = try? await GitClient(root: other.url).run(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--"] + relative) {
-                let status = GitClient.parseStatus(data)
-                counts[id] = Set((status.staged + status.unstaged).map(\.path)).count
+            if let changed = await GitClient(root: other.url).changedPaths(among: relative) {
+                counts[id] = changed.count
             } else {
                 counts[id] = files.keys.filter { FileManager.default.fileExists(atPath: $0) }.count
             }
@@ -158,6 +183,9 @@ struct ChangesList<FileMenu: View>: View {
     /// Other projects this project's Claude edited, with changes still
     /// there. Shown under this project's own changes.
     var otherProjects: [OtherProjectChanges] = []
+    /// What the agent edited in its latest turn. With it, chips over the
+    /// list switch between every change and just that turn's.
+    var lastTurn: LastTurnFiles?
     @ViewBuilder let fileMenu: (FileChange) -> FileMenu
     /// Double-clicking a file keeps its diff open in its own tab.
     var keepDiff: ((FileChange) -> Void)?
@@ -168,9 +196,12 @@ struct ChangesList<FileMenu: View>: View {
     var openCommit: ((Commit) -> Void)?
     /// "Review All" on the base section opens the branch's whole change set.
     var reviewBranch: (() -> Void)?
-    /// "Latest Turn" beside the branch opens what Claude's most recent
-    /// turn changed. nil hides it.
+    /// "Review" beside the Last turn chip opens what the agent's most
+    /// recent turn changed, on one page. nil hides it.
     var reviewLatestTurn: (() -> Void)?
+    /// "Review" beside Merge opens the pull request's page, which explains
+    /// it in plain words. nil hides it.
+    var reviewPullRequest: ((PullRequestInfo) -> Void)?
     /// Sends an action's filled-in prompt to Claude; returns why it
     /// couldn't. nil (a Mac you're only watching) hides the buttons.
     var runAction: ((String) -> String?)?
@@ -180,6 +211,11 @@ struct ChangesList<FileMenu: View>: View {
     var cancelMerge: (() -> Void)?
 
     @State private var collapsed: Set<String> = []
+    /// Folders closed in the tree, as "section/path".
+    @State private var collapsedFolders: Set<String> = []
+    @AppStorage(ChangesListStyle.key) private var listStyle = ChangesListStyle.list
+    /// Whether the list shows every change or only the latest turn's.
+    @State private var showsLastTurn = false
     /// Why the last action didn't reach Claude, shown under the buttons.
     @State private var actionProblem: String?
 
@@ -187,6 +223,9 @@ struct ChangesList<FileMenu: View>: View {
         VStack(spacing: 0) {
             header
             Divider()
+            if lastTurn != nil || !allChangedPaths.isEmpty {
+                listBar
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if let error = snapshot.error {
@@ -201,33 +240,55 @@ struct ChangesList<FileMenu: View>: View {
                         .environment(\.companionPalette, TerminalTheme.shared.chatPalette)
                         .padding(.vertical, 28)
                     }
-                    fileSection("Staged", key: "staged", files: snapshot.staged)
-                    fileSection("Unstaged", key: "unstaged", files: snapshot.unstaged)
-                    fileSection("Against \(snapshot.baseRef ?? "base")", key: "base", files: snapshot.againstBase)
+                    fileSection("Staged", key: "staged", files: scoped(snapshot.staged))
+                    fileSection("Unstaged", key: "unstaged", files: scoped(snapshot.unstaged))
+                    fileSection("Against \(snapshot.baseRef ?? "base")", key: "base", files: scoped(snapshot.againstBase))
                     otherProjectsSection
                     commitsSection
                 }
                 .padding(.bottom, 12)
             }
         }
+        // The panel moves as one. A pull request row, a note under the
+        // buttons, or a whole section coming or going takes everything
+        // below along with it, rather than the list jumping while the new
+        // piece fades in. Animated from out here because the header and
+        // the list are siblings: an animation inside one never moves the
+        // other.
+        .animation(Theme.Motion.layout, value: pullRequest?.number)
+        .animation(Theme.Motion.layout, value: isWaitingToMerge)
+        .animation(Theme.Motion.layout, value: actionProblem)
+        .animation(Theme.Motion.layout, value: lastTurn != nil || !allChangedPaths.isEmpty)
+        .animation(Theme.Motion.layout, value: [scoped(snapshot.staged).isEmpty, scoped(snapshot.unstaged).isEmpty,
+                                                scoped(snapshot.againstBase).isEmpty])
     }
 
     // MARK: Header
 
     /// Branch, how it stands against the base and the remote, and what
-    /// Claude can do next. Laid out as aligned rows: the branch with its
-    /// freshness and refresh, a Base and a Remote row that share a label
-    /// column, then one row of actions that spills into a menu.
+    /// Claude can do next. Each status row starts with an icon in the same
+    /// column, so every name lines up: the branch and the base it merges
+    /// into, then the remote, then any pull request. Under them, every
+    /// action as a button in a two-column grid, with the likely next step
+    /// filled in.
     private var header: some View {
         // Re-render every 30s so "4m ago" stays current.
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: 7) {
                 branchRow(now: context.date)
-                statusGrid
+                // A Mac on an older Bench doesn't send upstream details,
+                // so don't claim the branch isn't pushed.
+                if snapshot.branches != nil {
+                    remoteRow(now: context.date)
+                }
+                if let pullRequest {
+                    pullRequestRow(pullRequest)
+                }
                 if let runAction, !actions.isEmpty {
                     let items = actionItems(run: runAction)
                     if !items.isEmpty {
-                        ActionsRow(items: items)
+                        ActionsGrid(items: items, suggested: suggestedAction(in: items))
+                            .padding(.top, 3)
                     }
                     if isWaitingToMerge, let pullRequest {
                         Text(Self.waitingText(pullRequest))
@@ -250,92 +311,96 @@ struct ChangesList<FileMenu: View>: View {
         }
     }
 
+    /// "⑂ feature → main ▾ … 2 ahead": the branch, the base it's compared
+    /// against (a menu to change it), and how far apart they are.
     private func branchRow(now: Date) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(Theme.accent)
+        HStack(spacing: 5) {
+            RowIcon("arrow.triangle.branch", tint: Theme.accent)
             Text(snapshot.branch ?? "No branch")
                 .font(.ui(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .layoutPriority(1)
                 .help(snapshot.branch ?? "")
+            Image(systemName: "arrow.right")
+                .font(.ui(size: 8, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            BasePicker(current: snapshot.baseRef, shortName: shortBase, chosen: snapshot.chosenBase,
+                       branches: snapshot.branches ?? [], choose: chooseBase)
             Spacer(minLength: 6)
-            if let reviewLatestTurn {
-                Button("Latest Turn", action: reviewLatestTurn)
-                    .buttonStyle(.link)
-                    .font(.ui(size: 11))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .help("What the agent's most recent turn changed, on one page")
-            }
-            let ago = shortFreshness(now: now)
-            if let refresh {
-                Button(action: refresh) {
-                    HStack(spacing: 4) {
-                        if let ago { Text(ago) }
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .font(.ui(size: Theme.TypeScale.meta))
-                    .foregroundStyle(.secondary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .help(freshnessHelp(now: now, refreshable: true))
-                .accessibilityLabel("Refresh")
-            } else if let ago {
-                Text(ago)
-                    .font(.ui(size: Theme.TypeScale.meta))
-                    .foregroundStyle(.secondary)
-                    .help(freshnessHelp(now: now, refreshable: false))
+            baseStatus
+                .fixedSize()
+            if snapshot.branches == nil {
+                freshness(now: now)
             }
         }
+        .lineLimit(1)
     }
 
-    /// Base and Remote, each a label, a name, and how it stands.
-    private var statusGrid: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 5) {
-            GridRow {
-                RowLabel("Base")
-                BasePicker(current: snapshot.baseRef, shortName: shortBase, chosen: snapshot.chosenBase,
-                           branches: snapshot.branches ?? [], choose: chooseBase)
+    /// "☁ origin in sync … 20h ago ↻": the remote, how the branch stands
+    /// against it, and when it was last fetched.
+    private func remoteRow(now: Date) -> some View {
+        HStack(spacing: 5) {
+            RowIcon("cloud")
+            if let remote = snapshot.remoteName {
+                Text(remote)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                remoteStatus
+                    .fixedSize()
+            } else {
+                Text("Not pushed yet").foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            freshness(now: now)
+        }
+        .help(snapshot.upstream.map { "Tracking \($0)" } ?? "This branch has no upstream yet")
+    }
+
+    /// The pull request's number, a link to it, and where its checks stand.
+    private func pullRequestRow(_ pr: PullRequestInfo) -> some View {
+        HStack(spacing: 5) {
+            RowIcon("arrow.triangle.pull")
+            Button { NSWorkspace.shared.open(pr.url) } label: {
+                HStack(spacing: 3) {
+                    Text(verbatim: "#\(pr.number)").fontWeight(.medium)
+                    Image(systemName: "arrow.up.right").font(.ui(size: 8, weight: .semibold))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.link)
+            .accessibilityLabel("Open pull request \(pr.number) on GitHub")
+            pullRequestStatus(pr)
+            Spacer(minLength: 0)
+        }
+        .help("#\(pr.number) \(pr.title). Click the number to open it on GitHub.")
+    }
+
+    /// "20h ago ↻": when the remote was last fetched, and a button to
+    /// refresh, or just the time on a Mac you're only watching.
+    @ViewBuilder
+    private func freshness(now: Date) -> some View {
+        let ago = shortFreshness(now: now)
+        if let refresh {
+            Button(action: refresh) {
                 HStack(spacing: 4) {
-                    baseStatus
-                    Spacer(minLength: 4)
-                    TotalsLabel(files: snapshot.staged + snapshot.unstaged + snapshot.againstBase)
-                        .font(.ui(size: Theme.TypeScale.meta))
+                    if let ago { Text(ago) }
+                    Image(systemName: "arrow.clockwise")
                 }
+                .font(.ui(size: Theme.TypeScale.meta))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .contentShape(Rectangle())
             }
-            // A Mac on an older Bench doesn't send upstream details,
-            // so don't claim the branch isn't pushed.
-            if snapshot.branches != nil {
-                GridRow {
-                    RowLabel("Remote")
-                    Text(snapshot.remoteName ?? "none")
-                        .fontWeight(snapshot.remoteName == nil ? .regular : .medium)
-                        .foregroundStyle(snapshot.remoteName == nil ? .secondary : .primary)
-                        .lineLimit(1)
-                    remoteStatus
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .help(snapshot.upstream.map { "Tracking \($0)" } ?? "This branch has no upstream yet")
-            }
-            if let pr = pullRequest {
-                GridRow {
-                    RowLabel("PR")
-                    Button { NSWorkspace.shared.open(pr.url) } label: {
-                        HStack(spacing: 3) {
-                            Text(verbatim: "#\(pr.number)").fontWeight(.medium)
-                            Image(systemName: "arrow.up.right").font(.ui(size: 8, weight: .semibold))
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.link)
-                    .accessibilityLabel("Open pull request \(pr.number) on GitHub")
-                    pullRequestStatus(pr)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .help("#\(pr.number) \(pr.title). Click the number to open it on GitHub.")
-            }
+            .buttonStyle(.borderless)
+            .help(freshnessHelp(now: now, refreshable: true))
+            .accessibilityLabel("Refresh")
+        } else if let ago {
+            Text(ago)
+                .font(.ui(size: Theme.TypeScale.meta))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .help(freshnessHelp(now: now, refreshable: false))
         }
     }
 
@@ -347,7 +412,7 @@ struct ChangesList<FileMenu: View>: View {
         switch pr.state {
         case .merged:
             text = "merged"
-            symbol = ("checkmark.circle.fill", .purple)
+            symbol = ("checkmark.circle.fill", Theme.Status.merged)
         case .closed:
             text = "closed"
         case .open, .draft:
@@ -438,20 +503,38 @@ struct ChangesList<FileMenu: View>: View {
     /// a clean tree and Push when everything's pushed. Open PR hides on the
     /// base branch and once there is a pull request, which the PR row
     /// links to. Merge shows only for an open pull request, and follows its checks.
+    /// Review shows for any open pull request: before Merge, or last when
+    /// the Merge action has been deleted.
     private func actionItems(run: @escaping (String) -> String?) -> [ActionItem] {
-        actions.compactMap { action in
+        var items = listedItems(run: run)
+        if let review = reviewItem, !items.contains(where: { $0.id == review.id }) { items.append(review) }
+        return items
+    }
+
+    /// "Review" for an open pull request, which opens the page explaining it.
+    private var reviewItem: ActionItem? {
+        guard let reviewPullRequest, let pr = pullRequest, pr.state == .open || pr.state == .draft else { return nil }
+        return ActionItem(id: "review-pull-request", title: "Review", symbol: "doc.text.magnifyingglass",
+                          help: "Explains what merging #\(pr.number) does and what to check first, in plain English") {
+            reviewPullRequest(pr)
+        }
+    }
+
+    private func listedItems(run: @escaping (String) -> String?) -> [ActionItem] {
+        actions.flatMap { action -> [ActionItem] in
             let prompt = action.filledPrompt(branch: snapshot.branch, base: shortBase, pullRequest: pullRequest?.number)
             let id = action.id.uuidString
             switch action.role {
             case .merge:
-                guard let pr = pullRequest, pr.state == .open || pr.state == .draft else { return nil }
-                return mergeItem(action, id: id, pr: pr, prompt: prompt, run: run)
+                guard let pr = pullRequest, pr.state == .open || pr.state == .draft else { return [] }
+                // Read what it does, then merge it: Review sits just before Merge.
+                return [reviewItem].compactMap { $0 } + [mergeItem(action, id: id, pr: pr, prompt: prompt, run: run)]
             // Once there's a pull request, the PR row above links to it.
             case .pullRequest where pullRequest != nil || snapshot.branch == nil || snapshot.branch == shortBase:
-                return nil
+                return []
             default:
-                return ActionItem(id: id, title: action.name, symbol: action.symbol, help: "Asks the agent: \(prompt)",
-                                  disabled: !isAvailable(action)) { actionProblem = run(prompt) }
+                return [ActionItem(id: id, title: action.name, symbol: action.symbol, help: "Asks the agent: \(prompt)",
+                                   disabled: !isAvailable(action)) { actionProblem = run(prompt) }]
             }
         }
     }
@@ -508,6 +591,25 @@ struct ChangesList<FileMenu: View>: View {
         }
     }
 
+    /// The button worth filling in: the step the branch is waiting on.
+    /// Commit while there are uncommitted changes, then Push, then Open PR,
+    /// then Merge or Fix Checks. Custom actions are never picked, since
+    /// only you know when they're due.
+    private func suggestedAction(in items: [ActionItem]) -> String? {
+        let available = Set(items.filter { !$0.disabled }.map(\.id))
+        let byRole = { (role: ClaudeAction.Role) in
+            actions.first { $0.role == role }.map(\.id.uuidString).flatMap { available.contains($0) ? $0 : nil }
+        }
+        if !(snapshot.staged.isEmpty && snapshot.unstaged.isEmpty) { return byRole(.commit) }
+        let unpushed = snapshot.upstream == nil ? (snapshot.aheadOfBase ?? 0) : (snapshot.unpushed ?? 0)
+        if unpushed > 0, let push = byRole(.push) { return push }
+        if let pr = byRole(.pullRequest), (snapshot.aheadOfBase ?? 0) > 0 { return pr }
+        if let pullRequest, pullRequest.state == .open, pullRequest.checks != .pending || isWaitingToMerge {
+            return byRole(.merge)
+        }
+        return nil
+    }
+
     /// The base without its remote: "main" for "origin/main". The full
     /// name stays in the picker's menu and tooltip.
     private var shortBase: String? {
@@ -516,6 +618,79 @@ struct ChangesList<FileMenu: View>: View {
             return String(base.dropFirst(remote.count + 1))
         }
         return base
+    }
+
+    // MARK: Scope
+
+    /// Every changed file, counted once even when it's in two sections.
+    private var allChangedPaths: Set<String> {
+        Set((snapshot.staged + snapshot.unstaged + snapshot.againstBase).map(\.path))
+    }
+
+    /// The latest turn's files that are still changed.
+    private func turnFilesStillChanged(_ turn: LastTurnFiles) -> Int {
+        allChangedPaths.intersection(turn.paths).count
+    }
+
+    /// True while the list is narrowed to the latest turn, which it only
+    /// is while that turn has files still changed.
+    private var isShowingLastTurn: Bool {
+        guard showsLastTurn, let lastTurn else { return false }
+        return turnFilesStillChanged(lastTurn) > 0
+    }
+
+    private func scoped(_ files: [FileChange]) -> [FileChange] {
+        guard isShowingLastTurn, let lastTurn else { return files }
+        return files.filter { lastTurn.paths.contains($0.path) }
+    }
+
+    /// "All changes 7 · Last turn 2 · 3m ago … Review ☰": switches the
+    /// list between everything and what the agent's latest turn touched,
+    /// and between a flat list and a folder tree.
+    private var listBar: some View {
+        HStack(spacing: 6) {
+            if let lastTurn {
+                scopeChips(lastTurn)
+            }
+            Spacer(minLength: 4)
+            if lastTurn != nil, let reviewLatestTurn {
+                Button("Review", action: reviewLatestTurn)
+                    .buttonStyle(.link)
+                    .font(.ui(size: 11))
+                    .fixedSize()
+                    .help("What the agent's latest turn changed, on one page")
+            }
+            ListStyleToggle(style: $listStyle)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
+    }
+
+    private func scopeChips(_ turn: LastTurnFiles) -> some View {
+        let still = turnFilesStillChanged(turn)
+        return TimelineView(.periodic(from: .now, by: 30)) { context in
+            // A narrow panel drops "3m ago" before it cuts the chips short.
+            ViewThatFits(in: .horizontal) {
+                scopeChipRow(turn, still: still, detail: CommitRow.relative(turn.startedAt, now: context.date))
+                scopeChipRow(turn, still: still, detail: nil)
+            }
+        }
+    }
+
+    private func scopeChipRow(_ turn: LastTurnFiles, still: Int, detail: String?) -> some View {
+        HStack(spacing: 6) {
+            ScopeChip(title: "All changes", count: allChangedPaths.count, isSelected: !isShowingLastTurn) {
+                showsLastTurn = false
+            }
+            ScopeChip(title: "Last turn", count: still, detail: detail, isSelected: isShowingLastTurn) {
+                showsLastTurn = true
+            }
+            .disabled(still == 0)
+            .help(still == 0 ? "The files the agent's latest turn edited are all committed or unchanged"
+                             : "Only the files the agent edited in its latest turn")
+        }
     }
 
     // MARK: Files
@@ -528,31 +703,9 @@ struct ChangesList<FileMenu: View>: View {
                     // A stack of its own, so the section folds as one piece. Lazy,
                     // since a big branch can change hundreds of files.
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(groupByDirectory(files), id: \.directory) { group in
-                            if !group.directory.isEmpty {
-                                HStack {
-                                    Text(group.directory)
-                                        .lineLimit(1)
-                                        .truncationMode(.head)
-                                    Spacer()
-                                    Text("\(group.files.count)")
-                                }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 12)
-                                .padding(.top, 6)
-                                .padding(.bottom, 2)
-                                .help(group.directory)
-                            }
-                            ForEach(group.files) { file in
-                                FileRow(file: file, isSelected: selectedDiffID == file.id,
-                                        openFile: file.kind == .deleted ? nil : openFile.map { open in { open(file) } },
-                                        reveal: file.kind == .deleted ? nil : revealFile.map { reveal in { reveal(file) } }) {
-                                    openDiff(file)
-                                }
-                                .simultaneousGesture(TapGesture(count: 2).onEnded { keepDiff?(file) })
-                                .contextMenu { fileMenu(file) }
-                            }
+                        switch listStyle {
+                        case .list: groupedRows(files)
+                        case .tree: treeRows(files, section: key)
                         }
                     }
                     // A file arriving or leaving as the agent works takes the rest along.
@@ -574,6 +727,62 @@ struct ChangesList<FileMenu: View>: View {
                 .background(Self.headerBackground)
             }
         }
+    }
+
+    /// The flat list: a quiet header per folder, its files under it.
+    @ViewBuilder
+    private func groupedRows(_ files: [FileChange]) -> some View {
+        ForEach(groupByDirectory(files), id: \.directory) { group in
+            if !group.directory.isEmpty {
+                HStack {
+                    Text(group.directory)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                    Spacer()
+                    Text("\(group.files.count)")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 2)
+                .help(group.directory)
+            }
+            ForEach(group.files) { file in
+                fileRow(file, depth: nil)
+            }
+        }
+    }
+
+    /// The tree: folders that open and close, files indented under them.
+    @ViewBuilder
+    private func treeRows(_ files: [FileChange], section: String) -> some View {
+        let closed = Set(collapsedFolders.compactMap { key -> String? in
+            key.hasPrefix(section + "/") ? String(key.dropFirst(section.count + 1)) : nil
+        })
+        ForEach(ChangesTree(files).rows(collapsed: closed)) { row in
+            switch row.content {
+            case .folder(let name, let path, let count, let additions, let deletions):
+                let key = "\(section)/\(path)"
+                FolderRow(name: name, path: path, depth: row.depth, fileCount: count,
+                          additions: additions, deletions: deletions,
+                          isExpanded: !collapsedFolders.contains(key)) {
+                    if collapsedFolders.contains(key) { collapsedFolders.remove(key) } else { collapsedFolders.insert(key) }
+                }
+            case .file(let file):
+                fileRow(file, depth: row.depth)
+            }
+        }
+    }
+
+    private func fileRow(_ file: FileChange, depth: Int?) -> some View {
+        FileRow(file: file, isSelected: selectedDiffID == file.id, depth: depth,
+                openFile: file.kind == .deleted ? nil : openFile.map { open in { open(file) } },
+                reveal: file.kind == .deleted ? nil : revealFile.map { reveal in { reveal(file) } }) {
+            openDiff(file)
+        }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { keepDiff?(file) })
+        .contextMenu { fileMenu(file) }
     }
 
     private static var headerInsets: EdgeInsets { EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12) }
@@ -659,19 +868,6 @@ struct ChangesList<FileMenu: View>: View {
 
 // MARK: - Pieces
 
-/// "Base", "Remote": the quiet label column of the header's status rows.
-private struct RowLabel: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.ui(size: Theme.TypeScale.meta))
-            .foregroundStyle(.secondary)
-            .gridColumnAlignment(.leading)
-    }
-}
-
 /// One Claude action, ready to show as a button or a menu item.
 private struct ActionItem: Identifiable {
     let id: String
@@ -682,53 +878,102 @@ private struct ActionItem: Identifiable {
     let perform: () -> Void
 }
 
-/// The actions on one line: as many buttons as fit, the rest in a ⋯ menu.
-private struct ActionsRow: View {
+/// Every action, two to a row so they line up whatever their names. An
+/// odd one out at the end takes the whole row. The suggested one is filled
+/// with the app's neutral accent.
+private struct ActionsGrid: View {
     let items: [ActionItem]
+    let suggested: String?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            ForEach(Array(stride(from: items.count, through: 0, by: -1)), id: \.self) { shown in
-                row(showing: shown)
+        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { start in
+                GridRow {
+                    button(items[start])
+                        .gridCellColumns(start + 1 < items.count ? 1 : 2)
+                    if start + 1 < items.count {
+                        button(items[start + 1])
+                    }
+                }
             }
         }
     }
 
-    private func row(showing shown: Int) -> some View {
-        HStack(spacing: 6) {
-            ForEach(items.prefix(shown)) { item in
-                Button(action: item.perform) {
-                    Label(item.title, systemImage: item.symbol)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(item.disabled)
-                .help(item.help)
-            }
-            if shown < items.count {
-                Menu {
-                    ForEach(items.dropFirst(shown)) { item in
-                        Button(action: item.perform) {
-                            Label(item.title, systemImage: item.symbol)
-                        }
-                        .disabled(item.disabled)
-                    }
-                } label: {
-                    // As tall as the labelled buttons beside it.
-                    Label("More", systemImage: "ellipsis")
-                        .labelStyle(.iconOnly)
-                        .frame(height: 16)
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .help("More actions")
-                .accessibilityLabel("More actions")
-            }
+    @ViewBuilder
+    private func button(_ item: ActionItem) -> some View {
+        let isSuggested = item.id == suggested && !item.disabled
+        let label = Button(action: item.perform) {
+            Label(item.title, systemImage: item.symbol)
         }
-        .fixedSize()
+        .disabled(item.disabled)
+        .help(item.help)
+        if isSuggested {
+            label.buttonStyle(.prominent(.small, fullWidth: true))
+        } else {
+            label.buttonStyle(.secondary(.small, fullWidth: true))
+        }
+    }
+}
+
+/// The files the agent edited in a project during its latest turn,
+/// relative to the project's folder, and when that turn began.
+/// The setting for what the last turn changed: the card under a finished
+/// turn in the chat, and the Last turn filter here. On unless turned off.
+enum LastTurn {
+    static let shownKey = "showsLastTurnChanges"
+}
+
+struct LastTurnFiles: Equatable {
+    var paths: Set<String>
+    var startedAt: Date
+}
+
+/// One of the chips over the file list that pick what it shows.
+private struct ScopeChip: View {
+    let title: String
+    let count: Int
+    var detail: String?
+    let isSelected: Bool
+    let select: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: select) {
+            HStack(spacing: 4) {
+                Text(title).fontWeight(isSelected ? .semibold : .regular)
+                Text(verbatim: "\(count)").monospacedDigit().foregroundStyle(.secondary)
+                if let detail {
+                    Text(verbatim: "· \(detail)").foregroundStyle(.tertiary)
+                }
+            }
+            .font(.ui(size: 11))
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(isSelected ? Theme.accent.opacity(0.22)
+                                       : isHovering && isEnabled ? Theme.Fill.hover : Theme.Fill.hover.opacity(0.6)))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A status row's leading icon, in a fixed-width column so the names
+/// after it line up from row to row.
+private struct RowIcon: View {
+    let name: String
+    var tint: Color?
+    init(_ name: String, tint: Color? = nil) { self.name = name; self.tint = tint }
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.ui(size: 10.5))
+            .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
+            .frame(width: 15)
     }
 }
 
@@ -746,12 +991,15 @@ private struct Count: View {
         (Text("\(number)").fontWeight(.semibold) + Text(" \(word)"))
             .foregroundStyle(number > 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             .monospacedDigit()
+            .rolls(with: number)
     }
 }
 
 private struct FileRow: View {
     let file: FileChange
     let isSelected: Bool
+    /// The row's level in the tree view. nil for the flat list.
+    var depth: Int?
     var openFile: (() -> Void)?
     var reveal: (() -> Void)?
     let action: () -> Void
@@ -762,6 +1010,10 @@ private struct FileRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
+                if depth != nil {
+                    // The column a folder's chevron takes.
+                    Color.clear.frame(width: 10, height: 1)
+                }
                 Image(systemName: FileIcon.symbol(for: file.fileName))
                     .font(.ui(size: 10))
                     .foregroundStyle(.secondary)
@@ -792,7 +1044,7 @@ private struct FileRow: View {
             .font(.ui(size: Theme.TypeScale.meta))
             .frame(height: 16)
             // 6pt of this used to be row padding; now it's the inset outside the fill.
-            .padding(.leading, 12)
+            .padding(.leading, depth.map { FolderRow.leading(depth: $0) } ?? 12)
             .padding(.trailing, 6)
             .padding(.vertical, 3)
             .inspectorRow(isSelected: isSelected, isHovering: isHovering)
@@ -800,6 +1052,88 @@ private struct FileRow: View {
         .buttonStyle(.pressable)
         .onHover { isHovering = $0 }
         .help(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path)
+    }
+}
+
+/// A folder in the tree view: a chevron to open or close it, its name,
+/// and, while it's closed, how many files changed inside and by how much.
+private struct FolderRow: View {
+    let name: String
+    let path: String
+    let depth: Int
+    let fileCount: Int
+    let additions: Int
+    let deletions: Int
+    let isExpanded: Bool
+    let toggle: () -> Void
+    @State private var isHovering = false
+
+    /// 6pt in from the panel's edge at the top level, like the Files panel's tree.
+    static func leading(depth: Int) -> CGFloat { 2 + CGFloat(depth) * 12 }
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.ui(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    // At once, like the rows under it and the Files tree.
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 10)
+                Image(systemName: "folder.fill")
+                    .font(.ui(size: 10))
+                    .foregroundStyle(Theme.accent.opacity(0.75))
+                    .frame(width: 14)
+                Text(name)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                Spacer(minLength: 6)
+                if !isExpanded {
+                    // The files inside are hidden, so their totals stand in.
+                    LineCounts(additions: additions, deletions: deletions)
+                }
+                Text(verbatim: "\(fileCount)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .font(.ui(size: Theme.TypeScale.meta))
+            .frame(height: 16)
+            .padding(.leading, Self.leading(depth: depth))
+            .padding(.trailing, 6)
+            .padding(.vertical, 3)
+            .inspectorRow(isSelected: false, isHovering: isHovering)
+        }
+        .buttonStyle(.pressable)
+        .onHover { isHovering = $0 }
+        .help(path)
+        .accessibilityLabel("\(name), \(fileCount) \(fileCount == 1 ? "file" : "files")")
+        .accessibilityValue(isExpanded ? "Open" : "Closed")
+    }
+}
+
+/// The switch over the Changes list between a flat list and a folder tree.
+private struct ListStyleToggle: View {
+    @Binding var style: ChangesListStyle
+    @State private var isHovering = false
+
+    private var help: String { style == .list ? "Show as a tree" : "Show as a list" }
+
+    var body: some View {
+        Button {
+            style = style == .list ? .tree : .list
+        } label: {
+            Image(systemName: style == .list ? "list.bullet.indent" : "list.bullet")
+                .font(.ui(size: 11))
+                .foregroundStyle(isHovering ? Color.primary : Color.secondary)
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
+                    .fill(isHovering ? Theme.Fill.hover : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+        .onHover { isHovering = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -881,7 +1215,7 @@ private struct KindBadge: View {
             .font(.ui(size: 9, weight: .bold, design: .monospaced))
             .foregroundStyle(kind.color)
             .frame(width: 14, height: 14)
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(kind.color, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(kind.color, lineWidth: 1))
             .help(label)
     }
 
@@ -913,8 +1247,8 @@ struct LineCounts: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if additions > 0 { Text("+\(additions)").foregroundStyle(Theme.Status.done) }
-            if deletions > 0 { Text("−\(deletions)").foregroundStyle(Theme.Status.failed) }
+            if additions > 0 { Text("+\(additions)").foregroundStyle(Theme.Status.done).rolls(with: additions) }
+            if deletions > 0 { Text("−\(deletions)").foregroundStyle(Theme.Status.failed).rolls(with: deletions) }
         }
         .font(.caption.monospacedDigit())
     }
@@ -1060,15 +1394,32 @@ enum ChangesListPreview {
         let old = ChangesSnapshot(branch: full.branch, baseRef: full.baseRef, unstaged: full.unstaged,
                                   againstBase: full.againstBase, commits: full.commits)
         draw(old, name: "changes-older-mac", folder: folder)
+        let clean = ChangesSnapshot(branch: "main", baseRef: "origin/main", aheadOfBase: 0, behindBase: 0,
+                                    upstream: "origin/main", unpushed: 0, unpulled: 0,
+                                    lastFetch: .now.addingTimeInterval(-20 * 3600), branches: ["main", "origin/main"], chosenBase: nil)
+        draw(clean, name: "changes-clean", folder: folder)
+        var nested = full
+        nested.unstaged += [file("Bench/Views/ChangesPanel.swift", .modified, 120, 14), file("Bench/Views/ChangesTree.swift", .added, 98, 0),
+                            file("BenchTests/ChangesTreeTests.swift", .added, 66, 0)]
+        draw(nested, name: "changes-list", folder: folder)
+        draw(nested, name: "changes-tree", folder: folder, style: .tree)
     }
 
-    private static func draw(_ snapshot: ChangesSnapshot, name: String, folder: URL) {
+    private static func draw(_ snapshot: ChangesSnapshot, name: String, folder: URL, style: ChangesListStyle = .list) {
+        // The style from a store of its own, so drawing doesn't change the app's setting.
+        let defaults = UserDefaults(suiteName: "ChangesListPreview")!
+        defaults.set(style.rawValue, forKey: ChangesListStyle.key)
         var view = ChangesList(snapshot: snapshot, openDiff: { _ in }, refresh: {}, chooseBase: { _ in }) { _ in EmptyView() }
         view.actions = ClaudeAction.defaults + [ClaudeAction(name: "Pull", prompt: "Pull", symbol: "arrow.down.circle"),
                                                 ClaudeAction(name: "Make merge", prompt: "Merge")]
         view.runAction = { _ in nil }
+        view.reviewLatestTurn = {}
+        if !snapshot.unstaged.isEmpty {
+            view.lastTurn = LastTurnFiles(paths: Set(snapshot.unstaged.map(\.path)), startedAt: .now.addingTimeInterval(-180))
+        }
         for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let host = NSHostingView(rootView: view.frame(width: 300, height: 520).background(Color(nsColor: .windowBackgroundColor)))
+            let host = NSHostingView(rootView: view.frame(width: 300, height: 520).background(Color(nsColor: .windowBackgroundColor))
+                .defaultAppStorage(defaults))
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: appearance)
             window.contentView = host

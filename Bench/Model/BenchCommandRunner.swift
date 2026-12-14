@@ -229,8 +229,12 @@ final class BenchCommandRunner {
         // From a GitHub issue, the issue writes the prompt and names the
         // branch. Anything said besides goes under it.
         var issue: GitHubIssue?
-        if call.arguments.values["issue"] != nil, call.arguments.values["linear"] != nil {
-            throw call.usage("Give --issue or --linear, not both.")
+        if ["issue", "linear", "pr"].filter({ call.arguments.values[$0] != nil }).count > 1 {
+            throw call.usage("Give one of --issue, --pr or --linear, not more.")
+        }
+        // On a pull request, the work happens on its own branch.
+        if let named = call.arguments.values["pr"] {
+            return try await pullRequestAgent(call, named: named, parent: parent)
         }
         if let named = call.arguments.values["issue"] {
             guard let number = GitHubIssue.number(from: named) else {
@@ -277,8 +281,14 @@ final class BenchCommandRunner {
             }
             agent = found
         }
-        let branch = call.arguments.values["branch"]?.nilIfEmpty ?? ticket?.issue.branchName ?? issue?.branch
-            ?? Worktrees.suggestBranch(from: prompt)
+        // A typed --branch and Linear's own name are used as given. A name
+        // made up here gets a -2, -3, … if it's taken.
+        let branch: String
+        if let named = call.arguments.values["branch"]?.nilIfEmpty ?? ticket?.issue.branchName {
+            branch = named
+        } else {
+            branch = await Worktrees.unusedBranch(issue?.branch ?? Worktrees.suggestBranch(from: prompt), repo: parent.url)
+        }
         var base = (call.arguments.values["base"] ?? call.arguments.values["from"])?.nilIfEmpty
         if base == nil { base = await AgentLauncher.preferredBase(repo: parent.url) }
         let id: UUID
@@ -290,6 +300,8 @@ final class BenchCommandRunner {
                                                files: parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
                                                command: parent.setupCommand, select: false, savesSetup: false,
                                                store: store, terminals: terminals, agent: agent?.id)
+            // So the repo's GitHub page and the sidebar know its issue.
+            if let issue { store.setGitHub(GitHubLink(kind: .issue, number: issue.number, url: issue.url, title: issue.title), for: id) }
         }
         Analytics.capture(.agentStarted, ["kind": "single", "count": 1, "from_phone": false, "from_command": true, "from_issue": issue != nil,
                                           "from_linear": ticket != nil, "agent": (agent ?? Agents.standard).id.rawValue])
@@ -301,6 +313,49 @@ final class BenchCommandRunner {
             said += "\n" + LinearTask.unlinkedWarning(for: ticket.issue)
         }
         return said
+    }
+
+    /// `bench agent --pr`: an agent on a pull request's own branch, to
+    /// review it, or to do what the prompt says.
+    private func pullRequestAgent(_ call: Call, named: String, parent: Project) async throws -> String {
+        guard let number = GitHubPullRequest.number(from: named) else {
+            throw call.usage("“\(named)” isn't a pull request number. Give one like --pr 231.")
+        }
+        if call.arguments.values["branch"] != nil || call.arguments.values["base"] != nil || call.arguments.values["from"] != nil {
+            throw call.usage("--pr works on the pull request's own branch, so leave out --branch and --base.")
+        }
+        let pull: GitHubPullRequest
+        switch await GitHubLists.pull(number, repo: parent.url) {
+        case .success(let found): pull = found
+        case .failure(.noCLI):
+            throw Self.fail("Starting from a pull request needs the GitHub CLI. Install it with `brew install gh`, then `gh auth login`.")
+        case .failure(let problem):
+            let said = problem.message.hasSuffix(".") ? problem.message : problem.message + "."
+            throw Self.fail("Couldn't read pull request #\(number) for \(parent.name). \(said) Try `gh pr view \(number)` there.")
+        }
+        var agent: (any AgentProvider)?
+        if let named = call.arguments.values["with"] {
+            guard let found = Agents.offered(named: named) else {
+                let names = Agents.offered.map { $0.id.rawValue }.joined(separator: " or ")
+                throw call.usage("Workbench has no agent called “\(named)”. Give --with \(names).")
+            }
+            agent = found
+        }
+        let task = (call.arguments.text(from: 0) ?? call.request.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let had = await GitHubAgent.project(on: pull, parent: parent, store: store) != nil
+        let id: UUID
+        do {
+            id = try await GitHubAgent.start(pull, job: .review, saying: task, parent: parent, select: false,
+                                             store: store, terminals: terminals, agent: agent?.id)
+        } catch {
+            throw Self.fail(error.localizedDescription)
+        }
+        let folder = store.project(id)?.path ?? ""
+        let who = agent.map { " with \($0.name)" } ?? ""
+        let doing = task.isEmpty ? "to review pull request #\(number)" : "on pull request #\(number)"
+        let place = had ? "in the worktree already on \(pull.branch)" : "on \(pull.branch)"
+        return "Started an agent in \(parent.name) \(doing)\(who), \(place).\n\(folder)\n"
+            + "It's called “\(pull.branch)” in other commands: `bench status`, `bench send \(pull.branch) <message>`, `bench wait \(pull.branch)`."
     }
 
     /// One project or agent as `status` reports it.

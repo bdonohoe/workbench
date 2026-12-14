@@ -7,17 +7,19 @@ import SwiftUI
 /// from the same small set of values.
 enum Theme {
     /// Corner radii, smallest to largest.
+    /// Five corner sizes. Every rounded shape uses one of them, with
+    /// continuous corners.
     enum Radius {
         /// Tags, badges and keycaps.
         static let chip: CGFloat = 4
         /// Buttons, fields and tabs.
         static let control: CGFloat = 6
-        /// Selected or hovered rows.
-        static let row: CGFloat = 9
-        /// Cards, banners and popovers.
-        static let card: CGFloat = 10
-        /// The floating dock and sheets.
-        static let dock: CGFloat = 14
+        /// Rows, tiles and boxes inside a card.
+        static let row: CGFloat = 8
+        /// Cards, panels and banners.
+        static let card: CGFloat = 12
+        /// The floating dock, popovers and sheets.
+        static let dock: CGFloat = 18
     }
 
     /// The six text sizes the app uses. `font(_:weight:)` builds one.
@@ -58,10 +60,10 @@ enum Theme {
         /// A control changing state (a toggle, a selection).
         static let state = Animation.snappy(duration: 0.2)
         /// Layout moving around (panels, rows appearing).
-        static let layout = Animation.smooth(duration: 0.3)
+        static let layout = Animation.smooth(duration: 0.22)
         /// Tabs opening and closing, and the others making room: quick,
         /// with a touch of give at the end.
-        static let tab = Animation.snappy(duration: 0.28, extraBounce: 0.06)
+        static let tab = Animation.snappy(duration: 0.22, extraBounce: 0.03)
     }
 
     /// Status colors for text and badges. Each reads at 4.5:1 on a light or
@@ -75,6 +77,7 @@ enum Theme {
         static let failed = StatusColors.failed.color
         static let modified = StatusColors.modified.color
         static let remote = StatusColors.remote.color
+        static let merged = StatusColors.merged.color
         /// A bell or notification: a status, not the app accent.
         static let attention = Color.blue
 
@@ -106,28 +109,40 @@ enum Theme {
     })
 }
 
-/// A filled button in the neutral accent, for the main action in a spot
-/// (like "Send to Claude"). Replaces `.borderedProminent`, which is blue.
-struct ProminentButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
+/// The Mac's shaped buttons, in the app's own colors and text size. They all
+/// draw with `BenchButtonStyle`; a view's `controlSize` picks the size unless
+/// one is given.
+extension ButtonStyle where Self == BenchButtonStyle {
+    /// The main action in a spot (like "Start Agent"), filled in the neutral
+    /// accent. Replaces `.borderedProminent`, which is blue.
+    @MainActor static var prominent: BenchButtonStyle { .prominent() }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.ui(size: 12, weight: .medium))
-            .foregroundStyle(Theme.onAccent)
-            .lineLimit(1)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Theme.accent.opacity(configuration.isPressed ? 0.75 : 1))
-            )
-            .opacity(isEnabled ? 1 : 0.4)
+    @MainActor static func prominent(_ size: BenchButtonStyle.Size? = nil, fullWidth: Bool = false) -> BenchButtonStyle {
+        .bench(.primary, size, fill: Theme.accent, ink: Theme.onAccent, scale: InterfaceText.shared.scale, fullWidth: fullWidth)
     }
-}
 
-extension ButtonStyle where Self == ProminentButtonStyle {
-    static var prominent: ProminentButtonStyle { ProminentButtonStyle() }
+    /// Anything beside the main action, like Cancel. Replaces the system's
+    /// bezel, which doesn't match a button the app draws itself.
+    @MainActor static var secondary: BenchButtonStyle { .secondary() }
+
+    @MainActor static func secondary(_ size: BenchButtonStyle.Size? = nil, fullWidth: Bool = false) -> BenchButtonStyle {
+        .bench(.secondary, size, scale: InterfaceText.shared.scale, fullWidth: fullWidth)
+    }
+
+    /// No shape until the pointer is over it, like Back or Skip.
+    @MainActor static func quiet(_ size: BenchButtonStyle.Size? = nil) -> BenchButtonStyle {
+        .bench(.quiet, size, scale: InterfaceText.shared.scale)
+    }
+
+    /// Removes something.
+    @MainActor static func destructive(_ size: BenchButtonStyle.Size? = nil) -> BenchButtonStyle {
+        .bench(.destructive, size, scale: InterfaceText.shared.scale)
+    }
+
+    /// Allow, in the waiting amber.
+    @MainActor static func answer(_ size: BenchButtonStyle.Size? = nil) -> BenchButtonStyle {
+        .bench(.answer, size, scale: InterfaceText.shared.scale)
+    }
 }
 
 /// A switch in Bench's colors. The system switch always draws a white knob,

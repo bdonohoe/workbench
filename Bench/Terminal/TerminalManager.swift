@@ -21,6 +21,15 @@ final class TerminalSession: TerminalSurfaceDelegate {
     /// When `claude` was typed into this tab's new shell, which takes a
     /// moment to get to it. nil for a session joined while already running.
     @ObservationIgnored private(set) var launchedClaudeAt: Date?
+    @ObservationIgnored fileprivate var isOpeningPermissionPicker = false
+    /// The permission profile the agent's picker last marked as current,
+    /// for agents that don't show it anywhere else.
+    @ObservationIgnored fileprivate var permissionProfile: String?
+    /// A profile picked in that list, taken on once the picker closes
+    /// (and isn't backed out of at a confirmation).
+    @ObservationIgnored fileprivate var pickedProfile: String?
+    /// Chat replies that have been staged but haven't pressed Return yet.
+    @ObservationIgnored fileprivate var pendingReplies = 0
 
     /// Title set by the running program (e.g. Claude's task summary),
     /// without the spinner Claude Code puts in front while it works. The
@@ -79,6 +88,9 @@ final class TerminalSession: TerminalSurfaceDelegate {
     /// An interactive Claude Code is the terminal's foreground program,
     /// even one started by hand, which Bench's hooks don't report on.
     var claudeInFront = false
+    /// True when the agent was started with a flag that bypasses
+    /// permission prompts without showing a mode of its own on screen.
+    var bypassesPermissions = false
     /// What Claude's hooks last reported. nil in shell tabs, and until Claude
     /// reports something.
     private(set) var claudeState: AgentState?
@@ -145,10 +157,12 @@ final class TerminalSession: TerminalSurfaceDelegate {
                 // restart. Join it as it is: launching would clear the
                 // state its hooks have been keeping.
             } else {
+                let provider = agent ?? Agents.standard
+                bypassesPermissions = provider.driver.bypassesPermissions(arguments: ClaudeCommandCheck.words(of: provider.command()))
                 let claude = AgentSessions.launch(tabID: tab.id, folder: project.path, prompt: tab.initialPrompt,
                                                    resuming: tab.resumeSessionID, account: account,
                                                    agentAccount: codexAccount.id,
-                                                   provider: agent ?? Agents.standard)
+                                                   provider: provider)
                 launch.environment = claude.environment
                 // The keeper types it in only when it starts the session,
                 // never into one a relay joins again.
@@ -221,8 +235,13 @@ final class TerminalSession: TerminalSurfaceDelegate {
         isVisible && NSApp.isActive && (view.window?.isKeyWindow ?? false)
     }
 
+    /// An agent that leaves the title alone is working when its hooks say so.
+    private var hooksSayWorking: Bool {
+        claudeState == .working && agent?.driver.marksWorkInTitle == false
+    }
+
     private func updateWorking() {
-        if progressActive || titleSpinning {
+        if progressActive || titleSpinning || hooksSayWorking {
             finishWork?.cancel()
             finishWork = nil
             // Both are observed, and this runs on every spinner frame.
@@ -330,6 +349,53 @@ final class TerminalSession: TerminalSurfaceDelegate {
         } else if wasWaiting {
             manager?.notifier.clear(tabID: tabID)
         }
+        if agent?.driver.marksWorkInTitle == false { updateWorking() }
+    }
+
+    /// The agent's own interface was at the bottom of the screen at the
+    /// last look, and how many looks ago it stopped being. For an agent
+    /// with no hook for quitting (`AgentTerminalDriver.needsWatching`).
+    @ObservationIgnored var wasOnScreen = false
+    @ObservationIgnored var sawOnScreen = false
+    @ObservationIgnored var looksOffScreen = 0
+    /// Looks in a row that found the agent idle while its hooks said working.
+    @ObservationIgnored var idleLooks = 0
+    /// The tab is waiting because of a question read off its screen.
+    @ObservationIgnored private var askingOnScreen = false
+
+    /// What the screen shows of a question, for an agent whose hooks
+    /// don't say when it asks: an allow-or-deny question's words, or the
+    /// agent's multiple-choice picker (`asking`), whose questions came
+    /// with the tool call. While the hooks say working and a question is
+    /// up, the tab is waiting. Once the question is gone (you answered it
+    /// in the terminal), it's back to what the hooks say.
+    func noteApproval(onScreen approval: ScreenApproval?, asking: Bool = false) {
+        let words = approval?.question ?? (asking ? pickerWords : nil)
+        if let words {
+            guard details?.state == .working else { return }
+            // Kept, so the hooks' unchanged "working" doesn't undo this.
+            answeredDetails = details
+            details?.state = .waiting
+            details?.question = words
+            details?.questionAt = Date()
+            askingOnScreen = true
+            setClaudeState(.waiting)
+        } else if askingOnScreen {
+            askingOnScreen = false
+            guard details?.state == .waiting, let before = answeredDetails else { return }
+            details = before
+            answeredDetails = nil
+            setClaudeState(before.state)
+        }
+    }
+
+    /// What the multiple-choice picker asks, from the tool call that
+    /// opened it.
+    private var pickerWords: String {
+        guard let asked = details?.askedQuestions, !asked.isEmpty, details?.tool == .question else {
+            return "\((agent ?? Agents.standard).name) is asking you a question"
+        }
+        return asked.count == 1 ? asked[0].question : "There are \(asked.count) questions for you."
     }
 
     func terminal(_ view: TerminalSurfaceView, didChangeDirectory path: String) {}
@@ -435,6 +501,11 @@ extension TerminalSession {
         if needsAttention { return .attention }
         return .idle
     }
+
+    fileprivate func submitPendingReply() {
+        view.press(.returnKey)
+        pendingReplies -= 1
+    }
 }
 
 /// Creates and keeps terminal sessions for every tab in the store.
@@ -445,6 +516,8 @@ final class TerminalManager {
     @ObservationIgnored private var cachedProjectIndex: CrossProjectEdits.Index<UUID>?
     @ObservationIgnored let notifier = AgentNotifier()
     @ObservationIgnored private var stateWatcher: AgentStateWatcher?
+    /// Tabs whose transcript has been read since they opened.
+    @ObservationIgnored private var transcriptsRead: Set<UUID> = []
     @ObservationIgnored private var remoteScanner: RemoteSessionScanner?
     @ObservationIgnored private let usageReader = TranscriptUsageReader()
     /// One per agent that has subagents, made the first time it's needed.
@@ -471,7 +544,7 @@ final class TerminalManager {
             self?.store?.showOverview(from: .notification)
             NSApp.activate()
         }
-        stateWatcher = AgentStateWatcher { [weak self] all in
+        stateWatcher = AgentStateWatcher { [weak self] all, changed in
             guard let self else { return }
             for (id, session) in sessions {
                 // Claude has started: its first prompt is in the conversation now.
@@ -493,12 +566,26 @@ final class TerminalManager {
                 // pace to re-read the transcript's token counts.
                 // Before any hook but SessionStart, as after resuming, the
                 // tab's session record knows the transcript.
-                let startModel = (all[id]?.startModel ?? AgentSessions.startModel(tabID: id)).map(ContextUsage.modelName)
+                let provider = session.agent ?? Agents.standard
+                let rawStart = all[id]?.startModel ?? AgentSessions.startModel(tabID: id)
+                let parsedStart = rawStart.map(provider.displayModel(for:))
+                let startModel = parsedStart?.name
                 // A switch the hook just reported beats the transcript, which
                 // only names the new model once Claude replies on it.
-                let switchedModel = all[id]?.switchedModel.map(ContextUsage.modelName)
+                let parsedSwitch = all[id]?.switchedModel.map(provider.displayModel(for:))
+                let switchedModel = parsedSwitch?.name
+                let switchedEffort = all[id]?.switchedEffort ?? parsedSwitch?.effort
+                let switchedAt = all[id]?.switchedAt
                 if let switchedModel, session.model != switchedModel { session.model = switchedModel }
-                if let path = all[id]?.transcriptPath ?? AgentSessions.transcriptPath(tabID: id) {
+                if let switchedEffort, session.effort != switchedEffort,
+                   switchedAt.map({ $0 >= (session.sentEffort?.at ?? .distantPast) }) ?? true {
+                    session.effort = switchedEffort
+                }
+                // Only tabs whose hooks wrote something (or not read yet):
+                // one tab's tool call used to re-read every tab's transcript.
+                let fresh = changed.contains(id) || !transcriptsRead.contains(id)
+                if fresh, let path = all[id]?.transcriptPath ?? AgentSessions.transcriptPath(tabID: id) {
+                    transcriptsRead.insert(id)
                     usageReader.update(path: path) { [weak self, weak session] info in
                         guard let session else { return }
                         if session.usage != info.usage { session.usage = info.usage }
@@ -507,7 +594,13 @@ final class TerminalManager {
                             session.model = model
                             session.sentEffort = nil
                         }
-                        let effort = Self.effort(sent: session.sentEffort, transcript: info, saved: session.agent?.savedEffort(forModel: model))
+                        var transcriptInfo = info
+                        if let switchedEffort, let switchedAt, switchedAt >= (info.effortAt ?? .distantPast) {
+                            transcriptInfo.effort = switchedEffort
+                            transcriptInfo.effortAt = switchedAt
+                        }
+                        let effort = Self.effort(sent: session.sentEffort, transcript: transcriptInfo,
+                                                 saved: session.agent?.savedEffort(forModel: model) ?? parsedStart?.effort)
                         if session.effort != effort { session.effort = effort }
                         if session.checklist != info.checklist { session.checklist = info.checklist }
                         if session.checklistUpdatedAt != info.checklistUpdatedAt { session.checklistUpdatedAt = info.checklistUpdatedAt }
@@ -529,12 +622,15 @@ final class TerminalManager {
             }
             usageReader.keep(paths: Set(sessions.keys.compactMap { all[$0]?.transcriptPath ?? AgentSessions.transcriptPath(tabID: $0) }))
         }
-        remoteScanner = RemoteSessionScanner(hasTabs: { [weak self] in !(self?.sessions.isEmpty ?? true) }) { [weak self] hosts, claudeTabs in
+        remoteScanner = RemoteSessionScanner(hasTabs: { [weak self] in !(self?.sessions.isEmpty ?? true) }) { [weak self] hosts, claudeTabs, bypassStates in
             guard let self else { return }
             for (id, session) in sessions {
                 if session.remoteHost != hosts[id] { session.remoteHost = hosts[id] }
                 let inFront = claudeTabs.contains(id)
                 if session.claudeInFront != inFront { session.claudeInFront = inFront }
+                if let bypass = bypassStates[id], session.bypassesPermissions != bypass {
+                    session.bypassesPermissions = bypass
+                }
             }
         }
         // Coming back to the app counts as seeing the tab that's on screen.
@@ -547,7 +643,72 @@ final class TerminalManager {
         let interruptCheck = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkForInterrupts() }
         }
+        interruptCheck.tolerance = interruptCheck.timeInterval * Timer.toleranceShare
         RunLoop.main.add(interruptCheck, forMode: .common)
+        // An agent with no hook for asking permission or for quitting
+        // shows both on its screen, and only there.
+        let screenCheck = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.watchScreens() }
+        }
+        screenCheck.tolerance = screenCheck.timeInterval * Timer.toleranceShare
+        RunLoop.main.add(screenCheck, forMode: .common)
+    }
+
+    /// Looks at the screen of each tab whose agent needs it
+    /// (`AgentTerminalDriver.needsWatching`): for a permission question,
+    /// and for the shell's prompt being back where the agent was.
+    private func watchScreens() {
+        for (id, session) in sessions where session.isAgent && session.remoteHost == nil {
+            guard let agent = session.agent, agent.driver.needsWatching, AgentSessions.isRunning(tabID: id) else {
+                session.wasOnScreen = false
+                session.sawOnScreen = false
+                session.looksOffScreen = 0
+                continue
+            }
+            let screen = session.view.visibleText()
+            let onScreen = agent.driver.isOnScreen(screen)
+            let approval = onScreen ? agent.driver.approval(in: screen) : nil
+            session.noteApproval(onScreen: approval, asking: onScreen && approval == nil && agent.driver.asksQuestion(in: screen))
+            // A turn you interrupt ends with no hook. A few looks in a
+            // row at an agent with nothing to do, while the hooks still
+            // say it's working, and the turn is over.
+            if onScreen, session.claudeState == .working, agent.driver.isIdle(in: screen) {
+                session.idleLooks += 1
+                if session.idleLooks >= 3 {
+                    session.idleLooks = 0
+                    session.markTurnOver(reason: "its terminal is waiting for a message")
+                }
+            } else {
+                session.idleLooks = 0
+            }
+            if onScreen {
+                session.looksOffScreen = 0
+                session.sawOnScreen = true
+            } else {
+                // Scrolling back hides it too, so the processes in the
+                // tab have the last word: right when it goes, then every
+                // few seconds for as long as it's out of sight. One that
+                // hasn't shown up yet gets a while to start.
+                let again = session.looksOffScreen % 5 == 4 && (session.sawOnScreen || session.looksOffScreen >= 20)
+                if session.wasOnScreen || again { forgetIfGone(id, program: agent.program) }
+                session.looksOffScreen += 1
+            }
+            session.wasOnScreen = onScreen
+        }
+    }
+
+    /// Ends a tab's session if its agent's program is no longer running
+    /// there, as the agent's own hook would have on its way out.
+    private func forgetIfGone(_ tabID: UUID, program: String) {
+        DispatchQueue.global(qos: .utility).async {
+            let snapshot = TerminalSnapshot.capture()
+            // A tab whose terminal can't be found can't be told about.
+            guard snapshot.tabForTTY.values.contains(tabID), !snapshot.tabs(running: program).contains(tabID) else { return }
+            DispatchQueue.main.async {
+                NSLog("Bench: \(program) is gone from tab \(tabID); ending its session")
+                AgentSessions.forget(tabID: tabID)
+            }
+        }
     }
 
     private func checkForInterrupts() {
@@ -796,7 +957,9 @@ final class TerminalManager {
     @discardableResult
     func answerPermission(allow: Bool, tabID: UUID) -> Bool {
         guard let session = sessions[tabID], session.details?.isAllowOrDeny == true, let driver = session.agent?.driver else { return false }
-        session.view.press(allow ? driver.allowKey : driver.denyKey)
+        // An agent whose keys depend on the question has them read with it.
+        let asked = driver.needsWatching ? driver.approval(in: session.view.visibleText()) : nil
+        session.view.press(allow ? asked?.allow ?? driver.allowKey : asked?.deny ?? driver.denyKey)
         session.markAnswered(continuing: allow)
         return true
     }
@@ -893,15 +1056,35 @@ final class TerminalManager {
         return box
     }
 
-    /// Claude Code's permission mode, from the line under its message box.
-    /// nil when it isn't Claude on this Mac, or the line isn't showing.
+    /// The agent's permission mode, from its terminal screen (and launch
+    /// arguments, for agents that bypass permissions without showing it on
+    /// screen). nil when it isn't on this Mac, or the mode isn't showing.
     func permissionMode(tabID: UUID) -> PermissionMode? {
-        guard let session = sessions[tabID], session.isAgent, session.remoteHost == nil,
-              agentIsUp(session, tabID: tabID) else { return nil }
+        guard let session = sessions[tabID], let driver = session.agent?.driver,
+              let screenMode = screenPermissionMode(session, tabID: tabID) else { return nil }
+        return driver.effectivePermissionMode(screenMode: screenMode, bypassing: session.bypassesPermissions)
+    }
+
+    private func screenPermissionMode(_ session: TerminalSession, tabID: UUID) -> PermissionMode? {
+        guard session.isAgent, session.remoteHost == nil, agentIsUp(session, tabID: tabID) else { return nil }
         return session.agent?.driver.permissionMode(in: session.view.visibleText())
     }
 
-    /// Switches Claude Code to `target` the way Shift-Tab does in its
+    /// The model and effort on the agent's screen, for an agent whose
+    /// hooks haven't named them yet: one that says nothing until the
+    /// first message. Nil when the screen names a model the agent
+    /// doesn't list, since that part of its screen may then be something else.
+    func screenModel(tabID: UUID) -> ScreenModel? {
+        guard let session = sessions[tabID], session.isAgent, session.remoteHost == nil, let agent = session.agent,
+              let shown = agent.driver.modelStatus(in: session.view.visibleText()) else { return nil }
+        return Self.listed(shown, in: agent.catalog.models)
+    }
+
+    nonisolated static func listed(_ shown: ScreenModel, in models: [ModelChoice]) -> ScreenModel? {
+        models.isEmpty || models.contains { $0.matches(shown.model) } ? shown : nil
+    }
+
+    /// Switches the agent to `target` the way Shift-Tab does in its
     /// terminal, one press at a time, reading the mode line after each, so
     /// it stops on the right one whatever order this version uses. If the
     /// mode never comes up, it goes back to where it started. Returns the
@@ -910,37 +1093,129 @@ final class TerminalManager {
         guard let session = sessions[tabID], session.isAgent, session.remoteHost == nil else {
             return "Modes can only be changed for \(words(tabID).name) on this Mac."
         }
-        guard let key = session.agent?.driver.nextModeKey, let start = permissionMode(tabID: tabID) else {
+        guard let driver = session.agent?.driver, let key = driver.nextModeKey,
+              let startScreen = screenPermissionMode(session, tabID: tabID) else {
             return "Couldn't find \(words(tabID).product)'s mode in its terminal. Show the terminal to change it there."
         }
+        let bypassing = session.bypassesPermissions
+        let start = driver.effectivePermissionMode(screenMode: startScreen, bypassing: bypassing)
         if start == target { return nil }
+        if bypassing, target != .bypass,
+           driver.effectivePermissionMode(screenMode: target, bypassing: true) != target {
+            return "\(words(tabID).name) started with bypass permissions, so only Bypass permissions and Plan are available in this session."
+        }
         guard session.claudeState != .waiting else {
             return "\(words(tabID).name) is asking you something. Answer it first."
         }
-        var current = start
+        var currentScreen = startScreen
         var presses = 0
         // Bypass, auto, and the usual three: no cycle is longer than 6.
         while presses < 7 {
             session.view.press(key)
             presses += 1
-            var next: PermissionMode?
+            var nextScreen: PermissionMode?
             for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(100))
-                next = permissionMode(tabID: tabID)
-                if let next, next != current { break }
+                nextScreen = screenPermissionMode(session, tabID: tabID)
+                if let nextScreen, nextScreen != currentScreen { break }
             }
-            guard let next, next != current else {
+            guard let nextScreen, nextScreen != currentScreen else {
                 return "\(words(tabID).product) didn't change its mode. Show the terminal to change it there."
             }
-            current = next
-            if current == target { return nil }
-            if current == start {
+            currentScreen = nextScreen
+            if driver.effectivePermissionMode(screenMode: currentScreen, bypassing: bypassing) == target { return nil }
+            if currentScreen == startScreen {
+                let program = session.agent?.program ?? "claude"
                 return target == .bypass
-                    ? "Bypass permissions is only available when \(words(tabID).name) starts with it, like claude --dangerously-skip-permissions."
+                    ? "Bypass permissions is only available when \(words(tabID).name) starts with it, like \(program) --dangerously-skip-permissions."
                     : "\(target.name) isn't available in this \(words(tabID).name) session."
             }
         }
         return "Couldn't switch to \(target.name). Show the terminal to change it there."
+    }
+
+    func hasPermissionPicker(tabID: UUID) -> Bool {
+        guard let session = sessions[tabID], session.remoteHost == nil else { return false }
+        return session.agent?.driver.permissionPickerCommand != nil
+    }
+
+    /// The agent's permissions picker, when it's open in the terminal.
+    /// Reading it also keeps track of which profile is current.
+    func permissionPicker(tabID: UUID) -> TerminalPermissionPicker? {
+        guard let session = sessions[tabID], session.remoteHost == nil,
+              let driver = session.agent?.driver, driver.permissionPickerCommand != nil else { return nil }
+        let picker = driver.permissionPicker(in: session.view.visibleText())
+        if let picker, let current = picker.current, picker.options.indices.contains(current) {
+            session.permissionProfile = picker.options[current].label
+        } else if picker == nil, !session.isOpeningPermissionPicker, let picked = session.pickedProfile {
+            session.permissionProfile = picked
+            session.pickedProfile = nil
+        }
+        return picker
+    }
+
+    /// The permission profile last seen as current, or nil before the
+    /// picker has been opened. One picked in the list counts once the
+    /// picker closes, not while a confirmation still asks about it.
+    func permissionProfile(tabID: UUID) -> String? {
+        sessions[tabID]?.permissionProfile
+    }
+
+    func openPermissionPicker(tabID: UUID) async -> String? {
+        let name = words(tabID).product
+        guard let session = sessions[tabID], session.remoteHost == nil,
+              let driver = session.agent?.driver, let command = driver.permissionPickerCommand,
+              !session.isWorking, session.claudeState != .waiting, session.pendingReplies == 0,
+              agentIsUp(session, tabID: tabID) else { return "Open permissions when \(name) is idle." }
+        guard !session.isOpeningPermissionPicker, permissionPicker(tabID: tabID) == nil else { return nil }
+        let unavailable = "Couldn't open \(name) permissions. Show the terminal to check what \(name) is displaying."
+        guard driver.messageBox(in: session.view.visibleText()) == "" else { return unavailable }
+
+        session.isOpeningPermissionPicker = true
+        defer { session.isOpeningPermissionPicker = false }
+        session.view.sendText(command)
+        try? await Task.sleep(for: .milliseconds(driver.returnDelay))
+        // Return must submit this command in the composer, even if the
+        // terminal changed while the paste was being processed.
+        guard !Task.isCancelled, sessions[tabID] === session,
+              !session.isWorking, session.claudeState != .waiting,
+              driver.messageBox(in: session.view.visibleText()) == command else { return unavailable }
+        session.view.press(.returnKey)
+        for _ in 0..<20 {
+            if permissionPicker(tabID: tabID) != nil { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled || sessions[tabID] !== session { break }
+        }
+        return unavailable
+    }
+
+    /// Picks a row in the permissions picker that's open, if it's still
+    /// the one that was shown.
+    func choosePermission(_ choice: Int, in shown: TerminalPermissionPicker, tabID: UUID) -> String? {
+        guard let session = sessions[tabID], let picker = permissionPicker(tabID: tabID), picker == shown,
+              picker.options.indices.contains(choice) else {
+            return "The permissions picker changed. Check the available options."
+        }
+        if !picker.isConfirmation {
+            session.pickedProfile = picker.options[choice].label
+        } else if choice == picker.options.count - 1 {
+            session.pickedProfile = nil
+        }
+        session.view.press(picker.options[choice].key)
+        return nil
+    }
+
+    /// Backs out of the permissions picker, confirmation and all, leaving
+    /// the profile as it was.
+    func closePermissionPicker(tabID: UUID) async {
+        guard let session = sessions[tabID] else { return }
+        for _ in 0..<3 {
+            guard permissionPicker(tabID: tabID) != nil else { break }
+            session.pickedProfile = nil
+            session.view.press(.escape)
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled || sessions[tabID] !== session { return }
+        }
     }
 
     /// Text without any spacing, to compare what's on screen (which wraps)
@@ -1064,12 +1339,14 @@ final class TerminalManager {
     @discardableResult
     func reply(_ text: String, tabID: UUID) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let session = sessions[tabID], session.claudeState == .done else { return false }
+        guard !text.isEmpty, let session = sessions[tabID], session.claudeState == .done,
+              !session.isOpeningPermissionPicker, permissionPicker(tabID: tabID) == nil else { return false }
         let driver = session.agent?.driver
+        session.pendingReplies += 1
         session.view.sendText(ComposerToken.readyToSend(driver?.typed(text) ?? text))
         // Let Claude take in the pasted text before pressing Return.
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(driver?.returnDelay ?? 200)) { [weak session] in
-            session?.view.press(.returnKey)
+            session?.submitPendingReply()
         }
         return true
     }
@@ -1097,6 +1374,11 @@ final class TerminalManager {
         guard session.remoteHost == nil else { return "This tab is logged in to \(session.remoteHost!). Messages can only be sent to \(words(tabID).name) on this Mac." }
         if let prompt = startupPrompt(tabID: tabID) {
             return "\(words(tabID).product) \(prompt.blocker). Answer that first."
+        }
+        if session.isOpeningPermissionPicker { return "\(words(tabID).product) is opening its permissions picker." }
+        if permissionPicker(tabID: tabID) != nil {
+            return here ? "Close the permissions picker before sending a message."
+                : "Close the permissions picker on the Mac before sending a message."
         }
         // Claude restarted by hand in this tab (`claude --continue`) has no
         // hooks, but its message box on screen says typing is safe.
@@ -1157,10 +1439,11 @@ final class TerminalManager {
         let driver = session.agent?.driver
         let pause = driver?.returnDelay ?? 200
         let typed = ComposerToken.readyToSend(driver?.typed(text) ?? text)
+        session.pendingReplies += 1
         if pictures.isEmpty {
             session.view.sendText(typed)
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(pause)) { [weak session] in
-                session?.view.press(.returnKey)
+                session?.submitPendingReply()
             }
             return nil
         }
@@ -1178,7 +1461,7 @@ final class TerminalManager {
             try? await Task.sleep(for: .milliseconds(400 + 150 * pictures.count))
             if !text.isEmpty { session?.view.sendText(typed) }
             try? await Task.sleep(for: .milliseconds(max(250, pause)))
-            session?.view.press(.returnKey)
+            session?.submitPendingReply()
         }
         return nil
     }
@@ -1243,7 +1526,7 @@ final class TerminalManager {
     /// Asks before closing a tab where that would cut off work in progress.
     func confirmClose(_ tab: TabRecord) -> Bool {
         guard let session = sessions[tab.id], session.closingInterruptsWork else { return true }
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Close \(tab.title)?"
         alert.informativeText = session.isAgent
             ? "\(words(tab.id).name) is in the middle of something. Closing the tab will stop it."
@@ -1258,7 +1541,7 @@ final class TerminalManager {
         let busy = tabs.filter { sessions[$0.id]?.closingInterruptsWork == true }
         guard !busy.isEmpty else { return true }
         if tabs.count == 1 { return confirmClose(tabs[0]) }
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Close \(tabs.count) tabs?"
         alert.informativeText = busy.count == 1
             ? "\(busy[0].displayTitle) is still working. Closing it will stop it."

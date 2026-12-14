@@ -32,14 +32,18 @@ struct SidebarView: View {
                     .transition(.opacity)
             }
         }
+        // The empty space under the list. Rows and headers take folders
+        // through `sidebarDrop` (SidebarFolderDrop.swift). Only files: a
+        // web link or a dragged row's id reads as a URL too.
         .dropDestination(for: URL.self) { urls, _ in
-            store.addProjects(urls, source: .drop)
-            return true
+            let files = urls.filter(\.isFileURL)
+            FolderDrop.add(files, to: store)
+            return !files.isEmpty
         } isTargeted: { folderOver = $0 }
         // Says the sidebar will take the folder, the way onboarding's drop zone does.
         .overlay {
-            if folderOver {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+            if folderOver || FolderDropHover.shared.target != nil {
+                RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
                     .fill(Theme.accent.opacity(0.08))
                     .strokeBorder(Theme.accent.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                     .overlay(alignment: .bottom) {
@@ -47,7 +51,7 @@ struct SidebarView: View {
                             .font(.ui(size: 12, weight: .medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background(.regularMaterial, in: Capsule())
+                            .plate(over: TerminalTheme.shared.panel ?? Color(nsColor: .windowBackgroundColor), in: Capsule(), level: .mark)
                             .padding(.bottom, 14)
                     }
                     .padding(6)
@@ -55,7 +59,7 @@ struct SidebarView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: folderOver)
+        .animation(.easeOut(duration: 0.15), value: folderOver || FolderDropHover.shared.target != nil)
         .animation(.easeOut(duration: 0.12), value: showsShortcuts)
         .animation(.easeOut(duration: 0.15), value: store.settingsSection == nil)
         .onAppear(perform: watchCommandKey)
@@ -91,7 +95,7 @@ struct SidebarView: View {
             // Rows fade as they slide under the meters.
             .benchSoftScrollEdge(.bottom)
             // The list runs on under the cards and meters at the bottom,
-            // which float on it as glass.
+            // which float on it as plates.
             .benchSafeAreaBar(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     #if DEBUG
@@ -110,8 +114,8 @@ struct SidebarView: View {
     }
 
     /// This Mac's Overview, then three levels that each look quieter than
-    /// the one above: Pinned and Active together on a raised tray (what
-    /// you're working on), Recent in compact rows (the last day), and
+    /// the one above: Pinned and Active as individual soft cards (what
+    /// you're working on), Recent in flat compact rows (the last day), and
     /// everything else, dimmed, under Inactive, which folds away.
     private var localList: some View {
         // Each of these sorts every project, so each is worked out once
@@ -127,7 +131,7 @@ struct SidebarView: View {
         let recent = groups.first { $0.title == "Recent" }
         return VStack(spacing: 0) {
             OverviewRow()
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .padding(.bottom, 6)
             // An overlay, so nothing above asks the scroll view how wide it
             // would like to be: the window does on every change, to work out
@@ -173,30 +177,32 @@ struct SidebarView: View {
         }
     }
 
-    /// Pinned and Active together on a raised tray: what you're working on.
+    /// Pinned and Active as individual soft cards: what you're working on.
     @ViewBuilder
     private func currentTray(_ current: [(title: String, entries: [ActiveEntry])],
                              shortcuts: [SidebarShortcuts.Target: Int]) -> some View {
         if !current.isEmpty {
-            VStack(spacing: 2) {
+            VStack(spacing: 5) {
                 ForEach(Array(current.enumerated()), id: \.element.title) { index, group in
-                    SectionTitle(title: group.title, symbol: group.title == "Pinned" ? "pin.fill" : nil,
+                    SectionTitle(title: group.title, symbol: nil,
                                  addsProject: index == 0)
+                        .padding(.top, index == 0 ? 0 : 6)
                     rows(group.entries, compact: false, shortcuts: shortcuts)
                 }
             }
-            .sidebarTray()
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
         }
     }
 
-    /// With custom groups: your groups on the raised tray, each folding
-    /// away, then everything else in compact rows under Ungrouped.
+    /// With custom groups: your groups as individual soft cards, each folding
+    /// away, then everything else in flat compact rows under Ungrouped.
     @ViewBuilder
     private func customGroups(shortcuts: [SidebarShortcuts.Target: Int]) -> some View {
         let groups = store.groups
         if groups.isEmpty {
             SectionTitle(title: "Groups", addsProject: true)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 10)
             if !store.projects.isEmpty {
                 Text("Make a group, then right-click a project and choose Move to Group, or drag it in.")
                     .font(.ui(size: 11))
@@ -206,24 +212,25 @@ struct SidebarView: View {
                     .padding(.vertical, 6)
             }
             NewGroupButton()
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 14)
                 .padding(.bottom, 6)
         } else {
-            VStack(spacing: 2) {
+            VStack(spacing: 5) {
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     GroupHeader(title: group.name, entries: group.entries, collapsed: group.isCollapsed,
                                 groupID: group.id, addsProject: index == 0, dragging: $dragging) {
                         store.setGroupCollapsed(group.id, !group.isCollapsed)
                     }
+                    .padding(.top, index == 0 ? 0 : 4)
                     Fold(isOpen: !group.isCollapsed) {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 5) {
                             if group.entries.isEmpty {
                                 Text("Drag projects here")
                                     .font(.ui(size: 11))
                                     .foregroundStyle(.tertiary)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 6)
-                                    .onDrop(of: [.text], delegate: GroupDropDelegate(groupID: group.id, dragging: $dragging,
+                                    .sidebarDrop(GroupDropDelegate(groupID: group.id, dragging: $dragging,
                                                                                      store: store))
                             }
                             rows(group.entries, compact: false, shortcuts: shortcuts)
@@ -231,10 +238,11 @@ struct SidebarView: View {
                     }
                 }
                 NewGroupButton()
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 4)
                     .padding(.top, 2)
             }
-            .sidebarTray()
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
         }
         let ungrouped = store.ungroupedEntries
         if !ungrouped.isEmpty {
@@ -242,8 +250,6 @@ struct SidebarView: View {
                         groupID: nil, addsProject: false, dragging: $dragging) {
                 store.ungroupedCollapsed.toggle()
             }
-            // With the header's own 6pt, 16pt in all: the left edge of the
-            // group headers on the tray above and of Inactive.
             .padding(.horizontal, 10)
             Fold(isOpen: !store.ungroupedCollapsed) {
                 VStack(spacing: 1) {
@@ -261,7 +267,6 @@ struct SidebarView: View {
     private func recentSection(_ recent: (title: String, entries: [ActiveEntry])?, isFirst: Bool,
                                shortcuts: [SidebarShortcuts.Target: Int]) -> some View {
         if let recent {
-            // Inset to line up with the tray's titles and icons above.
             SectionTitle(title: "Recent", hint: store.sidebarTimes.recentHint, addsProject: isFirst)
                 .padding(.horizontal, 10)
             VStack(spacing: 1) {
@@ -276,7 +281,7 @@ struct SidebarView: View {
     @ViewBuilder
     private var emptyListed: some View {
         SectionTitle(title: "Projects", addsProject: true)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
         if !store.projects.isEmpty {
             Text("Projects you've used in the last day show up here. Right-click one and choose Pin to Top to keep it here.")
                 .font(.ui(size: 11))
@@ -467,10 +472,11 @@ private struct MergedWorktreesLine: View {
         HStack(spacing: compact ? 8 : 10) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.ui(size: 11, weight: .medium))
-                .foregroundStyle(.purple)
+                .foregroundStyle(Theme.Status.merged)
                 .frame(width: 20, height: compact ? 16 : 18)
             HStack(spacing: 4) {
                 Text("\(worktrees.count) merged")
+                    .rolls(with: worktrees.count)
                 Image(systemName: "chevron.right")
                     .font(.ui(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(isFolded ? 0 : 90))
@@ -484,7 +490,7 @@ private struct MergedWorktreesLine: View {
         .font(.ui(size: compact ? 11 : 12))
         .padding(.horizontal, 8)
         .padding(.vertical, compact ? 3 : 5)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             .fill(Color.primary.opacity(isHovering ? 0.05 : 0)))
         .contentShape(Rectangle())
         .onTapGesture { toggle() }
@@ -552,10 +558,10 @@ struct SectionTitle: View {
         }
         .foregroundStyle(.secondary)
         .frame(minHeight: 20)
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
     }
 }
 
@@ -571,7 +577,7 @@ struct ActiveDrag: ViewModifier {
                 dragging = entryID
                 return NSItemProvider(object: entryID as NSString)
             }
-            .onDrop(of: [.text], delegate: ActiveReorderDelegate(target: entryID, dragging: $dragging, store: store))
+            .sidebarDrop(ActiveReorderDelegate(target: entryID, dragging: $dragging, store: store))
     }
 }
 
@@ -621,6 +627,7 @@ struct InactiveHeader: View {
                 Text("\(count)")
                     .font(.ui(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.tertiary)
+                    .rolls(with: count)
                 Spacer()
                 if collapsed, let busiest {
                     ActivityIndicator(activity: busiest, size: 9)
@@ -628,8 +635,8 @@ struct InactiveHeader: View {
                 }
             }
             .foregroundStyle(.secondary)
-            .padding(.leading, 16)
-            .padding(.trailing, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 12)
             .padding(.top, 8)
             .padding(.bottom, 6)
             .contentShape(Rectangle())
@@ -646,22 +653,6 @@ extension TabActivity {
         if all.contains(.working) { return .working }
         if all.contains(.remoteWorking) { return .remoteWorking }
         return nil
-    }
-}
-
-extension View {
-    /// The raised tray Pinned and Active (or your groups) sit on.
-    func sidebarTray() -> some View {
-        padding(4)
-            .padding(.bottom, 2)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.07)))
-            }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 4)
     }
 }
 
@@ -694,6 +685,7 @@ private struct GroupHeader: View {
                     Text("\(entries.count)")
                         .font(.ui(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(.tertiary)
+                        .rolls(with: entries.count)
                     Spacer(minLength: 4)
                     if collapsed, let busiest = busiestActivity {
                         ActivityIndicator(activity: busiest, size: 9)
@@ -719,11 +711,11 @@ private struct GroupHeader: View {
         }
         .foregroundStyle(.secondary)
         .frame(minHeight: 20)
-        .padding(.leading, 6)
-        .padding(.trailing, 6)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
-        .onDrop(of: [.text], delegate: GroupDropDelegate(groupID: groupID, dragging: $dragging, store: store))
+        .padding(.leading, 4)
+        .padding(.trailing, 2)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
+        .sidebarDrop(GroupDropDelegate(groupID: groupID, dragging: $dragging, store: store))
         .contextMenu {
             if let groupID {
                 Button("Rename Group…") {
@@ -832,7 +824,7 @@ enum GroupNamePrompt {
     static func ask(title: String, confirm: String, initial: String = "", placeholder: String = "Group name",
                     done: @escaping (String) -> Void) {
         DispatchQueue.main.async {
-            let alert = NSAlert()
+            let alert = BenchAlert()
             alert.messageText = title
             alert.addButton(withTitle: confirm)
             alert.addButton(withTitle: "Cancel")
@@ -840,7 +832,7 @@ enum GroupNamePrompt {
             field.placeholderString = placeholder
             field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
             alert.accessoryView = field
-            alert.window.initialFirstResponder = field
+            alert.initialFirstResponder = field
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !name.isEmpty { done(name) }
@@ -865,16 +857,19 @@ private struct ProjectRow: View {
     /// Starts an agent from this project, when it's the one you're in.
     var newAgent: (() -> Void)?
     @State private var isHovering = false
+    @State private var isPressed = false
 
     var body: some View {
         let monitor = monitors.monitor(for: project)
         let activity = terminals.activity(for: project)
         SidebarRowBody(model: model(activity: activity, monitor: monitor), isSelected: isSelected, compact: compact,
                        actions: actions, isHovering: isHovering)
-            .modifier(SidebarRowChrome(activity: activity, isSelected: isSelected, isHovering: isHovering))
+            .modifier(SidebarRowChrome(activity: activity, isSelected: isSelected, isHovering: isHovering,
+                                       isPressed: isPressed, isCard: !compact))
             // The whole row opens the project. Only the Allow, Deny, and
             // Clean Up buttons go elsewhere.
             .onTapGesture { store.selectedProjectID = project.id }
+            .onPressing { isPressed = $0 }
             .onHover { isHovering = $0 }
             // To VoiceOver the row is a button that opens the project and
             // says when it's the one open. Its own buttons stay reachable.
@@ -882,23 +877,32 @@ private struct ProjectRow: View {
             .accessibilityLabel(title(branch: monitor.snapshot?.branch))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { store.selectedProjectID = project.id }
-        .task(id: monitor.lastRefresh) {
+        .task(id: monitor.revision) {
             if monitor.snapshot == nil { monitor.refresh() }
             icons.reload(project)
             pullRequests.track(project, branch: monitor.snapshot?.branch, baseRef: monitor.snapshot?.baseRef)
         }
-        .contextMenu { menu }
+        // Its own view, so it's only worked out again when what it reads
+        // changes, not on every redraw of the row.
+        .contextMenu { ProjectRowMenu(project: project) }
     }
 
     /// What the row says, from the terminals, the repo and the stores.
     private func model(activity: TabActivity, monitor: RepoMonitor) -> SidebarRowModel {
-        var model = SidebarRowModel(name: title(branch: monitor.snapshot?.branch), isWorktree: project.isWorktree,
+        let name = title(branch: monitor.snapshot?.branch)
+        var model = SidebarRowModel(name: name, isWorktree: project.isWorktree,
                                     icon: .local(project, icons.image(for: project)), activity: activity)
+        model.nameHelp = nameHelp(title: name, branch: monitor.snapshot?.branch)
         model.shortcut = shortcut
         model.notifiesPhone = notifiesPhone
-        model.ticket = project.linear?.identifier
+        model.ticket = pill
+        model.ticketService = project.linear == nil ? "GitHub" : "Linear"
         if store.renamingProjectID == project.id {
-            model.rename = .init(placeholder: project.folderName, name: project.name)
+            // An agent's field starts from the name on its row, and shows
+            // the automatic one while empty.
+            model.rename = project.isWorktree
+                ? .init(placeholder: automaticTitle(branch: monitor.snapshot?.branch), name: name)
+                : .init(placeholder: project.folderName, name: project.name)
         }
         let lastFinish = terminals.lastFinish(for: project)
         if let active = terminals.activeSince(for: project) {
@@ -964,7 +968,15 @@ private struct ProjectRow: View {
             cleanUp: { cleaner.cleanUp(project) },
             rename: { name in finishRenaming(name) },
             newAgent: newAgent,
-            openTicket: project.linear.map { link in { NSWorkspace.shared.open(link.url) } })
+            openTicket: (project.linear?.url ?? (Self.issuePill(project.github) == nil ? nil : project.github?.url))
+                .map { url in { NSWorkspace.shared.open(url) } })
+    }
+
+    /// "#412" for an agent started from a GitHub issue. A pull request's
+    /// agent has none: its row already shows the pull request.
+    private static func issuePill(_ link: GitHubLink?) -> String? {
+        guard let link, link.kind == .issue else { return nil }
+        return "#\(link.number)"
     }
 
     /// Answers the permission question the way Return and Escape do in the
@@ -978,14 +990,52 @@ private struct ProjectRow: View {
     /// one. An empty name goes back to the folder's.
     private func finishRenaming(_ name: String?) {
         guard store.renamingProjectID == project.id else { return }
-        if let name { store.renameProject(project.id, to: name) }
+        if let name {
+            // Leaving an agent's automatic name as it is keeps it automatic,
+            // so it still follows the branch.
+            let automatic = project.isWorktree && project.customName == nil
+                && name.trimmingCharacters(in: .whitespacesAndNewlines) == automaticTitle(branch: monitors.monitor(for: project).snapshot?.branch)
+            if !automatic { store.renameProject(project.id, to: name) }
+        }
         store.renamingProjectID = nil
     }
 
-    /// A worktree is named by its branch: the one it's on now, which is
-    /// the one it was made with unless Claude switched.
+    /// A worktree is named for what its agent was started from, an
+    /// issue, pull request or ticket, by that one's title. Any other is
+    /// named by its branch: the one it's on now, which is the one it was
+    /// made with unless Claude switched.
+    /// A name you gave the agent comes before all of that.
     private func title(branch: String?) -> String {
-        project.isWorktree ? (branch ?? project.branch ?? project.name) : project.name
+        guard project.isWorktree else { return project.name }
+        return project.customName ?? automaticTitle(branch: branch)
+    }
+
+    /// An agent's name when you haven't given it one.
+    private func automaticTitle(branch: String?) -> String {
+        AgentRowName.name(title: linkedTitle, branch: branch ?? project.branch, pill: pill) ?? project.name
+    }
+
+    /// The title of the issue, pull request or ticket the agent started
+    /// from. An agent from before titles were kept gets its issue's from
+    /// the project's GitHub list, once that's been read.
+    private var linkedTitle: String? {
+        if let title = project.linear?.title ?? project.github?.title { return title }
+        guard let link = project.github, let parent = project.parentID.flatMap(store.project) else { return nil }
+        let lists = GitHubLists.shared.lists(for: parent.url)
+        switch link.kind {
+        case .issue: return lists.issues.first { $0.number == link.number }?.title
+        case .pullRequest: return lists.pulls.first { $0.number == link.number }?.title
+        }
+    }
+
+    /// The row's pill: its Linear ticket or its GitHub issue.
+    private var pill: String? { project.linear?.identifier ?? Self.issuePill(project.github) }
+
+    /// The name's tooltip. A worktree's says its branch too, which the
+    /// name may leave out or cut short.
+    private func nameHelp(title: String, branch: String?) -> String {
+        guard project.isWorktree, let branch = branch ?? project.branch, branch != title else { return title }
+        return "\(title)\nOn \(branch)"
     }
 
     /// Shown only while the iPhone companion is on, since there's no phone
@@ -993,6 +1043,20 @@ private struct ProjectRow: View {
     private var notifiesPhone: Bool {
         companion.isEnabled && store.notifiesPhone(project.id)
     }
+
+}
+
+/// A project row's right-click menu.
+private struct ProjectRowMenu: View {
+    @Environment(AppStore.self) private var store
+    @Environment(TerminalManager.self) private var terminals
+    @Environment(ProjectIcons.self) private var icons
+    @Environment(PullRequests.self) private var pullRequests
+    @Environment(WorktreeCleaner.self) private var cleaner
+    @Environment(Companion.self) private var companion
+    let project: Project
+
+    var body: some View { menu }
 
     /// Turns phone notifications on for the project and its worktrees,
     /// for when you step away while Claude works.
@@ -1031,15 +1095,29 @@ private struct ProjectRow: View {
     private var worktreeMenu: some View {
         if let pr = pullRequests.info[project.id] {
             Button("Open Pull Request #\(pr.number)") { NSWorkspace.shared.open(pr.url) }
+            if pr.state == .open || pr.state == .draft {
+                Button("Review Pull Request #\(pr.number)") {
+                    store.selectedProjectID = project.id
+                    store.openPullRequestReview(pr, in: project.id, baseRef: nil)
+                }
+            }
         }
         if let link = project.linear {
             Button("Open \(link.identifier) in Linear") { NSWorkspace.shared.open(link.url) }
+        }
+        if let link = project.github, link.kind == .issue {
+            Button("Open Issue #\(link.number) on GitHub") { NSWorkspace.shared.open(link.url) }
         }
         // The same groups, in the same order, as a project's menu: new
         // work, Show in Finder, then what removes things last.
         Button("New Agent on a Branch…") { store.startNewAgent(from: project.id) }
         if ProjectAccountMenuItems.hasChoice {
             Menu(ProjectAccountMenuItems.title) { ProjectAccountMenuItems(projectID: project.id) }
+        }
+        Divider()
+        Button("Rename…") { store.renamingProjectID = project.id }
+        if project.customName != nil {
+            Button("Use Automatic Name") { store.renameProject(project.id, to: "") }
         }
         Divider()
         Button("Show in Finder") {
@@ -1077,6 +1155,7 @@ private struct ProjectRow: View {
         phoneToggle
         Divider()
         Button("New Agent on a Branch…") { store.startNewAgent(from: project.id) }
+        Button("GitHub Issues and Pull Requests") { store.openGitHub(in: project.id) }
         Menu(ProjectAccountMenuItems.title) { ProjectAccountMenuItems(projectID: project.id) }
         Divider()
         Button("Rename…") { store.renamingProjectID = project.id }
@@ -1090,7 +1169,7 @@ private struct ProjectRow: View {
         Button("Choose Icon…") { ProjectIcons.presentPicker(for: project, icons: icons) }
         if icons.hasCustomIcon(project) {
             Button("Reset Icon") {
-                do { try icons.resetIcon(for: project) } catch { NSAlert(error: error).runModal() }
+                do { try icons.resetIcon(for: project) } catch { BenchAlert(error: error).runModal() }
             }
         }
         Divider()
@@ -1112,7 +1191,7 @@ private struct ProjectRow: View {
     private func confirmRemove(_ project: Project) {
         // After the menu has closed, so the alert isn't under it.
         DispatchQueue.main.async {
-            let alert = NSAlert()
+            let alert = BenchAlert()
             alert.messageText = "Remove \(project.name) from Workbench?"
             alert.informativeText = "Its tabs close. The folder stays where it is, and you can add it again later."
             alert.addButton(withTitle: "Remove").hasDestructiveAction = true
@@ -1311,8 +1390,11 @@ struct WaitingDetail: View {
     let prompt: WaitingPrompt
     let allow: () -> Void
     let deny: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let dark = colorScheme == .dark
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
             if let question = prompt.question {
                 Text(question)
@@ -1328,10 +1410,10 @@ struct WaitingDetail: View {
             if prompt.canAnswer {
                 HStack(spacing: 6) {
                     Button("Allow", action: allow)
-                        .buttonStyle(AnswerButtonStyle(prominent: true))
+                        .buttonStyle(.answer(.small))
                         .help("Allow it, like pressing Return in the terminal")
                     Button("Deny", action: deny)
-                        .buttonStyle(AnswerButtonStyle(prominent: false))
+                        .buttonStyle(.secondary(.small))
                         .help("Say no, like pressing Escape in the terminal")
                 }
             }
@@ -1339,27 +1421,14 @@ struct WaitingDetail: View {
         .font(.ui(size: 11))
         .padding(7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background {
+            shape.fill(dark ? Color.black.opacity(0.20) : Color.white.opacity(0.56))
+                .overlay {
+                    shape.strokeBorder(dark ? Color.white.opacity(0.07) : ActivityBackground.waiting.opacity(0.28),
+                                       lineWidth: 0.75)
+                }
+        }
         .padding(.top, 5)
-    }
-}
-
-/// Allow and Deny, wherever Workbench asks outside the chat: Allow first,
-/// in the waiting amber, then Deny. `large` is for the Overview's cards.
-struct AnswerButtonStyle: ButtonStyle {
-    let prominent: Bool
-    var large = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.ui(size: large ? 12 : 11, weight: .medium))
-            .foregroundStyle(prominent ? Color.black.opacity(0.85) : Color.primary)
-            .padding(.horizontal, large ? 12 : 9)
-            .padding(.vertical, large ? 4 : 2.5)
-            .background(prominent ? AnyShapeStyle(ActivityBackground.waiting) : AnyShapeStyle(Color.primary.opacity(0.12)),
-                        in: RoundedRectangle(cornerRadius: large ? 6 : 5, style: .continuous))
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .contentShape(Rectangle())
     }
 }
 
@@ -1370,6 +1439,8 @@ struct FinishedDetail: View {
     let at: Date?
     let changes: [FileChange]
     let lines: Int
+    /// The ticket's pill, leading the first line.
+    var pill: TicketPill?
     @Environment(\.motionLevel) private var motionLevel
     /// How much of each total is showing, from 0 to 1.
     @State private var counted = 1.0
@@ -1377,14 +1448,16 @@ struct FinishedDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let at {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text("Finished " + Self.ago(at, now: context.date))
-                        .foregroundStyle(.tertiary)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    pill.padding(.vertical, -TicketPill.padding)
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text("Finished " + Self.ago(at, now: context.date))
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
-            Text(recap)
+            PillParagraph(pill: at == nil ? pill : nil, text: recap, lines: lines)
                 .foregroundStyle(.secondary)
-                .lineLimit(lines)
                 .help(recap)
             if !changes.isEmpty {
                 changeCounts
@@ -1408,7 +1481,7 @@ struct FinishedDetail: View {
         .font(.ui(size: 10, weight: .medium).monospacedDigit())
         .padding(.horizontal, 6)
         .padding(.vertical, 1.5)
-        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
         .help("Uncommitted changes")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(files == 1 ? "1 file" : "\(files) files"), \(added) added, \(removed) removed, uncommitted")
@@ -1427,10 +1500,15 @@ struct FinishedDetail: View {
     static func ago(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
         if seconds < 60 { return "just now" }
+        return agoFormatter.localizedString(for: date, relativeTo: now)
+    }
+
+    /// Made once: every row asks for its time, and each refresh asks again.
+    private static let agoFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: now)
-    }
+        return formatter
+    }()
 }
 
 /// A whole number that can count its way to a new value: it animates
@@ -1489,14 +1567,14 @@ enum LocalRowsPreview {
             // Its own settings, so the real app's layout is left alone.
             let defaults = UserDefaults(suiteName: "LocalRowsPreview-\(name)")!
             defaults.set(layout.rawValue, forKey: SidebarLayout.key)
-            let view = VStack(spacing: 2) {
+            let view = VStack(spacing: compact ? 2 : 5) {
                 ProjectRow(project: bench, isSelected: true, compact: compact)
                 ProjectRow(project: worktree, isSelected: false, compact: compact)
                     .padding(.leading, compact ? 14 : 18)
                 ProjectRow(project: recipes, isSelected: false, shortcut: 2, compact: compact)
                 ProjectRow(project: website, isSelected: false, compact: compact)
             }
-            .padding(8).frame(width: 280)
+            .padding(10).frame(width: 280)
             .environment(store).environment(terminals).environment(monitors).environment(icons).environment(ports)
             .environment(pullRequests).environment(deployments).environment(cleaner).environment(companion)
             .defaultAppStorage(defaults)
@@ -1538,7 +1616,7 @@ enum StepsBarPreview {
             let view = VStack(spacing: 4) {
                 ForEach(rows, id: \.0) { row in
                     HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 7).fill(row.4.gradient).frame(width: 28, height: 28)
+                        RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(row.4.gradient).frame(width: 28, height: 28)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(row.0).font(.ui(size: 13, weight: .medium))
                             ActiveTimerLine(since: Date().addingTimeInterval(-252), action: row.1,
@@ -1583,7 +1661,7 @@ enum StepsBarPreview {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let view = VStack(spacing: 4) {
                 HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.orange.gradient).frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.orange.gradient).frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Bench").font(.ui(size: 13, weight: .medium))
                         ActiveTimerLine(since: now.addingTimeInterval(-252), action: "Building the standard row",
@@ -1597,7 +1675,7 @@ enum StepsBarPreview {
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .background { ActivityBackground(activity: .working, showsOutline: false) }
                 HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.purple.gradient).frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.purple.gradient).frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Nonogame").font(.ui(size: 13, weight: .medium))
                         FinishedDetail(recap: "Added the Rolling dice reveal and put it in the reveal picker. Dice settle on the solved image, and the unit tests pass.",
@@ -1610,7 +1688,7 @@ enum StepsBarPreview {
                 .background { ActivityBackground(activity: .done, showsOutline: false) }
                 // Three Claude tabs: one finished, described in full, and a line for each of the others.
                 HStack(alignment: .top, spacing: 10) {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.pink.gradient).frame(width: 28, height: 28)
+                    RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.pink.gradient).frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("newspring-atlas").font(.ui(size: 13, weight: .medium))
                         FinishedDetail(recap: "Started ATL-351 on a new branch off origin/main; reviewed divisions.yaml and the lakehouse writer.",

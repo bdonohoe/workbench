@@ -237,7 +237,7 @@ struct RemoteProjectView: View {
         case .session(let id):
             // Same rule as this Mac's tabs: ask only when Claude is busy.
             if let session = session(for: tab), session.activity != .idle {
-                let alert = NSAlert()
+                let alert = BenchAlert()
                 alert.messageText = "Close this \(session.agentTitle) tab on \(macs.name(for: host))?"
                 alert.informativeText = "\(session.agentTitle) is still running in it there. Closing the tab ends that session; you can resume it later from Past Sessions."
                 alert.addButton(withTitle: "Close Tab").hasDestructiveAction = true

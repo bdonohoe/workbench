@@ -1,24 +1,51 @@
 import BenchKit
 import SwiftUI
 
+extension View {
+    /// Gives the window its smallest size, then fits the sidebars to its
+    /// width. The two go together because the order matters (see
+    /// `FitsWindowWidth`), and FitWindowTests holds it to that.
+    func windowMinimumSize(fitting store: AppStore) -> some View {
+        frame(minWidth: WindowChrome.minWindowWidth, minHeight: 500)
+            .modifier(FitsWindowWidth(store: store))
+    }
+}
+
+/// Tucks the sidebars away as the window narrows, and brings them back as it
+/// widens.
+///
+/// This goes outside the window's minimum size frame, on a view that is
+/// always exactly as wide as the window. The columns themselves are not:
+/// when they need more room than the window has, they run past its edge,
+/// and how far depends on whether the right panel is open. Measured there,
+/// an 860 point window read as 1189 points wide with the panel open and
+/// 869 with it closed, so hiding the panel changed the very width that
+/// decides whether to hide it.
+private struct FitsWindowWidth: ViewModifier {
+    let store: AppStore
+    @State private var isNarrow = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.isNarrowWindow, isNarrow)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                store.fitWindow(width: width)
+                isNarrow = width < WindowChrome.narrowWindowWidth
+            }
+    }
+}
+
 struct ContentView: View {
     @Environment(AppStore.self) private var store
     @Environment(RemoteMacs.self) private var macs
     @Environment(OfflineQueue.self) private var offlineQueue
     @Environment(\.openWindow) private var openWindow
-    @State private var isNarrow = false
     #if DEBUG
     @Environment(RepoMonitors.self) private var repos
     #endif
 
     var body: some View {
         splitView
-            // Sidebars tuck away as the window narrows, and come back as it widens.
-            .environment(\.isNarrowWindow, isNarrow)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                store.fitWindow(width: width)
-                isNarrow = width < WindowChrome.narrowWindowWidth
-            }
             .terminalColorScheme()
             .background(ControlTabCycler { offset in
                 // A project on this Mac, with its tabs on screen. The
@@ -32,7 +59,7 @@ struct ContentView: View {
                 // the window is up, and point at where the file went.
                 guard let file = store.brokenStateFile else { return }
                 try? await Task.sleep(for: .seconds(1))
-                let alert = NSAlert()
+                let alert = BenchAlert()
                 alert.messageText = "Workbench couldn't read its project list"
                 alert.informativeText = "The saved list was kept at \(file.path) instead of being replaced. Workbench starts with an empty list; add your projects again, or send that file along with a Feedback report."
                 alert.addButton(withTitle: "OK")
@@ -313,10 +340,10 @@ struct ContentView: View {
         }
         .sheet(isPresented: Binding(
             get: { store.newAgentParentID != nil },
-            set: { if !$0 { store.newAgentParentID = nil } }
+            set: { if !$0 { store.newAgentParentID = nil; store.newAgentIssue = nil } }
         )) {
             if let id = store.newAgentParentID, let parent = store.project(id) {
-                NewAgentSheet(parent: parent)
+                NewAgentSheet(parent: parent, issue: store.newAgentIssue)
             }
         }
         .sheet(isPresented: Binding(

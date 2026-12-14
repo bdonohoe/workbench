@@ -31,11 +31,12 @@ struct QueuedPromptsSheet: View {
             .frame(maxHeight: 420)
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.buttonStyle(.secondary).keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
         .frame(width: 560)
+        .showsSheetToasts()
         .onAppear { closeIfDone() }
         .onChange(of: queue.failed.isEmpty) { closeIfDone() }
         .onChange(of: retrying) { closeIfDone() }
@@ -75,7 +76,7 @@ private struct QueuedPromptRow: View {
             HStack {
                 if hasText {
                     Button("Copy") {
-                        Toasts.shared.copy(item.prompt.prompt, saying: "Prompt Copied")
+                        Toasts.shared.copy(item.prompt.prompt, saying: "Prompt copied")
                     }
                     if gitProjects.isEmpty {
                         Text("No git projects to start it in.").foregroundStyle(.secondary)

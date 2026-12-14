@@ -7,6 +7,9 @@ import SwiftUI
 /// their own sources, and `SidebarRowBody` draws it the same way for both.
 struct SidebarRowModel {
     var name: String
+    /// The name's tooltip, when it says more than the name: a worktree's
+    /// adds its branch.
+    var nameHelp: String?
     /// A worktree is marked by a branch glyph in place of its icon.
     var isWorktree: Bool
     var icon: ProjectIconSource
@@ -36,9 +39,13 @@ struct SidebarRowModel {
     var editedFrom: EditedFrom?
     /// For a project on another Mac: that Mac's name, in a pill after the project's.
     var macName: String?
-    /// For an agent started from a Linear ticket: the ticket, like
-    /// "ENG-412", in a pill after the name.
+    /// For an agent started from a Linear ticket or a GitHub issue: the
+    /// ticket, like "ENG-412" or "#192", in a pill. It leads the line
+    /// under the name, so the name keeps the row's width. A compact row
+    /// has no such line, and shows it after the name.
     var ticket: String?
+    /// Where the ticket lives, "Linear" or "GitHub", for its tooltip.
+    var ticketService = "Linear"
     var notifiesPhone = false
     /// The number shown while Command is held, in place of the activity mark.
     var shortcut: Int?
@@ -60,7 +67,8 @@ struct SidebarRowModel {
     }
 
     struct Rename {
-        /// Shown while the field is empty: the folder's name.
+        /// Shown while the field is empty: the folder's name, or an
+        /// agent's automatic one.
         var placeholder: String
         /// The name as it is now.
         var name: String
@@ -124,9 +132,11 @@ struct NewAgentButton: View {
     let isRowHovering: Bool
     let action: () -> Void
     @State private var isHovering = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = Capsule(style: .continuous)
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: "plus")
@@ -142,16 +152,8 @@ struct NewAgentButton: View {
             .foregroundStyle(isHovering ? Theme.onAccent : Color.primary)
             .padding(.horizontal, 6)
             .frame(minWidth: Self.collapsedWidth, minHeight: Self.height)
-            .background {
-                Capsule(style: .continuous)
-                    .fill(isHovering ? Theme.accent : Color.primary.opacity(0.07))
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.primary.opacity(isHovering ? 0 : 0.12), lineWidth: 1)
-            }
-            .clipShape(Capsule(style: .continuous))
-            .contentShape(Capsule(style: .continuous))
+            .background { face(shape) }
+            .contentShape(shape)
         }
         .buttonStyle(.pressableChip)
         .fixedSize()
@@ -160,6 +162,43 @@ struct NewAgentButton: View {
         .animation(.easeOut(duration: 0.12), value: isHovering)
         .help("New Agent on a Branch: start an agent on its own branch and worktree (⇧⌘N)")
         .accessibilityLabel("New Agent on a Branch")
+    }
+
+    /// Matches BenchButtonStyle's secondary and primary recipes so the chip
+    /// stays crisp over tinted activity cards in both light and dark modes.
+    @ViewBuilder
+    private func face(_ shape: Capsule) -> some View {
+        let dark = colorScheme == .dark
+        if isHovering {
+            shape.fill(Theme.accent.gradient)
+                .shadow(color: .black.opacity(0.24), radius: 1, y: 1)
+                .overlay {
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.45 : 0.22), .white.opacity(0)],
+                                                      startPoint: .top, endPoint: .center), lineWidth: 1)
+                }
+        } else if !dark {
+            ZStack {
+                ZStack {
+                    shape.fill(.black).shadow(color: .black.opacity(0.09), radius: 1.5, y: 1)
+                    shape.fill(.black).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                shape.fill(LinearGradient(colors: [.white.opacity(0.92), .white.opacity(0.74)],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.75)
+            }
+        } else {
+            ZStack {
+                ZStack {
+                    shape.fill(.black).shadow(color: .black.opacity(0.18), radius: 0.75, y: 1)
+                    shape.fill(.black).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+                shape.fill(LinearGradient(colors: [Color.primary.opacity(0.10), Color.primary.opacity(0.05)],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+            }
+        }
     }
 }
 
@@ -241,8 +280,8 @@ struct SidebarRowBody: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, compact ? 4 : 6)
+        .padding(.horizontal, compact ? 8 : 9)
+        .padding(.vertical, compact ? 4 : (model.isWorktree ? 5.5 : 7))
     }
 
     /// What of the row shows: all of it, a little past its edges so a mark
@@ -333,15 +372,19 @@ struct SidebarRowBody: View {
 
     private var nameLine: some View {
         // The Mac pill sits 5pt from the name, the phone bell 4pt.
-        HStack(spacing: model.macName == nil && model.ticket == nil ? 4 : 5) {
-            Text(model.name)
-                .font(.ui(size: compact ? 12 : 13, weight: isSelected ? .semibold : compact ? .regular : .medium))
+        let ticket = compact ? model.ticket : nil
+        return HStack(spacing: model.macName == nil && ticket == nil ? 4 : 5) {
+            // The name keeps its bold width, so the bell and the pill
+            // beside it hold still when the row is selected.
+            SteadyWeightText(text: model.name, size: compact ? 12 : 13, weight: isSelected ? .semibold : compact ? .regular : .medium)
                 .foregroundStyle(Color.primary.opacity(isSelected ? 1 : compact ? 0.78 : 0.85))
                 .lineLimit(1)
-                .truncationMode(.middle)
+                // A worktree's name is a title or a branch, and says the
+                // most at its start. A folder's can differ only at its end.
+                .truncationMode(model.isWorktree ? .tail : .middle)
                 // The name keeps its room next to the pill, which truncates instead.
-                .layoutPriority(model.macName == nil && model.ticket == nil ? 0 : 1)
-                .help(model.name)
+                .layoutPriority(model.macName == nil && ticket == nil ? 0 : 1)
+                .help(model.nameHelp ?? model.name)
             if model.notifiesPhone {
                 Image(systemName: "bell.fill")
                     .font(.ui(size: 9, weight: .semibold))
@@ -352,9 +395,31 @@ struct SidebarRowBody: View {
             if let macName = model.macName {
                 MacNamePill(name: macName)
             }
-            if let ticket = model.ticket {
-                TicketPill(ticket: ticket, open: actions.openTicket)
+            if let ticket {
+                TicketPill(ticket: ticket, service: model.ticketService, open: actions.openTicket)
             }
+        }
+    }
+
+    /// The ticket's pill for the line under the name. A compact row has
+    /// no such line: its pill follows the name.
+    private var detailPill: TicketPill? {
+        guard !compact, let ticket = model.ticket else { return nil }
+        return TicketPill(ticket: ticket, service: model.ticketService, open: actions.openTicket)
+    }
+
+    /// A line of the detail, led by the ticket's pill when the row has one.
+    @ViewBuilder
+    private func pillLine<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if let pill = detailPill {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                // Taller than the text beside it by its own padding,
+                // which mustn't make the row taller than one without.
+                pill.padding(.vertical, -TicketPill.padding)
+                content()
+            }
+        } else {
+            content()
         }
     }
 
@@ -382,10 +447,12 @@ struct SidebarRowBody: View {
                     .truncationMode(.tail)
                     .help(task)
             }
-            ActiveTimerLine(since: timer.since,
-                            action: model.activity == .waiting ? nil : (checklist?.current?.label ?? timer.action),
-                            activity: CompanionSnapshots.kind(model.activity),
-                            lines: standard ? 2 : 1)
+            pillLine {
+                ActiveTimerLine(since: timer.since,
+                                action: model.activity == .waiting ? nil : (checklist?.current?.label ?? timer.action),
+                                activity: CompanionSnapshots.kind(model.activity),
+                                lines: standard ? 2 : 1)
+            }
             if standard {
                 // Only what's under way: past tool calls cut to a few words
                 // said little, and moved the row on every call. The chat
@@ -401,15 +468,15 @@ struct SidebarRowBody: View {
             }
         } else if model.activity == .done, let finished = model.finished {
             if standard {
-                FinishedDetail(recap: finished.recap, at: finished.at, changes: finished.changes, lines: 3)
+                FinishedDetail(recap: finished.recap, at: finished.at, changes: finished.changes, lines: 3, pill: detailPill)
             } else {
-                Text(finished.recap)
+                PillParagraph(pill: detailPill, text: finished.recap, lines: 2)
                     .font(.ui(size: 11))
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
                     .help(finished.recap)
             }
         } else if let notice = model.notice {
+            pillLine {
             switch notice {
             case .stoppedByRestart:
                 HStack(spacing: 4) {
@@ -432,16 +499,50 @@ struct SidebarRowBody: View {
                 .font(.ui(size: 11))
                 .foregroundStyle(.secondary)
             }
+            }
         } else if !compact {
+            // The pill leads whichever line comes first, or stands alone.
+            let hasFirst = model.editedFrom != nil || (standard && model.lastFinish != nil)
             if let from = model.editedFrom {
-                EditedFromLine(from: from)
+                pillLine { EditedFromLine(from: from) }
             } else if standard, let finish = model.lastFinish {
-                FinishedDetail(recap: finish.recap, at: finish.at, changes: [], lines: 2)
+                FinishedDetail(recap: finish.recap, at: finish.at, changes: [], lines: 2, pill: detailPill)
             }
             if let status = model.status {
-                RowStatusLine(status: status, lines: standard ? 2 : 1)
-                    .padding(.top, standard ? 2 : 0)
+                Group {
+                    if hasFirst {
+                        RowStatusLine(status: status, lines: standard ? 2 : 1)
+                    } else {
+                        pillLine { RowStatusLine(status: status, lines: standard ? 2 : 1) }
+                    }
+                }
+                .padding(.top, standard ? 2 : 0)
+            } else if !hasFirst, let pill = detailPill {
+                pill
             }
+        }
+    }
+}
+
+/// A few lines of text that start after the ticket's pill and wrap under
+/// it, so the pill costs the first line some room and the rest none.
+struct PillParagraph: View {
+    let pill: TicketPill?
+    let text: String
+    let lines: Int
+
+    var body: some View {
+        if let pill {
+            // Clear text the pill's width holds its place in the first line.
+            let room = Text(verbatim: pill.ticket)
+                .font(.ui(size: Theme.TypeScale.meta, weight: .semibold))
+                .foregroundStyle(.clear)
+            let gap = Text(verbatim: " ").kerning(TicketPill.inset * 2 + 2)
+            Text("\(room)\(gap)\(Text(verbatim: text))")
+                .lineLimit(lines)
+                .overlay(alignment: .topLeading) { pill.offset(y: -1.5) }
+        } else {
+            Text(text).lineLimit(lines)
         }
     }
 }
@@ -536,46 +637,117 @@ private struct SidebarRowNameField: View {
     }
 }
 
-/// A row's background and outline: a tint for its activity, a fill while
-/// the pointer is over it, and for the selected project a raised card with
-/// an accent wash and a thick accent ring. Activity is a tint with no
-/// outline here, so the ring is the only line in the sidebar and the
-/// project you're in is easy to find with many agents working.
+/// A row's surface and selection border. Pinned and Active rows (`isCard`)
+/// lift onto a soft card when selected or busy so active work stands out,
+/// while idle unselected rows stay quiet and borderless until hovered or
+/// picked. Recent and Inactive rows stay flat on the sidebar canvas as well.
+/// The selected row steps forward with a flush 2pt accent border and a soft
+/// lift shadow so it stands out immediately even among several colored cards.
 struct SidebarRowChrome: ViewModifier {
     let activity: TabActivity
     let isSelected: Bool
     let isHovering: Bool
+    /// The pointer is down on the row.
+    var isPressed = false
+    /// True for Pinned, Active and custom group rows; false for Recent,
+    /// Inactive and Ungrouped, which use the compact row radius.
+    var isCard = true
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
+        let radius = isCard ? Theme.Radius.card : Theme.Radius.row
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background {
-                ZStack {
-                    // The selected project sits on a raised card, so it stands out
-                    // even when other rows are tinted by their activity.
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Color(nsColor: .controlBackgroundColor))
-                            .shadow(color: .black.opacity(0.14), radius: 3, y: 1)
-                    }
-                    ActivityBackground(activity: activity, showsOutline: false)
-                    // A wash of the accent on top, so the selected card stays
-                    // lighter (or darker) than its neighbors even where the
-                    // theme makes the raised card nearly match the sidebar.
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isSelected ? Theme.accent.opacity(0.14) : Color.primary.opacity(isHovering ? 0.05 : 0))
-                }
-            }
-            .overlay {
-                // A solid accent ring marks the selection. No other row has an
-                // outline, so nothing competes with it.
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Theme.accent, lineWidth: 3)
-                        .transition(.opacity)
-                }
-            }
+            .background { surface(shape, radius: radius) }
+            .overlay { SelectionRing(isOn: isSelected, cornerRadius: radius) }
             .animation(.easeOut(duration: 0.15), value: isSelected)
-            .contentShape(Rectangle())
+            .animation(SidebarMotion.rowChange, value: activity)
+            .contentShape(shape)
             .animation(.easeOut(duration: 0.12), value: isHovering)
+            .pressAnimation(isPressed)
+    }
+
+    private var sidebarBase: Color {
+        let theme = TerminalTheme.shared
+        if theme.colorScheme == colorScheme, let panel = theme.panel { return panel }
+        return Color(nsColor: .windowBackgroundColor)
+    }
+
+    @ViewBuilder
+    private func surface(_ shape: RoundedRectangle, radius: CGFloat) -> some View {
+        let dark = colorScheme == .dark
+        let showsCard = isCard && (isSelected || activity != .idle)
+        ZStack {
+            if showsCard {
+                // Solid base in the sidebar's color so the shadow falls only outside
+                // the card and tinted activity faces stay opaque and luminous.
+                shape.fill(sidebarBase)
+                    .shadow(color: .black.opacity(cardShadowOpacity(dark: dark)),
+                            radius: isSelected ? 5 : 2.5,
+                            y: isSelected ? 2 : 1)
+                shape.fill(Color.white.opacity(cardFaceOpacity(dark: dark)))
+            } else if isSelected {
+                shape.fill(sidebarBase)
+                    .shadow(color: .black.opacity(dark ? 0.28 : 0.11), radius: 4, y: 1.5)
+                shape.fill(Color.white.opacity(dark ? 0.095 : 0.90))
+            } else {
+                shape.fill(isPressed ? Theme.Fill.pressed : Color.primary.opacity(isHovering ? 0.05 : 0))
+            }
+            // Kept in one stable slot across states so finish flashes and sweeps
+            // never lose their @State when a row transitions to or from idle.
+            ActivityBackground(activity: activity, cornerRadius: radius, showsOutline: false)
+            if showsCard && !isSelected, let edge = activityEdgeColor {
+                shape.strokeBorder(edge.opacity(dark ? 0.30 : 0.34), lineWidth: 1)
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(dark ? 0.08 : 0.55), .white.opacity(0)],
+                                                  startPoint: .top, endPoint: .center), lineWidth: 1)
+            }
+        }
+    }
+
+    private func cardFaceOpacity(dark: Bool) -> Double {
+        if dark {
+            if isSelected { return activity == .idle ? 0.095 : 0.06 }
+            if isPressed { return 0.075 }
+            if isHovering { return 0.065 }
+            return 0.045
+        } else {
+            if isSelected { return activity == .idle ? 0.92 : 0.72 }
+            if isPressed { return 0.50 }
+            if isHovering { return 0.74 }
+            return 0.60
+        }
+    }
+
+    private func cardShadowOpacity(dark: Bool) -> Double {
+        if isSelected { return dark ? 0.34 : 0.14 }
+        return dark ? 0.14 : 0.06
+    }
+
+    private var activityEdgeColor: Color? {
+        switch activity {
+        case .working: ActivityBackground.working
+        case .remoteWorking: ActivityBackground.remote
+        case .waiting: ActivityBackground.waiting
+        case .done: ActivityBackground.done
+        case .attention: ActivityBackground.attention
+        case .idle: nil
+        }
+    }
+}
+
+/// The selected row's border in the sidebar lists: a crisp 2pt accent stroke
+/// flush with the row or card edge so the active project is unmistakable.
+struct SelectionRing: View {
+    let isOn: Bool
+    var cornerRadius: CGFloat = Theme.Radius.row
+    static let radius: CGFloat = Theme.Radius.row
+    static let width: CGFloat = 2
+
+    var body: some View {
+        if isOn {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Theme.accent, lineWidth: Self.width)
+                .transition(.opacity)
+        }
     }
 }

@@ -6,7 +6,14 @@ import Observation
 /// The app's saved state: projects, their tabs, and what is selected.
 @Observable
 final class AppStore {
-    private(set) var projects: [Project] = []
+    private(set) var projects: [Project] = [] {
+        didSet { indexByID = Dictionary(projects.indices.map { (projects[$0].id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// Where each project is in `projects`. The sidebar looks projects up by
+    /// id thousands of times a draw (sections, pins, worktrees), and going
+    /// through the list each time made one agent's state change cost a
+    /// long frame.
+    @ObservationIgnored private var indexByID: [UUID: Int] = [:]
     var selectedProjectID: UUID? {
         didSet {
             // Both the project you left and the one you opened are seen as of now.
@@ -207,6 +214,9 @@ final class AppStore {
         || ProcessInfo.processInfo.environment["BENCH_WELCOME_STEP"] != nil
     /// The project whose New Agent sheet is open.
     var newAgentParentID: UUID?
+    /// The GitHub issue the New Agent sheet opens already started from,
+    /// when it was opened from the repo's GitHub page.
+    var newAgentIssue: GitHubIssue?
     /// True while the Send Tasks sheet is open.
     var showsSendTasks = false
     /// Asks Settings > Claude Accounts to open its Add Account sheet.
@@ -227,12 +237,13 @@ final class AppStore {
 
     /// Opens the New Agent sheet for a project, or for the project a
     /// worktree came from.
-    func startNewAgent(from projectID: UUID? = nil) {
+    func startNewAgent(from projectID: UUID? = nil, issue: GitHubIssue? = nil) {
         if projectID == nil, selectedRemote != nil {
             pendingRemoteAction = .newAgent
             return
         }
         guard let id = projectID ?? selectedProjectID else { return }
+        newAgentIssue = issue
         newAgentParentID = rootID(of: id)
     }
 
@@ -516,15 +527,20 @@ final class AppStore {
 
     /// Names a project in the sidebar. An empty name, or the folder's own,
     /// goes back to showing the folder name. Its worktrees follow along.
+    /// An agent's row takes a name too: an empty one goes back to the
+    /// name Workbench works out for it.
     func renameProject(_ projectID: UUID, to newName: String) {
-        guard let index = projects.firstIndex(where: { $0.id == projectID }), !projects[index].isWorktree else { return }
+        guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let custom = trimmed.isEmpty || trimmed == projects[index].folderName ? nil : trimmed
+        let isWorktree = projects[index].isWorktree
+        let custom = trimmed.isEmpty || (!isWorktree && trimmed == projects[index].folderName) ? nil : trimmed
         guard projects[index].customName != custom else { return }
         projects[index].customName = custom
-        let name = projects[index].name
-        for i in projects.indices where projects[i].parentID == projectID {
-            projects[i].parentName = name
+        if !isWorktree {
+            let name = projects[index].name
+            for i in projects.indices where projects[i].parentID == projectID {
+                projects[i].parentName = name
+            }
         }
         save()
     }
@@ -740,6 +756,7 @@ final class AppStore {
                 self.readHistory()
             }
         }
+        timer.tolerance = timer.timeInterval * Timer.toleranceShare
         RunLoop.main.add(timer, forMode: .common)
         clock = timer
     }
@@ -823,7 +840,14 @@ final class AppStore {
     }
 
     func project(_ id: UUID) -> Project? {
-        projects.first { $0.id == id }
+        index(of: id).map { projects[$0] }
+    }
+
+    /// Reads `projects`, so a view that looks a project up still follows it.
+    private func index(of id: UUID) -> Int? {
+        let list = projects
+        if let index = indexByID[id], list.indices.contains(index), list[index].id == id { return index }
+        return list.firstIndex { $0.id == id }
     }
 
     /// The name of a project, or for an agent's worktree, its project's.
@@ -833,7 +857,8 @@ final class AppStore {
 
     /// The top-level project for a project or one of its worktrees.
     func rootID(of projectID: UUID) -> UUID {
-        project(projectID)?.parentID ?? projectID
+        // Just the one field: copying the whole project here showed up too.
+        index(of: projectID).flatMap { projects[$0].parentID } ?? projectID
     }
 
     var allTabIDs: Set<UUID> {
@@ -856,11 +881,11 @@ final class AppStore {
 
     // MARK: Projects
 
-    /// Adds folders as projects and selects the last one.
     /// Adds folders as projects and selects the last one. `opensClaude`
     /// starts each new project with a Claude tab; without it, a project
-    /// opens on its start page.
-    func addProjects(_ urls: [URL], opensClaude: Bool = true, source: ProjectSource) {
+    /// opens on its start page. Says whether any of them was a folder.
+    @discardableResult
+    func addProjects(_ urls: [URL], opensClaude: Bool = true, source: ProjectSource) -> Bool {
         var lastAdded: UUID?
         for url in urls {
             switch addProject(path: url.path, opensClaude: opensClaude, source: source) {
@@ -869,6 +894,7 @@ final class AppStore {
             }
         }
         if let lastAdded { selectedProjectID = lastAdded }
+        return lastAdded != nil
     }
 
     /// How a project was added, for analytics.
@@ -1005,8 +1031,9 @@ final class AppStore {
 
     /// Brings a project's worktrees in line with what git lists. Ones you
     /// made yourself are added with no tabs, so nothing starts until you
-    /// open them. Ones that have since gone away are dropped, unless they
-    /// still have tabs open.
+    /// open them. Ones that have since gone away, including agents' ones
+    /// removed outside Workbench, are dropped, unless they still have tabs
+    /// open.
     func syncWorktrees(of parentID: UUID, listed: [WorktreeList.Entry]) {
         guard let parentIndex = projects.firstIndex(where: { $0.id == parentID && !$0.isWorktree }),
               WorktreeList.isMainWorktree(projects[parentIndex].path, of: listed) else { return }
@@ -1023,11 +1050,19 @@ final class AppStore {
             changed = true
         }
 
-        for worktree in worktrees(of: parentID) where worktree.isExternalWorktree {
+        for worktree in worktrees(of: parentID) {
             let entry = byPath[WorktreeList.resolved(worktree.path)]
-            if entry == nil || !fileManager.fileExists(atPath: worktree.path) {
+            let isThere = fileManager.fileExists(atPath: worktree.path)
+            // An agent's worktree goes only once git has forgotten it too,
+            // as after `git worktree remove` in a terminal. One git still
+            // lists may be on a drive that isn't plugged in, and dropping it
+            // would bring it back as made outside Workbench, which Workbench
+            // won't clean up.
+            let isGone = worktree.isExternalWorktree ? (entry == nil || !isThere) : (entry == nil && !isThere)
+            if isGone {
                 if worktree.tabs.isEmpty { removeProject(worktree.id) }
-            } else if entry?.branch != worktree.branch, let index = projects.firstIndex(where: { $0.id == worktree.id }) {
+            } else if worktree.isExternalWorktree, entry?.branch != worktree.branch,
+                      let index = projects.firstIndex(where: { $0.id == worktree.id }) {
                 projects[index].branch = entry?.branch
                 changed = true
             }
@@ -1062,6 +1097,11 @@ final class AppStore {
         projects[index].hiddenWorktrees = nil
         save()
         onWorktreeLookNeeded?()
+    }
+
+    /// Notes the GitHub issue or pull request an agent was started from.
+    func setGitHub(_ link: GitHubLink?, for projectID: UUID) {
+        update(projectID) { $0.github = link }
     }
 
     /// Notes the Linear ticket an agent was started from.
@@ -1243,7 +1283,7 @@ final class AppStore {
     /// the one already showing it, or a new tab right after the current one.
     func openReview(_ target: ReviewTarget, in projectID: UUID) {
         update(projectID) { project in
-            if let existing = project.tabs.first(where: { $0.review?.commit == target.commit && $0.review?.turn == target.turn && $0.kind == .review }) {
+            if let existing = project.tabs.first(where: { $0.review?.commit == target.commit && $0.review?.turn == target.turn && $0.review?.pullRequest == target.pullRequest && $0.kind == .review }) {
                 project.selectedTabID = existing.id
                 return
             }
@@ -1251,6 +1291,39 @@ final class AppStore {
             let current = project.tabs.firstIndex { $0.id == project.selectedTab?.id }
             project.tabs.insert(tab, at: current.map { $0 + 1 } ?? project.tabs.endIndex)
             project.selectedTabID = tab.id
+        }
+    }
+
+    /// Shows the project's GitHub page, its open issues and pull requests:
+    /// in the tab already showing it, or a new one after the current tab.
+    func openGitHub(in projectID: UUID) {
+        showsOverview = false
+        showsTickets = false
+        showsUsage = false
+        settingsSection = nil
+        selectedProjectID = projectID
+        update(projectID) { project in
+            if let existing = project.tabs.first(where: { $0.kind == .github }) {
+                project.selectedTabID = existing.id
+                return
+            }
+            let tab = TabRecord(kind: .github)
+            let current = project.tabs.firstIndex { $0.id == project.selectedTab?.id }
+            project.tabs.insert(tab, at: current.map { $0 + 1 } ?? project.tabs.endIndex)
+            project.selectedTabID = tab.id
+        }
+    }
+
+    /// Opens a pull request's page, and has its brief written if there
+    /// isn't one yet. Opening the page is the only thing that asks for
+    /// one: a brief that's gone out of date waits for its Update button.
+    func openPullRequestReview(_ pr: PullRequestInfo, in projectID: UUID, baseRef: String?) {
+        openReview(.pullRequest(pr.number), in: projectID)
+        guard let project = project(projectID) else { return }
+        let briefs = PullRequestBriefs.shared
+        if briefs.brief(for: project, number: pr.number) == nil {
+            briefs.write(for: project, pullRequest: pr, baseRef: baseRef ?? project.baseRef,
+                         profile: ClaudeAccounts.shared.profile(claudeAccountID(for: projectID)))
         }
     }
 
@@ -1610,16 +1683,22 @@ final class AppStore {
     // MARK: Persistence
 
     private func update(_ projectID: UUID, _ change: (inout Project) -> Void) {
-        guard let index = projects.firstIndex(where: { $0.id == projectID }) else { return }
-        let hadTabs = !projects[index].tabs.isEmpty
-        change(&projects[index])
-        projects[index].pruneSplits()
+        guard let index = index(of: projectID) else { return }
+        // Changed on a copy, and written back only if it's different: any
+        // write to `projects` redraws every view that reads it, and many
+        // callers set what's already there (the selected tab, a title).
+        var project = projects[index]
+        let hadTabs = !project.tabs.isEmpty
+        change(&project)
+        project.pruneSplits()
+        guard project != projects[index] else { return }
+        projects[index] = project
         // Closing the last tab, or opening the first, moves it within Active.
-        if hadTabs == projects[index].tabs.isEmpty { syncProjectOrder() }
+        if hadTabs == project.tabs.isEmpty { syncProjectOrder() }
         save()
     }
 
-    private struct Saved: Codable {
+    nonisolated private struct Saved: Codable, Sendable {
         var projects: [Project]
         var selectedProjectID: UUID?
         /// The Active list from before Active filled itself from recent
@@ -1683,18 +1762,39 @@ final class AppStore {
 
     @ObservationIgnored private var isLoading = false
 
+    /// A save is waiting to go out. Changes often come in bursts (a
+    /// project switch alone writes several things), so they share one.
+    @ObservationIgnored private var savePending = false
+    /// Saves write here, off the main thread, one at a time and in order.
+    private static let saveQueue = DispatchQueue(label: "Bench.state-save", qos: .utility)
+
     private func save() {
-        guard !isLoading else { return }
+        guard !isLoading, !savePending else { return }
+        savePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.saveNow() }
+    }
+
+    /// Writes any waiting save before returning, as at quit.
+    func flushSave() {
+        if savePending { saveNow() }
+        Self.saveQueue.sync {}
+    }
+
+    private func saveNow() {
+        savePending = false
         let saved = Saved(projects: projects, selectedProjectID: selectedProjectID, pins: pins,
                           lastUsed: lastUsed, dismissed: dismissed, activeSince: activeSince, groups: groups,
                           closedWorktrees: closedWorktrees)
-        do {
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(saved).write(to: fileURL, options: .atomic)
-        } catch {
-            NSLog("Bench: failed to save state: \(error)")
+        let url = fileURL
+        Self.saveQueue.async {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(saved).write(to: url, options: .atomic)
+            } catch {
+                NSLog("Bench: failed to save state: \(error)")
+            }
         }
     }
 }

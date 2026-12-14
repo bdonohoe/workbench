@@ -17,13 +17,20 @@ struct SendTasksSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            switch model.step {
-            case .write, .splitting: write
-            case .review, .starting: review
+            // One step fades into the next as the sheet takes its new
+            // size, rather than the whole sheet cutting over.
+            if isReviewing {
+                VStack(alignment: .leading, spacing: 14) { review }
+                    .transition(.opacity)
+            } else {
+                VStack(alignment: .leading, spacing: 14) { write }
+                    .transition(.opacity)
             }
         }
-        .padding(20)
-        .frame(width: 620)
+        .animation(Theme.Motion.layout, value: isReviewing)
+        .animation(Theme.Motion.state, value: model.error)
+        .animation(Theme.Motion.state, value: model.step == .splitting)
+        .sheetFrame(.wide)
         .interactiveDismissDisabled(model.step == .starting)
         .onAppear {
             model.load(from: store)
@@ -35,6 +42,8 @@ struct SendTasksSheet: View {
         .onDisappear { model.cancelSplit() }
         .modifier(RemoteReplies(model: model))
     }
+
+    private var isReviewing: Bool { model.step == .review || model.step == .starting }
 
     // MARK: Write
 
@@ -57,19 +66,24 @@ struct SendTasksSheet: View {
                 .font(.ui(size: 12))
                 .foregroundStyle(Theme.Status.failed)
                 .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
         }
 
         ProjectIconGrid(projects: model.projects, remote: model.remote)
 
         HStack(spacing: 6) {
             if model.step == .splitting {
-                ProgressView().controlSize(.small)
-                Text("Reading your message and matching projects…")
-                    .font(.ui(size: 12))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading your message and matching projects…")
+                        .font(.ui(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .transition(.opacity)
             }
             Spacer()
             Button("Cancel") { dismiss() }
+                .buttonStyle(.secondary)
                 .keyboardShortcut(.cancelAction)
             Button("Split into Tasks") { model.split() }
                 .buttonStyle(.prominent)
@@ -103,7 +117,7 @@ struct SendTasksSheet: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).fill(Color.primary.opacity(0.04)))
 
         if model.tasks.isEmpty {
             Text("No tasks found. Change your message and split again, or add a task.")
@@ -120,7 +134,9 @@ struct SendTasksSheet: View {
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .frame(height: min(max(listHeight, 1), 540))
+            // Until it's measured, room for about what's coming, so the
+            // sheet doesn't open at nothing and jump.
+            .frame(height: min(listHeight > 0 ? listHeight : CGFloat(model.tasks.count) * 150, 540))
             // A task added or removed makes room, and the sheet follows.
             .animation(Theme.Motion.state, value: model.tasks.map(\.id))
             .disabled(model.step == .starting)
@@ -131,6 +147,7 @@ struct SendTasksSheet: View {
                 .font(.ui(size: 12))
                 .foregroundStyle(Theme.Status.failed)
                 .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
         }
 
         HStack {
@@ -144,19 +161,22 @@ struct SendTasksSheet: View {
             .disabled(model.step == .starting)
             Spacer()
             Button("Cancel") { dismiss() }
+                .buttonStyle(.secondary)
                 .keyboardShortcut(.cancelAction)
                 .disabled(model.step == .starting)
             Button(action: start) {
                 // As on the New Agent sheet: the label rolls over to the work.
-                if model.step == .starting {
-                    HStack(spacing: 6) {
+                // One label whose words change, not two swapped: the button's
+                // plate is drawn around each view in its label.
+                HStack(spacing: 6) {
+                    if model.step == .starting {
                         ProgressView().controlSize(.small)
-                        Text(model.tasks.count == 1 ? "Starting agent…" : "Starting agents…")
+                            .transition(.opacity.combined(with: .scale(scale: 0.5)))
                     }
-                    .transition(.opacity)
-                } else {
-                    Text(model.tasks.count == 1 ? "Start 1 Agent" : "Start \(model.tasks.count) Agents")
-                        .transition(.opacity)
+                    Text(model.step == .starting
+                         ? (model.tasks.count == 1 ? "Starting agent…" : "Starting agents…")
+                         : (model.tasks.count == 1 ? "Start 1 Agent" : "Start \(model.tasks.count) Agents"))
+                        .contentTransition(.opacity)
                 }
             }
             .animation(Theme.Motion.state, value: model.step == .starting)
@@ -182,9 +202,12 @@ struct SendTasksSheet: View {
     private func start() {
         Task {
             let count = model.tasks.count
+            let projectNames = model.tasks.compactMap { task in
+                model.projects.first { $0.id == task.projectID }?.name
+            }
             if await model.start(store: store, terminals: terminals) {
                 dismiss()
-                Toasts.shared.show(count == 1 ? "Started 1 agent" : "Started \(count) agents", symbol: "sparkles")
+                Toasts.shared.startedAgents(count: count, in: projectNames)
             }
         }
     }
@@ -243,8 +266,8 @@ private struct TaskCard: View {
             .contentShape(Rectangle())
             .onTapGesture { focus = .prompt }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
             .strokeBorder(needsProject ? ActivityBackground.waiting.opacity(0.5)
                           : focus != nil ? Color.primary.opacity(0.4) : Color.primary.opacity(0.12),
                           lineWidth: focus != nil ? 1.5 : 1))

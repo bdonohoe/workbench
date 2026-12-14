@@ -41,7 +41,7 @@ struct FeedbackView: View {
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .frame(height: 160)
-                .flatField(focused: messageFocused)
+                .flatField(focused: messageFocused, fill: Color(nsColor: .textBackgroundColor))
                 .overlay(alignment: .topLeading) {
                     if message.isEmpty {
                         Text("What happened, and what did you expect?")
@@ -65,7 +65,7 @@ struct FeedbackView: View {
                     .focused($emailFocused)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .flatField(focused: emailFocused)
+                    .flatField(focused: emailFocused, fill: Color(nsColor: .textBackgroundColor))
                 Text("Leave your email if you'd like a reply. Your Workbench and macOS versions are included so problems are easier to track down.")
                     .font(.ui(size: 11))
                     .foregroundStyle(.secondary)
@@ -82,6 +82,7 @@ struct FeedbackView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
+                    .buttonStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                 Button {
                     send()
@@ -102,7 +103,7 @@ struct FeedbackView: View {
         }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent, lineWidth: 2).padding(-8)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2).padding(-8)
                     .allowsHitTesting(false)
             }
         }
@@ -228,7 +229,7 @@ private struct ScreenshotThumbnail: View {
     let remove: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
         Group {
             if let thumbnail = screenshot.thumbnail {
                 Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)

@@ -113,10 +113,10 @@ private struct CommandBarView: View {
                 }
             }
         }
-        // Glass, like Spotlight, frosted toward the window's color so the
-        // results stay easy to read over busy text.
-        .benchGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous),
-                    tint: Color(nsColor: .windowBackgroundColor).opacity(0.55))
+        // A solid plate in the sidebar's color, so the results stay easy
+        // to read over busy text.
+        .plate(over: TerminalTheme.shared.panel ?? Color(nsColor: .windowBackgroundColor),
+               in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
         .onChange(of: query) { _, _ in selectedID = nil }
     }
 
@@ -186,12 +186,12 @@ private struct CommandBarView: View {
         .padding(.horizontal, 10)
         .frame(height: Self.rowHeight)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                 .fill(isSelected ? Theme.accent.opacity(0.16) : .clear)
         )
         .overlay {
             if isSelected {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
                     .strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1)
             }
         }

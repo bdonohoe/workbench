@@ -6,6 +6,7 @@ import SwiftUI
 public struct MarkdownText: View {
     @Environment(\.companionPalette) private var palette
     @Environment(\.markdownFonts) private var fonts
+    @Environment(\.markdownFind) private var find
     public let text: String
     /// Links and code take the color around them instead of their own,
     /// for text on a colored bubble.
@@ -60,7 +61,8 @@ public struct MarkdownText: View {
     public enum Block: Equatable {
         case paragraph(String)
         case heading(level: Int, String)
-        case code(String)
+        /// The code, and the language named on its opening fence (```swift).
+        case code(String, language: String?)
         case bullet(level: Int, String)
         case numbered(level: Int, number: String, String)
         /// The quote's Markdown with its ">" markers taken off, so it can
@@ -102,19 +104,40 @@ public struct MarkdownText: View {
     }
 
     public var body: some View {
+        let segments = segments
+        let starts = findStarts(of: segments)
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
-                switch segment {
-                case .prose(let blocks):
-                    #if os(macOS)
-                    if let prose = fonts.prose { ProseText(blocks: blocks, fonts: prose, ink: inheritsColor ? ink : nil) }
-                    #endif
-                case .block(let block):
-                    blockView(block)
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                Group {
+                    switch segment {
+                    case .prose(let blocks):
+                        #if os(macOS)
+                        if let prose = fonts.prose { ProseText(blocks: blocks, fonts: prose, ink: inheritsColor ? ink : nil) }
+                        #endif
+                    case .block(let block):
+                        blockView(block)
+                    }
                 }
+                // Each segment counts its matches from where it starts.
+                .environment(\.markdownFind, starts.map { find?.shifted(by: $0[index]) } ?? nil)
             }
         }
         .textSelection(.enabled)
+    }
+
+    /// How many matches come before each segment, while finding.
+    private func findStarts(of segments: [Segment]) -> [Int]? {
+        guard let find, !find.query.isEmpty else { return nil }
+        var starts: [Int] = []
+        var total = 0
+        for segment in segments {
+            starts.append(total)
+            switch segment {
+            case .prose(let blocks): total += find.count(in: blocks)
+            case .block(let block): total += find.count(in: block)
+            }
+        }
+        return starts
     }
 
     @ViewBuilder private func blockView(_ block: Block) -> some View {
@@ -125,8 +148,8 @@ public struct MarkdownText: View {
                     inline(line)
                         .font(fonts.heading(level: level))
                         .padding(.top, 4)
-                case .code(let code):
-                    CodeBlock(code: code)
+                case .code(let code, let language):
+                    CodeBlock(code: code, language: language)
                 case .bullet(let level, let line):
                     HStack(alignment: .top, spacing: 6) {
                         Text(level == 0 ? "•" : "◦").foregroundStyle(.secondary)
@@ -259,10 +282,21 @@ public struct MarkdownText: View {
 
     // MARK: Parsing
 
+    /// The language on an opening fence: the first word after the backticks
+    /// ("swift" from "```swift title=x"), or nil when there isn't one.
+    static func fenceLanguage(_ fence: String) -> String? {
+        let info = fence.drop(while: { $0 == "`" }).trimmingCharacters(in: .whitespaces)
+        guard let word = info.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).first else { return nil }
+        // Pandoc writes it as "{.ts}".
+        let language = word.trimmingCharacters(in: CharacterSet(charactersIn: "{}."))
+        return language.isEmpty ? nil : language
+    }
+
     public static func blocks(in text: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
+        var language: String?
         var table: [[String]] = []
         var quote: [String]?
 
@@ -292,7 +326,7 @@ public struct MarkdownText: View {
             let line = String(raw)
             if var open = code {
                 if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                    blocks.append(.code(open.joined(separator: "\n")))
+                    blocks.append(.code(open.joined(separator: "\n"), language: language))
                     code = nil
                 } else {
                     open.append(line)
@@ -316,6 +350,7 @@ public struct MarkdownText: View {
             if trimmed.hasPrefix("```") {
                 flushParagraph(); flushTable()
                 code = []
+                language = fenceLanguage(trimmed)
             } else if trimmed.hasPrefix("|"), trimmed.count > 1 {
                 flushParagraph()
                 if isTableSeparator(trimmed) { continue }
@@ -342,7 +377,7 @@ public struct MarkdownText: View {
                 paragraph.append(trimmed)
             }
         }
-        if let code { blocks.append(.code(code.joined(separator: "\n"))) }
+        if let code { blocks.append(.code(code.joined(separator: "\n"), language: language)) }
         flushParagraph(); flushTable(); flushQuote()
         return blocks
     }
@@ -385,17 +420,22 @@ public struct MarkdownText: View {
     }
 
     /// Splits a "| a | b |" row into cells, honoring escaped pipes.
+    /// Only "\|" is special here, as in GitHub's tables: it's a pipe in
+    /// the cell, even inside code. Every other backslash stays, so code
+    /// like `\n` or a path like C:\Users reads as written, and the cell's
+    /// own Markdown handles any other escapes.
     public static func tableCells(_ line: String) -> [String] {
         var cells: [String] = []
         var current = ""
-        var escaped = false
         var inCode = false
-        for char in line {
-            if escaped {
-                current.append(char)
-                escaped = false
-            } else if char == "\\" {
-                escaped = true
+        let chars = Array(line)
+        var index = 0
+        while index < chars.count {
+            let char = chars[index]
+            index += 1
+            if char == "\\", index < chars.count, chars[index] == "|" {
+                current.append("|")
+                index += 1
             } else if char == "`" {
                 inCode.toggle()
                 current.append(char)
@@ -414,37 +454,72 @@ public struct MarkdownText: View {
     }
 }
 
-/// A fenced code block, with a copy button in its corner. On the Mac the
-/// button shows while the pointer is over the block; on iPhone it's always there.
+/// A fenced code block, with a copy button in its corner and the fence's
+/// language beside it. On the Mac the button shows while the pointer is over
+/// the block; on iPhone it's always there. The language always shows.
 private struct CodeBlock: View {
     @Environment(\.companionPalette) private var palette
     @Environment(\.markdownFonts) private var fonts
+    @Environment(\.markdownFind) private var find
     let code: String
+    let language: String?
+
+    private var shown: Text {
+        guard let find, !find.query.isEmpty else { return Text(code) }
+        var text = AttributedString(code)
+        find.highlight(&text)
+        return Text(text)
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            Text(code)
-                .font(fonts.code)
-                // Always its full size, so the block scrolls sideways. On the
-                // Mac a long first line could otherwise squeeze the block to
-                // one line, cut off with "…", hiding the lines below it.
-                .fixedSize()
-                .padding(10)
-                // Room at the end of the longest line, so it can scroll out from under the button.
-                .padding(.trailing, 26)
+            HStack(alignment: .top, spacing: 0) {
+                shown
+                    .font(fonts.code)
+                    // Always its full size, so the block scrolls sideways. On the
+                    // Mac a long first line could otherwise squeeze the block to
+                    // one line, cut off with "…", hiding the lines below it.
+                    .fixedSize()
+                // Room at the end of the longest line, so it can scroll out
+                // from under the button and the language.
+                Color.clear.frame(width: 26, height: 1)
+                if let language { LanguageTag(language: language).hidden() }
+            }
+            .padding(10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.hairline))
-        .copyButton(label: "Copy code") { code }
+        .copyButton(label: "Copy code", tag: language) { code }
     }
 }
 
-/// A copy button in a block's top corner. On the Mac it shows while the
-/// pointer is over the block; on iPhone it's always there.
+/// The language a code block's fence names, as a small label.
+private struct LanguageTag: View {
+    @Environment(\.companionPalette) private var palette
+    let language: String
+
+    var body: some View {
+        Text(language)
+            .font(.system(size: 10.5, weight: .medium))
+            .lineLimit(1)
+            .foregroundStyle(palette.inkMuted)
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            // The copy button's chip, so the two read as a pair.
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.hairline))
+            .accessibilityLabel("Language: \(language)")
+    }
+}
+
+/// A copy button in a block's top corner, with an optional label beside it.
+/// On the Mac the button shows while the pointer is over the block; on
+/// iPhone it's always there. The label always shows.
 private struct CopyCorner: ViewModifier {
     @Environment(\.companionPalette) private var palette
     let label: String
+    var tag: String?
     let text: () -> String
     #if os(macOS)
     @State private var hovering = false
@@ -456,23 +531,26 @@ private struct CopyCorner: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topTrailing) {
-                if hovering || copied {
-                    Button(action: copy) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11, weight: .medium))
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(copied ? palette.accent : palette.inkMuted)
-                            .frame(width: 24, height: 24)
-                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.hairline))
-                            .contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    if let tag { LanguageTag(language: tag) }
+                    if hovering || copied {
+                        Button(action: copy) {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11, weight: .medium))
+                                .contentTransition(.symbolEffect(.replace))
+                                .foregroundStyle(copied ? palette.accent : palette.inkMuted)
+                                .frame(width: 24, height: 24)
+                                .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.hairline))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.pressable)
+                        .help(copied ? "Copied" : label)
+                        .accessibilityLabel(label)
+                        .transition(.opacity)
                     }
-                    .buttonStyle(.pressable)
-                    .help(copied ? "Copied" : label)
-                    .accessibilityLabel(label)
-                    .padding(6)
-                    .transition(.opacity)
                 }
+                .padding(6)
             }
             #if os(macOS)
             .onHover { hovering = $0 }
@@ -498,8 +576,8 @@ private struct CopyCorner: ViewModifier {
 }
 
 private extension View {
-    func copyButton(label: String, text: @escaping () -> String) -> some View {
-        modifier(CopyCorner(label: label, text: text))
+    func copyButton(label: String, tag: String? = nil, text: @escaping () -> String) -> some View {
+        modifier(CopyCorner(label: label, tag: tag, text: text))
     }
 }
 
@@ -510,17 +588,27 @@ private extension View {
 private struct InlineMarkdown: View {
     @Environment(\.markdownFonts) private var fonts
     @Environment(\.companionPalette) private var palette
+    @Environment(\.markdownFind) private var find
     let line: String
     var inheritsColor = false
 
     var body: some View {
         if inheritsColor {
-            Text(uncolored)
+            Text(marked(uncolored))
         } else if styled.links.isEmpty && styled.code.isEmpty {
-            Text(styled.text)
+            Text(marked(styled.text))
         } else {
-            Text(styled.text).modifier(InlineTargets(links: styled.links, code: styled.code))
+            let styled = styled
+            Text(marked(styled.text)).modifier(InlineTargets(links: styled.links, code: styled.code))
         }
+    }
+
+    /// The text with what's being looked for marked, if anything is.
+    private func marked(_ text: AttributedString) -> AttributedString {
+        guard let find, !find.query.isEmpty else { return text }
+        var text = text
+        find.highlight(&text)
+        return text
     }
 
     private var styled: InlineStyle {
@@ -716,7 +804,7 @@ struct CopiedBubble: View {
             .padding(.horizontal, 7)
             .frame(height: Self.height)
             #if os(macOS)
-            .benchGlass(in: Capsule())
+            .plate(palette, in: Capsule(), level: .mark)
             #else
             .background(Capsule().fill(palette.surface).shadow(color: .black.opacity(0.12), radius: 3, y: 1))
             .overlay(Capsule().strokeBorder(palette.hairline))
@@ -773,24 +861,47 @@ public final class MarkdownCache {
 private struct MarkdownTable: View {
     @Environment(\.companionPalette) private var palette
     @Environment(\.markdownFonts) private var fonts
+    @Environment(\.markdownFind) private var find
     let header: [String]
     let rows: [[String]]
     @State private var width: CGFloat?
 
+    /// While finding, how many matches come before each cell, header first.
+    private var cellStarts: [Int]? {
+        guard let find, !find.query.isEmpty else { return nil }
+        var starts: [Int] = []
+        var total = 0
+        for cell in header + rows.flatMap({ $0 }) {
+            starts.append(total)
+            total += find.ranges(in: MarkdownFind.inlineText(cell)).count
+        }
+        return starts
+    }
+
+    private func cellFind(_ starts: [Int]?, _ index: Int) -> MarkdownFind? {
+        guard let starts, index < starts.count else { return nil }
+        return find?.shifted(by: starts[index])
+    }
+
     var body: some View {
+        let starts = cellStarts
+        // Where each row's cells start in the list of all cells.
+        let rowStarts = rows.indices.map { row in header.count + rows[..<row].reduce(0) { $0 + $1.count } }
         ScrollView(.horizontal, showsIndicators: false) {
             TableLayout(columns: header.count, available: width.map { $0 - 24 }) {
-                ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                ForEach(Array(header.enumerated()), id: \.offset) { column, cell in
                     InlineMarkdown(line: cell)
                         .font(fonts.tableHeader)
                         .foregroundStyle(palette.inkMuted)
                         .padding(.vertical, 7)
+                        .environment(\.markdownFind, cellFind(starts, column))
                 }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
                         InlineMarkdown(line: cell)
                             .font(fonts.table)
                             .padding(.vertical, 7)
+                            .environment(\.markdownFind, cellFind(starts, rowStarts[rowIndex] + column))
                     }
                 }
                 // One line under each row but the last; the header's is stronger.

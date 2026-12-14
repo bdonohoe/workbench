@@ -111,6 +111,14 @@ struct BenchApp: App {
             ReviewPreview.render(to: URL(fileURLWithPath: folder), repo: repo)
             exit(0)
         }
+        if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_PR_BRIEF"] {
+            PullRequestBriefPreview.render(to: URL(fileURLWithPath: folder))
+            exit(0)
+        }
+        if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_ALERTS"] {
+            BenchAlertPreview.render(to: URL(fileURLWithPath: folder))
+            exit(0)
+        }
         if let folder = ProcessInfo.processInfo.environment["BENCH_RENDER_TABS"] {
             TabStripPreview.render(to: URL(fileURLWithPath: folder))
             exit(0)
@@ -151,6 +159,10 @@ struct BenchApp: App {
         Task.detached(priority: .userInitiated) { Tools.resolveIfNeeded() }
         let store = AppStore()
         ArtifactLinks.store = store
+        WebLinks.store = store
+        ClipboardFeedback.onCopy = { message, symbol in
+            Toasts.shared.show(message, symbol: symbol, tone: .neutral, dedupeKey: "copy")
+        }
         Analytics.launched([
             "projects": store.projects.filter { $0.parentID == nil }.count,
             "agents": store.projects.filter { $0.isWorktree && !$0.isExternalWorktree }.count,
@@ -163,6 +175,8 @@ struct BenchApp: App {
         // Read the Codex account list before anything reads Codex's
         // sessions. Its sign-ins are checked only once Codex is offered.
         if Agents.isOffered(.codex) { CodexAccounts.shared.start() } else { _ = CodexAccounts.shared }
+        // Hooks you agreed to install, brought up to date with this version.
+        Task.detached(priority: .utility) { Agents.updateInstalledHooks() }
         let terminals = TerminalManager(store: store)
         store.isBusy = { [weak terminals] id in terminals?.isClaudeBusy(inProject: id) ?? false }
         store.tabIsWorking = { [weak terminals] id in terminals?.tabIsWorking(id) ?? false }
@@ -204,7 +218,13 @@ struct BenchApp: App {
         pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow in
             deployments?.watch(projectID: projectID, name: name, pr: pr)
             // A merge you were waiting on gets a word, like checks and deploys do.
-            if justNow { Toasts.shared.show("\(name) #\(pr.number) Merged", symbol: "arrow.triangle.merge") }
+            if justNow {
+                Toasts.shared.show("\(name) #\(pr.number) merged",
+                                   subtitle: pr.title,
+                                   symbol: "arrow.triangle.merge",
+                                   tone: .merged,
+                                   dedupeKey: "pr-merged-\(projectID)-\(pr.number)")
+            }
         }
         deployments.onFinished = { [weak terminals] projectID, project, deploy in
             terminals?.notifier.notifyDeploy(project: project, projectID: projectID, deploy: deploy)
@@ -232,8 +252,6 @@ struct BenchApp: App {
             store: store, terminals: terminals, pullRequests: pullRequests, deployments: deployments, monitors: monitors, files: files, icons: icons,
             cleaner: cleaner, shortcuts: shortcuts, ports: ports)
         let companion = Companion(snapshots: snapshots)
-        // Another device sees ports too, while this Mac is in the background.
-        ports.scansInBackground = { [weak companion] in !(companion?.server.connectedDevices.isEmpty ?? true) }
         _companion = State(initialValue: companion)
         let feedbackAgent = FeedbackAgent(store: store, terminals: terminals, cleaner: cleaner)
         feedbackAgent.notifyPhone = { [weak companion] title, body, projectID, tabID in
@@ -261,6 +279,9 @@ struct BenchApp: App {
         }
         companion.onTurnedOn = { [weak offlineQueue] in
             Task { await offlineQueue?.check() }
+        }
+        companion.onPhoneConnected = { [weak offlineQueue] in
+            Task { await offlineQueue?.phoneConnected() }
         }
         offlineQueue.onFailure = { [weak terminals] failures in
             guard let first = failures.first else { return }
@@ -379,7 +400,7 @@ struct BenchApp: App {
                     files.prune(keeping: Set(ids))
                     pullRequests.forget(keeping: Set(ids))
                 }
-                .frame(minWidth: WindowChrome.minWindowWidth, minHeight: 500)
+                .windowMinimumSize(fitting: store)
                 .onChange(of: store.allTabIDs) { _, ids in
                     terminals.prune(keeping: ids)
                     previews.prune(keeping: ids)
@@ -485,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !Self.skipsQuitConfirmation, let terminals = Self.terminals else { return .terminateNow }
         let kept = terminals.tabsKeptThroughQuit()
         guard terminals.quitInterruptsWork(keeping: kept) else { return .terminateNow }
-        let alert = NSAlert()
+        let alert = BenchAlert()
         alert.messageText = "Quit Workbench?"
         alert.informativeText = Self.interruptionText(terminals.busyTabNames(skipping: kept), action: "Quitting")
         alert.addButton(withTitle: "Quit")
@@ -503,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        Self.store?.flushSave()
         if let terminals = Self.terminals { RestartRecovery.shared.recordQuit(terminals: terminals) }
         // Keep Working was turned off while some tabs were kept.
         SessionKeeper.endForQuit()
@@ -587,6 +609,8 @@ struct BenchCommands: Commands {
             Button("Brain Dump…") { actions.startSendTasks() }
                 .keyboardShortcut("n", modifiers: [.command, .option])
             Button("Linear Tickets") { store.showsTickets = true }
+            Button("GitHub Issues and Pull Requests") { actions.openGitHub() }
+                .disabled(!actions.canOpenGitHub)
             Divider()
             Button("Add Project…") { ProjectPicker.present(store: store) }
                 .keyboardShortcut("o")
@@ -654,6 +678,11 @@ struct BenchCommands: Commands {
             }
             .keyboardShortcut("t", modifiers: [.command, .option])
             .disabled(!actions.canToggleChat)
+            // Works from the terminal too, where it turns the chat on to
+            // take the cursor.
+            Button("Focus Message Box") { actions.focusComposer(macs: macs) }
+                .keyboardShortcut("i")
+                .disabled(!actions.canFocusComposer(macs: macs))
             // Works with a message typed, where Escape belongs to the
             // message box.
             Button("Stop Agent") { actions.stopClaude() }
@@ -820,12 +849,8 @@ private struct SidebarRowTitle: View {
     let index: Int
 
     var body: some View {
-        let targets = SidebarShortcuts.targets(store: store, macs: macs)
-        if targets.indices.contains(index) {
-            Text(SidebarShortcuts.title(of: targets[index], store: store, macs: macs))
-        } else {
-            Text("Project \(index + 1)")
-        }
+        let titles = SidebarShortcuts.Titles.shared(store: store, macs: macs).titles
+        Text(titles.indices.contains(index) ? titles[index] : "Project \(index + 1)")
     }
 }
 
@@ -883,8 +908,11 @@ struct SharedEnvironment: ViewModifier {
             .environment(feedbackAgent)
             .environment(offlineQueue)
             .environment(\.companionPalette, .mac)
-            // Claude's published pages open the way you chose.
-            .environment(\.openURL, OpenURLAction { ArtifactLinks.handle($0) ? .handled : .systemAction })
+            // Claude's published pages and web links open the way you chose.
+            .environment(\.openURL, OpenURLAction { url in
+                ArtifactLinks.open(url)
+                return .handled
+            })
             .followsMotionSetting()
     }
 }
