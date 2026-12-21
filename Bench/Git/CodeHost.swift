@@ -21,8 +21,9 @@ nonisolated protocol CodeHost: Sendable {
     static func claim(_ remotes: [GitRemote], in root: URL) async -> Self?
 
     /// The pull request for a branch, open or not, and its checks. Nil
-    /// when there's none, or the host couldn't be asked.
-    func pullRequest(forBranch branch: String, in root: URL) -> PullRequestInfo?
+    /// when there's none, or the host couldn't be asked. `base` is the
+    /// branch it would merge into, like "main", when that's known.
+    func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo?
     /// One pull request by number, open or not.
     func pullRequest(_ number: Int, in root: URL) -> Result<GitHubPullRequest, GitHubProblem>
     /// The repo's open pull requests, most recently changed first.
@@ -41,7 +42,7 @@ nonisolated protocol CodeHost: Sendable {
     func deployments(of sha: String, repo: String) -> Deployments.LoadResult
 }
 
-extension CodeHost {
+nonisolated extension CodeHost {
     /// A host that's only the one left when no other claims a folder
     /// never claims one itself.
     static func claim(_ remotes: [GitRemote], in root: URL) async -> Self? { nil }
@@ -55,7 +56,7 @@ extension CodeHost {
 /// itself whether the repo is on GitHub.
 nonisolated enum CodeHosts {
     /// The hosts that may claim a folder before GitHub, in the order asked.
-    static let others: [any CodeHost.Type] = []
+    static let others: [any CodeHost.Type] = [ForgejoHost.self]
     static let github = GitHubHost()
 
     private static let known = Known()

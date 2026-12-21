@@ -72,6 +72,8 @@ final class PullRequests {
         var root: URL
         var name: String
         var branch: String
+        /// The branch its pull request would merge into, like "main".
+        var base: String?
         /// The repo's own project: a worktree's parent, or the project.
         var homeID: UUID
         var repoName: String
@@ -118,7 +120,8 @@ final class PullRequests {
     /// Call when a project's branch is known or changes.
     func track(_ project: Project, branch: String?, baseRef: String?) {
         // The base branch (like main) usually has no PR of its own.
-        guard let branch, branch != baseRef?.split(separator: "/").last.map(String.init) else {
+        let base = baseRef?.split(separator: "/").last.map(String.init)
+        guard let branch, branch != base else {
             leaveBranch(project.id)
             entries[project.id] = nil
             // Writing nil over nil still tells every view that reads these
@@ -134,7 +137,7 @@ final class PullRequests {
         let switched = entries[project.id] != nil
         leaveBranch(project.id)
         mergeWhenReady[project.id] = nil
-        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch,
+        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch, base: base,
                                     homeID: project.parentID ?? project.id, repoName: project.repoName,
                                     changed: switched ? .now : .distantPast)
         info[project.id] = nil
@@ -155,7 +158,7 @@ final class PullRequests {
         guard let entry = entries[id], let pr = info[id], pr.state == .open || pr.state == .draft else { return }
         Task.detached(priority: .utility) {
             let host = await CodeHosts.host(for: entry.root)
-            guard host.isInstalled, let result = host.pullRequest(forBranch: entry.branch, in: entry.root) else { return }
+            guard host.isInstalled, let result = host.pullRequest(forBranch: entry.branch, base: entry.base, in: entry.root) else { return }
             await MainActor.run { [weak self] in self?.noticeMerge(entry, old: pr, new: result, host: host) }
         }
     }
@@ -204,7 +207,7 @@ final class PullRequests {
         Task.detached(priority: .utility) {
             let host = await CodeHosts.host(for: entry.root)
             // No tool for the host, no answer: the same as no pull request.
-            let result = host.isInstalled ? host.pullRequest(forBranch: entry.branch, in: entry.root) : nil
+            let result = host.isInstalled ? host.pullRequest(forBranch: entry.branch, base: entry.base, in: entry.root) : nil
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 inFlight.remove(id)

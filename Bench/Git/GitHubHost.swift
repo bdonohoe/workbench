@@ -7,7 +7,7 @@ nonisolated struct GitHubHost: CodeHost {
     var name: String { "GitHub" }
     var isInstalled: Bool { GitHubCLI.path != nil }
 
-    func pullRequest(forBranch branch: String, in root: URL) -> PullRequestInfo? {
+    func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo? {
         // Fails when there's no PR, no GitHub remote, or no login.
         let fields = "number,title,url,state,isDraft,statusCheckRollup,headRefOid,mergeCommit,mergedAt"
         guard let data = try? GitHubCLI.run(["pr", "view", branch, "--json", fields], in: root).get() else { return nil }
