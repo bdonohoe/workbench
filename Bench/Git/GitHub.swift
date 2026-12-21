@@ -60,10 +60,13 @@ nonisolated enum GitHubCLI {
 
 extension GitHubProblem {
     /// A line for a page that couldn't load.
-    var message: String {
+    var message: String { message(on: "GitHub") }
+
+    /// The same, for a repo on another host: "Forgejo".
+    func message(on host: String) -> String {
         switch self {
-        case .noCLI: "The GitHub CLI isn't installed."
-        case .signedOut: "The GitHub CLI isn't signed in."
+        case .noCLI: host == "GitHub" ? "The GitHub CLI isn't installed." : "The \(host) CLI isn't installed."
+        case .signedOut: host == "GitHub" ? "The GitHub CLI isn't signed in." : "The \(host) CLI isn't signed in."
         case .notOnGitHub: "This project has no remote on GitHub."
         case .other(let said): said
         }
@@ -134,7 +137,8 @@ final class GitHubAccount {
 }
 
 /// Which GitHub repo each project's folder belongs to, read from its git
-/// remotes. A clone of a fork has two, and `gh` is told which to use.
+/// remotes. A clone of a fork has two, and `gh` is told which to use. A
+/// repo on another host (`CodeHosts`) is the one that host found.
 @MainActor @Observable
 final class GitHubRepos {
     static let shared = GitHubRepos()
@@ -144,6 +148,16 @@ final class GitHubRepos {
         var repo: GitHubRepoName
         /// Every GitHub repo among the folder's remotes, to choose from.
         var choices: [GitHubRepoName] = []
+        /// The server, for a repo that isn't on GitHub.
+        var server: String?
+        /// Its host's name: "GitHub".
+        var hostName = "GitHub"
+
+        /// The repo's own page on its host.
+        var url: URL {
+            guard let server else { return repo.url }
+            return URL(string: "https://\(server)/\(repo.slug)") ?? repo.url
+        }
     }
 
     private(set) var info: [URL: Info] = [:]
@@ -152,13 +166,18 @@ final class GitHubRepos {
 
     func info(for root: URL) -> Info? { info[root.standardizedFileURL] }
 
-    /// True once a folder is known to have a GitHub remote.
-    func isOnGitHub(_ root: URL) -> Bool { info(for: root) != nil }
+    /// True once a folder is known to have a remote on a host Workbench
+    /// reads: GitHub, or one like Forgejo.
+    func isHosted(_ root: URL) -> Bool { info(for: root) != nil }
 
     /// Reads the folder's remotes, once. `again` reads them afresh.
     func look(at root: URL, again: Bool = false) async {
         let key = root.standardizedFileURL
         guard again || looked.insert(key).inserted else { return }
+        if let forgejo = await CodeHosts.host(for: root) as? ForgejoHost, let repo = GitHubRepoName(slug: forgejo.repo) {
+            info[key] = Info(repo: repo, choices: [repo], server: forgejo.server, hostName: forgejo.name)
+            return
+        }
         let listing = await GitClient(root: root).optionalString(["remote", "-v"]) ?? ""
         var choices: [GitHubRepoName] = []
         for found in GitHubRepoName.remotes(in: listing) where !choices.contains(found.repo) { choices.append(found.repo) }

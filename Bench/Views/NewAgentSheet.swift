@@ -547,7 +547,7 @@ struct NewAgentSheet: View {
             .buttonStyle(.plain)
             .font(.ui(size: 12))
             .foregroundStyle(.secondary)
-            .help("Start from one of this repo's open GitHub issues")
+            .help("Start from one of this repo's open \(host.name) issues")
             .popover(isPresented: $showsIssues, arrowEdge: .bottom) { issuePicker }
             .transition(.opacity)
         }

@@ -118,8 +118,9 @@ struct ForgejoHostTests {
         *  git.example.org    brendan  pat   https
            forge.example.com  claude   pat   ssh
         """
-        #expect(ForgejoCLI.servers(inAuthList: table) == ["git.example.org", "forge.example.com"])
-        #expect(ForgejoCLI.servers(inAuthList: "You are not signed in to any Forgejo hosts. Run `fj auth login`.") == [])
+        #expect(ForgejoCLI.accounts(inAuthList: table).map(\.server) == ["git.example.org", "forge.example.com"])
+        #expect(ForgejoCLI.accounts(inAuthList: table).map(\.user) == ["brendan", "claude"])
+        #expect(ForgejoCLI.accounts(inAuthList: "You are not signed in to any Forgejo hosts. Run `fj auth login`.") == [])
     }
 
     @Test func saysWhyFjFailed() {

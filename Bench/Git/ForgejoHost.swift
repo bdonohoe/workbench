@@ -1,5 +1,6 @@
 import BenchKit
 import Foundation
+import os
 
 /// Forgejo, read through its CLI, `fj` (https://rasterhub.com/rasterstate/fj),
 /// which keeps the login for each server. A folder is Forgejo's when one
@@ -30,6 +31,8 @@ nonisolated struct ForgejoHost: CodeHost {
     /// `fj` reads the server from FJ_HOST, with the repo it was pinned to
     /// when the remote doesn't say (`pin`).
     var environment: [String: String] { ["FJ_HOST": server] }
+    var toolName: String { "fj, the Forgejo CLI" }
+    var setUpHint: String { "Sign in to \(server) with `fj auth login --host \(server)`, using a token that can write to repositories and issues." }
 
     static func claim(_ remotes: [GitRemote], in root: URL) async -> ForgejoHost? {
         guard ForgejoCLI.path != nil else { return nil }
@@ -292,22 +295,41 @@ nonisolated struct ForgejoHost: CodeHost {
 }
 
 /// The Forgejo servers `fj` is signed in to, and which server each remote
-/// is on. Asked once and kept: a remote's server doesn't change.
+/// is on. Kept until `forget()`, except that no login at all is asked
+/// about again after a minute, so signing in takes without a relaunch.
 actor ForgejoServers {
     static let shared = ForgejoServers()
 
-    private var servers: [String]?
+    private var accounts: [ForgejoCLI.Account]?
+    private var asked = Date.distantPast
     /// By a remote's host and port: the server it's on, or nil for none.
     private var byRemote: [String: String?] = [:]
 
     /// The servers `fj` is signed in to.
     func signedIn() async -> [String] {
-        if let servers { return servers }
+        await logins().map(\.server)
+    }
+
+    /// Who `fj` is signed in as on each server.
+    func logins() async -> [ForgejoCLI.Account] {
+        if let accounts, !accounts.isEmpty || Date().timeIntervalSince(asked) < 60 { return accounts }
         let listed = await Task.detached(priority: .utility) {
-            (try? ForgejoCLI.run(["auth", "list"], in: nil).get()).map { ForgejoCLI.servers(inAuthList: String(decoding: $0, as: UTF8.self)) } ?? []
+            (try? ForgejoCLI.run(["auth", "list"], in: nil).get()).map { ForgejoCLI.accounts(inAuthList: String(decoding: $0, as: UTF8.self)) } ?? []
         }.value
-        servers = listed
+        accounts = listed
+        asked = Date()
         return listed
+    }
+
+    /// Who's signed in to one server.
+    func login(on server: String) async -> String? {
+        await logins().first { $0.server.caseInsensitiveCompare(server) == .orderedSame }?.user
+    }
+
+    /// Asks everything again next time, after a sign-in or a new token.
+    func forget() {
+        accounts = nil
+        byRemote = [:]
     }
 
     /// The server a remote is on. Its own host when `fj` knows it. Over
@@ -336,17 +358,61 @@ actor ForgejoServers {
 /// Runs `fj`. Only RasterHub's: another tool named `fj` (forgejo-cli) asks
 /// for different arguments, so it counts as not installed.
 nonisolated enum ForgejoCLI {
-    /// Where `fj` is, or nil when it isn't installed. Looked up once.
-    static let path: String? = {
-        guard let fj = Tools.path("fj"),
-              let version = Tools.run(fj, ["--version"], environment: Tools.environment),
-              version.hasPrefix("fj ") else { return nil }
-        return fj
-    }()
+    enum Install: Equatable {
+        case missing
+        /// A different `fj`: Codeberg's forgejo-cli.
+        case other
+        case found(path: String, version: String)
+    }
+
+    /// Where `fj` is, or nil when it isn't installed.
+    static var path: String? {
+        if case .found(let path, _) = install { return path }
+        return nil
+    }
+
+    /// Whether `fj` is installed, and which. Found once and kept; while
+    /// it isn't, looked for again after a minute, or at `forget()`.
+    static var install: Install {
+        if let (known, at) = installed.withLock({ $0 }) {
+            if case .found = known { return known }
+            if Date().timeIntervalSince(at) < 60 { return known }
+        }
+        let found = lookUp()
+        installed.withLock { $0 = (found, Date()) }
+        return found
+    }
+
+    static func forget() { installed.withLock { $0 = nil } }
+
+    private static let installed = OSAllocatedUnfairLock<(Install, Date)?>(initialState: nil)
+
+    private static func lookUp() -> Install {
+        guard let fj = Tools.path("fj") else { return .missing }
+        guard let said = Tools.run(fj, ["--version"], environment: Tools.environment), said.hasPrefix("fj ") else { return .other }
+        let version = said.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+        return .found(path: fj, version: version.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Whether a server lets `fj`'s token change things, not just read
+    /// them: Workbench only reads, but agents open and merge pull requests.
+    /// Asks to open a pull request on a repo that can't exist, which a
+    /// server turns down for a read-only token before it looks for the
+    /// repo. Nil when it couldn't tell.
+    static func canWrite(on server: String) -> Bool? {
+        let probe = run(["api", "-X", "POST", "/repos/workbench-write-check/none/pulls", "--input", "-", "--host", server],
+                        in: nil, input: Data("{}".utf8))
+        switch probe {
+        case .success: return true
+        case .failure(.other(let said)) where said.contains("couldn't find"): return true
+        case .failure(.other(let said)) where said.hasPrefix("HTTP 403"): return false
+        default: return nil
+        }
+    }
 
     /// What `fj` printed, or why it couldn't answer. Blocks: call it off
     /// the main thread.
-    static func run(_ arguments: [String], in root: URL?) -> Result<Data, GitHubProblem> {
+    static func run(_ arguments: [String], in root: URL?, input: Data? = nil) -> Result<Data, GitHubProblem> {
         guard let fj = path else { return .failure(.noCLI) }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: fj)
@@ -356,8 +422,13 @@ nonisolated enum ForgejoCLI {
         let output = Pipe(), errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
-        process.standardInput = FileHandle.nullDevice
+        let feed = input.map { _ in Pipe() }
+        process.standardInput = feed ?? FileHandle.nullDevice
         do { try process.run() } catch { return .failure(.other("The Forgejo CLI couldn't be started.")) }
+        if let feed, let input {
+            feed.fileHandleForWriting.write(input)
+            try? feed.fileHandleForWriting.close()
+        }
         let said = DispatchGroup()
         nonisolated(unsafe) var complaint = Data()
         said.enter()
@@ -394,16 +465,22 @@ nonisolated enum ForgejoCLI {
         return .other(first.isEmpty ? "The Forgejo CLI didn't answer." : first)
     }
 
-    /// The servers in what `fj auth list` printed: a table with a header,
+    /// A server `fj` is signed in to, and as whom.
+    struct Account: Equatable, Sendable {
+        var server: String
+        var user: String?
+    }
+
+    /// The accounts in what `fj auth list` printed: a table with a header,
     /// and a star by the one used when none is named.
     ///
     ///        HOST               USER     AUTH  PROTOCOL
     ///     *  git.example.org    me       pat   https
-    static func servers(inAuthList text: String) -> [String] {
+    static func accounts(inAuthList text: String) -> [Account] {
         text.split(whereSeparator: \.isNewline).compactMap { line in
-            let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).filter { $0 != "*" }
-            guard let host = fields.first.map(String.init), host != "HOST", host.contains(".") else { return nil }
-            return host
+            let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).filter { $0 != "*" }.map(String.init)
+            guard let host = fields.first, host != "HOST", host.contains(".") else { return nil }
+            return Account(server: host, user: fields.count > 1 ? fields[1] : nil)
         }
     }
 }

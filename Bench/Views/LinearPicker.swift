@@ -137,7 +137,7 @@ struct TicketPill: View {
         .buttonStyle(.plain)
         .allowsHitTesting(open != nil)
         .fixedSize()
-        .help("Open \(ticket) \(service == "GitHub" ? "on" : "in") \(service)")
-        .accessibilityLabel("Open \(ticket) \(service == "GitHub" ? "on" : "in") \(service)")
+        .help("Open \(ticket) \(service == "Linear" ? "in" : "on") \(service)")
+        .accessibilityLabel("Open \(ticket) \(service == "Linear" ? "in" : "on") \(service)")
     }
 }

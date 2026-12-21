@@ -7,6 +7,8 @@ nonisolated struct GitHubHost: CodeHost {
     var name: String { "GitHub" }
     var isInstalled: Bool { GitHubCLI.path != nil }
     var commands: HostCommands { .github }
+    var toolName: String { "the GitHub CLI" }
+    var setUpHint: String { "Install it with `brew install gh`, then `gh auth login`." }
 
     func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo? {
         // Fails when there's no PR, no GitHub remote, or no login.

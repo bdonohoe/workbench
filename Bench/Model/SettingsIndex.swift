@@ -119,7 +119,7 @@ enum SettingsIndex {
         .init(page: .setup, title: "Check for updates automatically", keywords: "update"),
         .init(page: .setup, title: "Install updates when this Mac is idle", keywords: "update restart"),
         .init(page: .setup, title: "Check now", keywords: "check for updates"),
-        .init(page: .setup, title: "What Workbench Uses", keywords: "tools git gh github install setup check"),
+        .init(page: .setup, title: "What Workbench Uses", keywords: "tools git gh github fj forgejo install setup check"),
         .init(page: .setup, title: "Full Disk Access", keywords: "permission 1password op privacy security"),
     ]
 

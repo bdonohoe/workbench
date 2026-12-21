@@ -39,6 +39,8 @@ struct GitHubPage: View {
     @State private var lists = GitHubLists.shared
     @State private var account = GitHubAccount.shared
     @State private var repos = GitHubRepos.shared
+    /// Your login on a server that isn't GitHub.
+    @State private var serverLogin: String?
     @FocusState private var searchFocused: Bool
     /// The row drawn as if the pointer were on it, for pictures of the page.
     private let pointedAt: String?
@@ -68,6 +70,14 @@ struct GitHubPage: View {
 
     private var loaded: GitHubLists.Lists { lists.lists(for: home.url) }
 
+    /// GitHub, or the host the repo is on.
+    private var hostName: String { repos.info(for: home.url)?.hostName ?? "GitHub" }
+
+    /// Your login on the repo's host, for the lists of your own.
+    private var login: String? {
+        repos.info(for: home.url)?.server == nil ? account.login : serverLogin
+    }
+
     private var running: GitHubAgent.Running {
         GitHubAgent.running(issues: loaded.issues, pulls: loaded.pulls, parent: home, store: store, pullRequests: pullRequests)
     }
@@ -93,12 +103,14 @@ struct GitHubPage: View {
             }
             content
         }
+        .environment(\.codeHostName, hostName)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(TerminalTheme.shared.canvas)
         .task(id: home.id) {
             async let who: Void = account.refreshIfUnknown()
             async let where_: Void = repos.look(at: home.url)
             _ = await (who, where_)
+            if let server = repos.info(for: home.url)?.server { serverLogin = await ForgejoServers.shared.login(on: server) }
             await lists.loadIfStale(repo: home.url)
             #if DEBUG
             // BENCH_GITHUB_OPTIONS=41 opens the New Agent sheet from that issue.
@@ -118,14 +130,14 @@ struct GitHubPage: View {
     /// A failed refresh while the last lists are still showing.
     private var staleProblem: String? {
         guard let problem = loaded.problem, loaded.loaded != nil else { return nil }
-        return "Couldn't refresh. \(problem.message)"
+        return "Couldn't refresh. \(problem.message(on: hostName))"
     }
 
     // MARK: Header
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text("GitHub")
+            Text(hostName)
                 .font(.ui(size: Theme.TypeScale.page, weight: .semibold))
                 .fixedSize()
             if let info = repos.info(for: home.url) { repoControl(info) }
@@ -154,7 +166,7 @@ struct GitHubPage: View {
                     }
                 }
                 Divider()
-                Button("Open on GitHub") { NSWorkspace.shared.open(info.repo.url) }
+                Button("Open on \(hostName)") { NSWorkspace.shared.open(info.url) }
             } label: {
                 HStack(spacing: 5) {
                     Text(verbatim: info.repo.slug)
@@ -177,8 +189,8 @@ struct GitHubPage: View {
             .accessibilityLabel("Repository")
             .accessibilityValue(info.repo.slug)
         } else {
-            GitHubTextLink(text: info.repo.slug, size: 13, help: "Open \(info.repo.slug) on GitHub") {
-                NSWorkspace.shared.open(info.repo.url)
+            GitHubTextLink(text: info.repo.slug, size: 13, help: "Open \(info.repo.slug) on \(hostName)") {
+                NSWorkspace.shared.open(info.url)
             }
         }
     }
@@ -208,7 +220,7 @@ struct GitHubPage: View {
                     }
                     .buttonStyle(.pressable)
                     .foregroundStyle(.secondary)
-                    .help("Ask GitHub again")
+                    .help("Ask \(hostName) again")
                     .accessibilityLabel("Refresh")
                 }
                 searchField
@@ -225,7 +237,7 @@ struct GitHubPage: View {
 
     /// The choices that make sense: yours only once `gh` has said who you are.
     private var scopes: [Scope] {
-        guard account.login != nil else { return [.all] }
+        guard login != nil else { return [.all] }
         return section == .issues ? [.all, .mine] : [.all, .review, .mine]
     }
 
@@ -302,7 +314,7 @@ struct GitHubPage: View {
     private var shownIssues: [GitHubIssue] {
         loaded.issues.filter { issue in
             guard issue.matches(search) else { return false }
-            guard scope == .mine, let login = account.login else { return true }
+            guard scope == .mine, let login else { return true }
             return issue.assignees.contains { $0.caseInsensitiveCompare(login) == .orderedSame }
         }
     }
@@ -312,8 +324,8 @@ struct GitHubPage: View {
             guard pull.matches(search) else { return false }
             switch scope {
             case .all: return true
-            case .mine: return pull.isBy(account.login)
-            case .review: return pull.wantsReview(from: account.login)
+            case .mine: return pull.isBy(login)
+            case .review: return pull.wantsReview(from: login)
             }
         }
     }
@@ -323,7 +335,7 @@ struct GitHubPage: View {
             if let problem = loaded.problem {
                 problemNote(problem)
             } else {
-                GitHubNote(symbol: nil, title: "Asking GitHub…", message: "")
+                GitHubNote(symbol: nil, title: "Asking \(hostName)…", message: "")
             }
         } else if section == .issues {
             let issues = shownIssues
@@ -361,7 +373,7 @@ struct GitHubPage: View {
                     LazyVStack(spacing: 0) {
                         ForEach(pulls) { pull in
                             let id = "pull-\(pull.number)"
-                            GitHubPullRow(pull: pull, widest: widest, login: account.login,
+                            GitHubPullRow(pull: pull, widest: widest, login: login,
                                           isRunning: running.pulls[pull.number] != nil,
                                           isStarting: starting.contains(id), isPointedAt: pointedAt == id,
                                           start: { job in start(pull, job) },
@@ -381,11 +393,20 @@ struct GitHubPage: View {
 
     /// What to do when GitHub couldn't be asked at all.
     @ViewBuilder private func problemNote(_ problem: GitHubProblem) -> some View {
+        let server = repos.info(for: home.url)?.server
         switch problem {
+        case .noCLI where server != nil:
+            GitHubNote(symbol: "shippingbox", title: "Install fj",
+                       message: "Workbench reads Forgejo's issues and pull requests through fj, RasterHub's Forgejo CLI. Install it, sign in with `fj auth login`, then try again.",
+                       command: "brew install rasterstate/tap/fj", actionTitle: "Try Again", action: reload)
         case .noCLI:
             GitHubNote(symbol: "shippingbox", title: "Install the GitHub CLI",
                        message: "Workbench reads issues and pull requests through `gh`, GitHub's own command line tool. Install it, sign in with `gh auth login`, then try again.",
                        command: "brew install gh", actionTitle: "Try Again", action: reload)
+        case .signedOut where server != nil:
+            GitHubNote(symbol: "person.crop.circle.badge.questionmark", title: "Sign In to \(server ?? "Forgejo")",
+                       message: "fj isn't signed in to this server, or its token has expired. Run this in a terminal, then try again.",
+                       command: "fj auth login --host \(server ?? "")", actionTitle: "Try Again", action: reload)
         case .signedOut:
             GitHubNote(symbol: "person.crop.circle.badge.questionmark", title: "Sign In to GitHub",
                        message: "The GitHub CLI is installed but not signed in. Run this in a terminal, then try again.",
@@ -394,13 +415,15 @@ struct GitHubPage: View {
             GitHubNote(symbol: "icloud.slash", title: "Not on GitHub",
                        message: "This project has no remote on GitHub, so there are no issues or pull requests to show.")
         case .other(let said):
-            GitHubNote(symbol: "exclamationmark.triangle", title: "Couldn't Ask GitHub", message: said,
+            GitHubNote(symbol: "exclamationmark.triangle", title: "Couldn't Ask \(hostName)", message: said,
                        actionTitle: "Try Again", action: reload)
         }
     }
 
     private func reload() {
         Task {
+            // A sign-in since may move the repo to another host.
+            await CodeHosts.forget()
             await account.refresh()
             await repos.look(at: home.url, again: true)
             await lists.load(repo: home.url)
@@ -459,6 +482,11 @@ private enum GitHubLayout {
     static let rowHeight: CGFloat = 40
 }
 
+extension EnvironmentValues {
+    /// The name of the host the page reads: "GitHub" or "Forgejo".
+    @Entry var codeHostName = "GitHub"
+}
+
 enum GitHubColors {
     /// GitHub's green for something open.
     static let open = Color(light: Color(.sRGB, red: 0.10, green: 0.50, blue: 0.22), dark: Color(.sRGB, red: 0.25, green: 0.73, blue: 0.31))
@@ -486,6 +514,7 @@ private struct GitHubIssueRow: View {
     let start: () -> Void
     let options: () -> Void
     let open: () -> Void
+    @Environment(\.codeHostName) private var hostName
     @State private var isHovering = false
     @State private var isPressed = false
 
@@ -534,7 +563,7 @@ private struct GitHubIssueRow: View {
                 Button("Start Agent With Options…", action: options)
             }
             Divider()
-            Button("Open on GitHub") { NSWorkspace.shared.open(issue.url) }
+            Button("Open on \(hostName)") { NSWorkspace.shared.open(issue.url) }
             Divider()
             Button("Copy Link") { Toasts.shared.copy(issue.url.absoluteString, saying: "Link copied", symbol: "link") }
             Button("Copy Branch Name") { Toasts.shared.copy(issue.branch, saying: "Branch name copied") }
@@ -545,7 +574,7 @@ private struct GitHubIssueRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default, isRunning ? open : start)
         .accessibilityAction(named: "Start Agent With Options", options)
-        .accessibilityAction(named: "Open on GitHub") { NSWorkspace.shared.open(issue.url) }
+        .accessibilityAction(named: "Open on \(hostName)") { NSWorkspace.shared.open(issue.url) }
     }
 
     private var showsActions: Bool { isStarting || (pointed && !isRunning) }
@@ -586,6 +615,7 @@ private struct GitHubIssueRow: View {
 /// agent on, with the rest in a menu.
 private struct GitHubPullRow: View {
     let pull: GitHubPullRequest
+    @Environment(\.codeHostName) private var hostName
     let widest: String
     /// Your GitHub login, once known.
     let login: String?
@@ -649,7 +679,7 @@ private struct GitHubPullRow: View {
             }
             jobButtons
             Divider()
-            Button("Open on GitHub") { NSWorkspace.shared.open(pull.url) }
+            Button("Open on \(hostName)") { NSWorkspace.shared.open(pull.url) }
             Divider()
             Button("Copy Link") { Toasts.shared.copy(pull.url.absoluteString, saying: "Link copied", symbol: "link") }
             Button("Copy Branch Name") { Toasts.shared.copy(pull.head, saying: "Branch name copied") }
@@ -662,7 +692,7 @@ private struct GitHubPullRow: View {
         .accessibilityAction(named: "Review") { start(.review) }
         .accessibilityAction(named: "Address Comments") { start(.comments) }
         .accessibilityAction(named: "Fix Checks") { start(.checks) }
-        .accessibilityAction(named: "Open on GitHub") { NSWorkspace.shared.open(pull.url) }
+        .accessibilityAction(named: "Open on \(hostName)") { NSWorkspace.shared.open(pull.url) }
     }
 
     private var showsActions: Bool { isStarting || pointed }
@@ -691,7 +721,7 @@ private struct GitHubPullRow: View {
                 Menu {
                     jobButtons
                     Divider()
-                    Button("Open on GitHub") { NSWorkspace.shared.open(pull.url) }
+                    Button("Open on \(hostName)") { NSWorkspace.shared.open(pull.url) }
                 } label: {
                     Image(benchSymbol: "ellipsis")
                         .font(.ui(size: 11, weight: .bold))
@@ -713,7 +743,7 @@ private struct GitHubPullRow: View {
     private func help(for job: GitHubPullRequest.Job) -> String {
         let place = pull.isFromFork ? "a copy of \(pull.forkOwner ?? "the fork")'s branch" : pull.head
         switch job {
-        case .review: return "Start an agent on \(place) to read the change and tell you what it finds. Nothing is posted to GitHub."
+        case .review: return "Start an agent on \(place) to read the change and tell you what it finds. Nothing is posted to \(hostName)."
         case .comments: return "Start an agent on \(place) to make the changes its reviewers asked for"
         case .checks: return "Start an agent on \(place) to find out why the checks fail and fix them"
         }
@@ -804,6 +834,7 @@ private struct GitHubNumberLink: View {
     let widest: String
     let url: URL
     let kind: String
+    @Environment(\.codeHostName) private var hostName
     @State private var isHovering = false
 
     var body: some View {
@@ -826,7 +857,7 @@ private struct GitHubNumberLink: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .pointerStyle(.link)
-        .help("Open \(kind) #\(number) on GitHub")
+        .help("Open \(kind) #\(number) on \(hostName)")
     }
 }
 

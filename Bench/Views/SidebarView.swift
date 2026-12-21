@@ -908,7 +908,7 @@ private struct ProjectRow: View {
         model.notifiesPhone = notifiesPhone
         model.isWindowed = store.isWindowed(project.id)
         model.ticket = pill
-        model.ticketService = project.linear == nil ? "GitHub" : "Linear"
+        model.ticketService = project.linear == nil ? CodeHosts.name(for: project.url) : "Linear"
         if store.renamingProjectID == project.id {
             // An agent's field starts from the name on its row, and shows
             // the automatic one while empty.
@@ -1130,7 +1130,7 @@ private struct ProjectRowMenu: View {
             Button("Open \(link.identifier) in Linear") { NSWorkspace.shared.open(link.url) }
         }
         if let link = project.github, link.kind == .issue {
-            Button("Open Issue #\(link.number) on GitHub") { NSWorkspace.shared.open(link.url) }
+            Button("Open Issue #\(link.number) on \(CodeHosts.name(for: project.url))") { NSWorkspace.shared.open(link.url) }
         }
         // The same groups, in the same order, as a project's menu: new
         // work, Show in Finder, then what removes things last.
@@ -1179,7 +1179,7 @@ private struct ProjectRowMenu: View {
         phoneToggle
         Divider()
         Button("New Agent on a Branch…") { store.startNewAgent(from: project.id, inMainWindow: true) }
-        Button("GitHub Issues and Pull Requests") { store.openGitHub(in: project.id) }
+        Button("\(CodeHosts.name(for: project.url)) Issues and Pull Requests") { store.openGitHub(in: project.id) }
         Menu(ProjectAccountMenuItems.title) { ProjectAccountMenuItems(projectID: project.id) }
         Divider()
         Button("Rename…") { store.renamingProjectID = project.id }

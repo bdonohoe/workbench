@@ -126,7 +126,7 @@ final class WorktreeCleaner {
         Task {
             let dirty = await Worktrees.hasUncommittedChanges(worktree.url)
             confirmAndRemove(worktree, title: "Discard \(worktree.branch ?? worktree.name)?",
-                             message: "The agent's worktree folder \(Worktrees.removalPhrase) and its local branch is deleted. Anything already pushed stays on GitHub."
+                             message: "The agent's worktree folder \(Worktrees.removalPhrase) and its local branch is deleted. Anything already pushed stays on \(CodeHosts.name(for: worktree.url))."
                                 + (dirty ? " It has uncommitted changes." : ""),
                              critical: dirty, button: "Discard")
         }

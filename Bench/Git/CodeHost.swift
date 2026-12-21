@@ -20,6 +20,11 @@ nonisolated protocol CodeHost: Sendable {
     /// Variables for a terminal tab in this repo, so the host's tool
     /// finds it when an agent runs it without flags of its own.
     var environment: [String: String] { get }
+    /// The tool Workbench asks the host through: "the GitHub CLI".
+    var toolName: String { get }
+    /// What to do when the host's tool is missing or signed out: "Install
+    /// it with `brew install gh`, then `gh auth login`."
+    var setUpHint: String { get }
 
     /// The host for a folder whose repo is on it, going by its remotes,
     /// or nil. Hosts other than GitHub claim the folders that are theirs;
@@ -61,18 +66,22 @@ nonisolated extension CodeHost {
 /// Which host each folder's repo is on, decided from its git remotes the
 /// first time it's asked and kept. A folder no other host claims is
 /// GitHub's, as every folder always was: the GitHub CLI then says for
-/// itself whether the repo is on GitHub.
+/// itself whether the repo is on GitHub. That's asked again after a
+/// minute, so a host's tool installed or signed in to since takes over.
 nonisolated enum CodeHosts {
     /// The hosts that may claim a folder before GitHub, in the order asked.
     static let others: [any CodeHost.Type] = [ForgejoHost.self]
     static let github = GitHubHost()
 
-    private static let hosts = OSAllocatedUnfairLock<[String: any CodeHost]>(initialState: [:])
+    private static let hosts = OSAllocatedUnfairLock<[String: (host: any CodeHost, at: Date)]>(initialState: [:])
 
     /// The host for a folder: a repo's own checkout or one of its worktrees.
     static func host(for root: URL) async -> any CodeHost {
         guard !others.isEmpty else { return github }
-        if let host = known(root) { return host }
+        if let entry = hosts.withLock({ $0[root.standardizedFileURL.path] }),
+           !(entry.host is GitHubHost) || Date().timeIntervalSince(entry.at) < 60 {
+            return entry.host
+        }
         let listing = await GitClient(root: root).optionalString(["remote", "-v"]) ?? ""
         let remotes = GitRemote.all(in: listing)
         var found: any CodeHost = github
@@ -83,8 +92,16 @@ nonisolated enum CodeHosts {
             }
         }
         let host = found
-        hosts.withLock { $0[root.standardizedFileURL.path] = host }
+        hosts.withLock { $0[root.standardizedFileURL.path] = (host, Date()) }
         return host
+    }
+
+    /// Works every folder's host out again, and asks the hosts' tools
+    /// again who's signed in: after a sign-in, or from Try Again.
+    static func forget() async {
+        hosts.withLock { $0 = [:] }
+        ForgejoCLI.forget()
+        await ForgejoServers.shared.forget()
     }
 
     /// The host for a folder, if it's been worked out already: for code
@@ -93,7 +110,12 @@ nonisolated enum CodeHosts {
     /// a button to press it's known.
     static func known(_ root: URL) -> (any CodeHost)? {
         guard !others.isEmpty else { return github }
-        return hosts.withLock { $0[root.standardizedFileURL.path] }
+        return hosts.withLock { $0[root.standardizedFileURL.path]?.host }
+    }
+
+    /// The name of a folder's host, for words like "Open on GitHub".
+    static func name(for root: URL) -> String {
+        known(root)?.name ?? github.name
     }
 
     /// The commands for a folder's host, or GitHub's while it isn't known.

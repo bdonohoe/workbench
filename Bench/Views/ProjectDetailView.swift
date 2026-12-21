@@ -355,12 +355,12 @@ private struct LocalProjectStart: View {
                       help: "New Agent on a Branch: its own branch and worktree") {
                     store.startNewAgent(from: project.id)
                 },
-            ] + (repos.isOnGitHub(home.url) ? [
-                .init(title: "GitHub", symbol: "arrow.triangle.pull",
-                      help: "GitHub: this repo's open issues and pull requests, to start agents on") {
+            ] + (repos.info(for: home.url).map { info in [
+                .init(title: info.hostName, symbol: "arrow.triangle.pull",
+                      help: "\(info.hostName): this repo's open issues and pull requests, to start agents on") {
                     store.openGitHub(in: project.id)
                 },
-            ] : []) + (LinearAccount.shared.isConnected ? [
+            ] } ?? []) + (LinearAccount.shared.isConnected ? [
                 .init(title: "Linear", symbol: "ticket",
                       help: "Linear: your teams' tickets as a board, to change and start agents on") {
                     store.openLinear(in: project.id)

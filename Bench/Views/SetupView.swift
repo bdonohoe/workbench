@@ -36,12 +36,16 @@ final class SetupCheck {
     static let seenKey = "hasSeenSetup"
     static let shared = SetupCheck()
 
-    /// The coding agents, then the other tools.
-    private(set) var items: [Item] = AgentSetup.all.map { Item(id: $0.id.rawValue, name: $0.product, purpose: $0.maker, isBeta: $0.isBeta) } + [
+    /// The coding agents, then the other tools. The Forgejo CLI only
+    /// once it's on this Mac: few repos are on Forgejo.
+    var items: [Item] { all.filter { $0.id != "fj" || showsForgejo } }
+    private var all: [Item] = AgentSetup.all.map { Item(id: $0.id.rawValue, name: $0.product, purpose: $0.maker, isBeta: $0.isBeta) } + [
         Item(id: "git", name: "git", purpose: "Shows changes, branches, and agents."),
         Item(id: "gh", name: "GitHub CLI", purpose: "Optional. Shows pull requests and their checks."),
+        Item(id: "fj", name: "Forgejo CLI", purpose: "Optional. Shows pull requests, checks, and issues for repos on Forgejo."),
         Item(id: "tailscale", name: "Tailscale", purpose: "Optional. Connects your iPhone and other Macs."),
     ]
+    private var showsForgejo = false
     /// What's known about each agent on this Mac.
     private(set) var agents = AgentSetup.all
     private(set) var isChecking = false
@@ -61,20 +65,23 @@ final class SetupCheck {
     func run(rescan: Bool = false) async {
         guard !isChecking else { return }
         isChecking = true
+        // Signed in or out of a host since? Each repo's host is worked out again.
+        await CodeHosts.forget()
         let found = await Task.detached { Self.check(rescan: rescan) }.value
+        showsForgejo = found.tools.contains { $0.0 == "fj" }
         agents = found.agents
         for agent in found.agents {
-            guard let index = items.firstIndex(where: { $0.id == agent.id.rawValue }) else { continue }
+            guard let index = all.firstIndex(where: { $0.id == agent.id.rawValue }) else { continue }
             // Workbench needs one agent. While none is ready, the one it
             // asks for is the one it's built for, not one in beta.
             let anotherIsReady = found.agents.contains { $0.id != agent.id && $0.state.isReady }
             let anotherIsPreferred = agent.isBeta && found.agents.contains { !$0.isBeta }
-            (items[index].status, items[index].fix) = Self.row(for: agent, isOptional: anotherIsReady || anotherIsPreferred)
+            (all[index].status, all[index].fix) = Self.row(for: agent, isOptional: anotherIsReady || anotherIsPreferred)
         }
         for (id, result) in found.tools {
-            guard let index = items.firstIndex(where: { $0.id == id }) else { continue }
-            items[index].status = result.0
-            items[index].fix = result.1
+            guard let index = all.firstIndex(where: { $0.id == id }) else { continue }
+            all[index].status = result.0
+            all[index].fix = result.1
         }
         isChecking = false
         settleDefaultAgent()
@@ -124,6 +131,8 @@ final class SetupCheck {
             results.append(("gh", (.skipped("Not installed."), .link("Get the GitHub CLI", URL(string: "https://cli.github.com")!))))
         }
 
+        if let forgejo = forgejoRow() { results.append(("fj", forgejo)) }
+
         if let tailscale = Tailscale.binary {
             let signedIn = Tools.run(tailscale, ["status", "--json"], environment: Tailscale.environment)
                 .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
@@ -134,6 +143,31 @@ final class SetupCheck {
             results.append(("tailscale", (.skipped("Not installed."), .link("Get Tailscale", URL(string: "https://tailscale.com/download/mac")!))))
         }
         return (agents, results)
+    }
+
+    /// The Forgejo CLI's row: which servers it's signed in to, and whether
+    /// each token can do what agents need. Nil when there's no `fj` at all.
+    nonisolated static func forgejoRow() -> (Status, Fix?)? {
+        let get = Fix.link("Get fj", URL(string: "https://rasterhub.com/rasterstate/fj")!)
+        switch ForgejoCLI.install {
+        case .missing:
+            return nil
+        case .other:
+            return (.skipped("This fj is Codeberg's forgejo-cli. Workbench reads Forgejo through RasterHub's fj."), get)
+        case .found(_, let version):
+            let listed = (try? ForgejoCLI.run(["auth", "list"], in: nil).get()).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let accounts = ForgejoCLI.accounts(inAuthList: listed)
+            guard !accounts.isEmpty else {
+                return (.skipped("Version \(version). Not signed in."), .note("Run fj auth login in a terminal tab."))
+            }
+            let named = accounts.map { account in account.user.map { "\(account.server) as \($0)" } ?? account.server }
+            let readOnly = accounts.filter { ForgejoCLI.canWrite(on: $0.server) == false }.map(\.server)
+            if let first = readOnly.first {
+                return (.skipped("Signed in to \(named.joined(separator: ", ")), but the token for \(readOnly.joined(separator: " and ")) can only read."),
+                        .note("Agents need one that can write to repositories and issues. Run fj auth login --host \(first)."))
+            }
+            return (.ok("Signed in to \(named.joined(separator: ", "))"), nil)
+        }
     }
 
     /// Whether Claude Code has an account or API key to use, from

@@ -179,7 +179,7 @@ struct ChangesList<FileMenu: View>: View {
     /// The pull request for this branch. It gets its own row under Remote,
     /// a link to it on GitHub, and takes Open PR's place.
     var pullRequest: PullRequestInfo?
-    /// How the agent reaches the repo's host, for Fix Checks.
+    /// The repo's host, for Fix Checks and the pull request's link.
     var host: HostCommands = .github
     /// Merge is waiting for this pull request's checks to pass.
     var isWaitingToMerge = false
@@ -372,11 +372,11 @@ struct ChangesList<FileMenu: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.link)
-            .accessibilityLabel("Open pull request \(pr.number) on GitHub")
+            .accessibilityLabel("Open pull request \(pr.number) on \(host.name)")
             pullRequestStatus(pr)
             Spacer(minLength: 0)
         }
-        .help("#\(pr.number) \(pr.title). Click the number to open it on GitHub.")
+        .help("#\(pr.number) \(pr.title). Click the number to open it on \(host.name).")
     }
 
     /// "20h ago ↻": when the remote was last fetched, and a button to
