@@ -714,7 +714,7 @@ struct BenchCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .option])
             Button("Linear Tickets") { actions.openLinear() }
                 .disabled(!actions.canOpenLinear)
-            Button("GitHub Issues and Pull Requests") { actions.openGitHub() }
+            Button("Issues and Pull Requests") { actions.openGitHub() }
                 .disabled(!actions.canOpenGitHub)
             Divider()
             // One item whose name follows the window in front.

@@ -9,7 +9,7 @@ struct GitHubSettings: View {
 
     var body: some View {
         SettingsGroup(title: "GitHub",
-                      footer: "Workbench only reads your issues and pull requests. Anything posted to GitHub comes from an agent you started. Open a project's list from its New Tab page, or with GitHub Issues and Pull Requests in the File menu.") {
+                      footer: "Workbench only reads your issues and pull requests. Anything posted to GitHub comes from an agent you started. Open a project's list from its New Tab page, or with Issues and Pull Requests in the File menu.") {
             switch account.state {
             case .unknown:
                 SettingsRow(title: "Checking the GitHub CLI…") {

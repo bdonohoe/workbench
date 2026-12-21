@@ -960,6 +960,13 @@ private struct TabButton: View {
 
     @Environment(AppStore.self) private var store
 
+    /// The tab's name. The issues and pull requests page is named for the
+    /// repo's host, which may not be GitHub, unless you renamed it.
+    private var title: String {
+        guard tab.kind == .github, tab.customTitle == nil, let project = store.project(projectID) else { return tab.displayTitle }
+        return CodeHosts.name(for: project.url)
+    }
+
     /// For a Claude tab on a different account than the project's new tabs
     /// use: that account, so the tab can say so.
     private var otherAccount: ClaudeProfile? {
@@ -975,11 +982,11 @@ private struct TabButton: View {
             tint: session?.remoteHost != nil ? ActivityBackground.remote : iconColor,
             // Just what the tab is ("Claude", a file name). The terminal
             // title, with what Claude is working on, is in the tooltip.
-            title: tab.displayTitle,
+            title: title,
             isSelected: isSelected,
             showsClose: showsClose,
             help: tab.isPreview ? "Preview: the next file you click replaces it. Right-click to keep it open."
-                : session?.remoteHost.map { "Logged in to \($0)" } ?? session?.terminalTitle ?? tab.diff?.path ?? tab.filePath ?? tab.displayTitle,
+                : session?.remoteHost.map { "Logged in to \($0)" } ?? session?.terminalTitle ?? tab.diff?.path ?? tab.filePath ?? title,
             activity: session?.activity ?? .idle,
             isPreview: tab.isPreview,
             embedded: embedded,

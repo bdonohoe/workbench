@@ -468,8 +468,8 @@ struct AppActions {
                                         symbol: "ticket",
                                         keywords: ["linear", "tickets", "issues", "agents", "assigned", "backlog"]) { openLinear() })
         if canOpenGitHub {
-            actions.append(CommandBarAction(id: "github", title: "GitHub Issues and Pull Requests", symbol: "arrow.triangle.pull",
-                                            keywords: ["github", "issues", "pull requests", "prs", "review", "agents", "gh"]) { openGitHub() })
+            actions.append(CommandBarAction(id: "github", title: "Issues and Pull Requests", symbol: "arrow.triangle.pull",
+                                            keywords: ["github", "forgejo", "issues", "pull requests", "prs", "review", "agents", "gh", "fj"]) { openGitHub() })
         }
         actions.append(CommandBarAction(id: "add-project", title: "Add Project…", symbol: "folder.badge.plus",
                                         shortcut: "⌘O", keywords: ["open", "folder"]) { ProjectPicker.present(store: store) })

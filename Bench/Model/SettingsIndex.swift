@@ -90,6 +90,7 @@ enum SettingsIndex {
 
         // Integrations
         .init(page: .integrations, title: "GitHub", keywords: "gh cli issues pull requests prs review connect sign in"),
+        .init(page: .integrations, title: "Forgejo", keywords: "fj cli forgejo gitea issues pull requests prs token sign in"),
         .init(page: .integrations, title: "Linear", keywords: "api key tickets issues connect"),
 
         // Shortcuts

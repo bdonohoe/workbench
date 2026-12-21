@@ -148,20 +148,21 @@ final class SetupCheck {
     /// The Forgejo CLI's row: which servers it's signed in to, and whether
     /// each token can do what agents need. Nil when there's no `fj` at all.
     nonisolated static func forgejoRow() -> (Status, Fix?)? {
-        let get = Fix.link("Get fj", URL(string: "https://rasterhub.com/rasterstate/fj")!)
-        switch ForgejoCLI.install {
-        case .missing:
+        forgejoRow(for: ForgejoAccount.read())
+    }
+
+    nonisolated static func forgejoRow(for state: ForgejoAccount.State) -> (Status, Fix?)? {
+        switch state {
+        case .unknown, .noCLI:
             return nil
-        case .other:
-            return (.skipped("This fj is Codeberg's forgejo-cli. Workbench reads Forgejo through RasterHub's fj."), get)
-        case .found(_, let version):
-            let listed = (try? ForgejoCLI.run(["auth", "list"], in: nil).get()).map { String(decoding: $0, as: UTF8.self) } ?? ""
-            let accounts = ForgejoCLI.accounts(inAuthList: listed)
-            guard !accounts.isEmpty else {
-                return (.skipped("Version \(version). Not signed in."), .note("Run fj auth login in a terminal tab."))
-            }
-            let named = accounts.map { account in account.user.map { "\(account.server) as \($0)" } ?? account.server }
-            let readOnly = accounts.filter { ForgejoCLI.canWrite(on: $0.server) == false }.map(\.server)
+        case .otherCLI:
+            return (.skipped("The installed fj is Codeberg's forgejo-cli. Workbench reads Forgejo through RasterHub's fj."),
+                    .note("Uninstall forgejo-cli first, then run brew install rasterstate/tap/fj."))
+        case .signedOut(let version):
+            return (.skipped("Version \(version). Not signed in."), .note("Run fj auth login in a terminal tab."))
+        case .connected(_, let logins):
+            let named = logins.map { login in login.user.map { "\(login.server) as \($0)" } ?? login.server }
+            let readOnly = logins.filter { $0.canWrite == false }.map(\.server)
             if let first = readOnly.first {
                 return (.skipped("Signed in to \(named.joined(separator: ", ")), but the token for \(readOnly.joined(separator: " and ")) can only read."),
                         .note("Agents need one that can write to repositories and issues. Run fj auth login --host \(first)."))
