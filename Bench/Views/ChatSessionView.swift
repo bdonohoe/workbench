@@ -1625,6 +1625,126 @@ private struct Composer: View {
     @State private var suggestion: String?
 
     var body: some View {
+        // In two parts: as one, Xcode 26.3 gives up type-checking it.
+        box
+        .overlay(alignment: .top) {
+            // Shown whenever it's open, not only while the box has focus:
+            // focus arrives a beat after a click on the model pill, too
+            // late for the animation. Losing focus closes it (below).
+            if let permissions, let picker = permissions.picker {
+                PermissionList(picker: picker, highlighted: min(permissionRow, picker.options.count - 1),
+                               pick: { permissions.choose($0, picker) }, highlight: { permissionRow = $0 })
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomTrailing))
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            } else if let row = modelPicker {
+                ModelPicker(catalog: session.agentCatalog, current: session.model, highlighted: row, canSwitch: session.canRunCommand,
+                            effort: pickerEffort, pick: { chosenModel = $0 },
+                            pickEffort: { pickerEffort = $0; effortChanged = true },
+                            highlight: { modelPicker = $0 })
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomTrailing))
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            } else if focused, let suggestions {
+                Group {
+                    switch suggestions.list {
+                    case .commands(let commands):
+                        CommandSuggestions(commands: commands, highlighted: min(highlighted, commands.count - 1),
+                                           runs: suggestions.token.isWholeMessage, highlight: { highlighted = $0 }) { command in
+                            accept(command, for: suggestions.token, sending: false)
+                        }
+                    case .files(let mentions):
+                        FileSuggestions(mentions: mentions, highlighted: min(highlighted, mentions.count - 1),
+                                        highlight: { highlighted = $0 }) { mention in
+                            fill(suggestions.token, with: mention.insertion)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(Self.listTransition(from: .bottomLeading))
+                // A zero-height frame at the box's top edge, with the list
+                // hanging up out of it, so it floats above the box.
+                .frame(height: 0, alignment: .bottom)
+                .offset(y: -8)
+            }
+        }
+        // Pictures fade in and the box grows to hold them, rather than
+        // jumping taller.
+        .animation(motionLevel == .still ? nil : ChatMotion.arrive, value: attachments.map(\.id))
+        .animation(ChatMotion.hover, value: suggestions == nil)
+        // Opening takes a moment longer than closing, which gets out of the way.
+        .animation(ChatMotion.picker(open: modelPicker != nil), value: modelPicker == nil)
+        .animation(ChatMotion.picker(open: permissions?.picker != nil), value: permissions?.picker == nil)
+        // The list follows the terminal: a confirmation replaces it, and
+        // picking or backing out closes it there.
+        .onChange(of: permissions?.picker, initial: true) { _, picker in
+            permissionRow = picker?.current ?? 0
+            permissionControls = permissions
+        }
+        .onChange(of: session.id) { _, _ in permissionControls = permissions }
+        .onChange(of: focused) { _, isFocused in
+            if !isFocused { modelPicker = nil }
+        }
+        // The dictation key works on whichever message box has the cursor.
+        .onChange(of: focused, initial: true) { _, isFocused in
+            if isFocused { dictation.focus(dictationTarget) } else { dictation.blur(session.id) }
+        }
+        .onDisappear { dictation.blur(session.id) }
+        .animation(ChatMotion.status, value: dictation.isEnabled)
+        .onChange(of: showsStatus, initial: true) { was, shows in
+            showStatus(shows, animated: was != shows)
+        }
+        .onChange(of: session, initial: true) { _, session in
+            guard ComposerStatus.shows(for: session) else { return }
+            lastStatus = session
+            if dictation.activeTarget != session.id { lastWasDictation = false }
+        }
+        .onChange(of: dictation.activeTarget == session.id, initial: true) { _, dictating in
+            lastWasDictation = dictating || (lastWasDictation && !ComposerStatus.shows(for: session))
+        }
+        .animation(ChatMotion.status, value: dictation.activeTarget == session.id)
+        .onChange(of: showsStop, initial: true) { _, stops in
+            stopper = stops ? interrupt : nil
+        }
+        .onChange(of: [session.id.uuidString, String(closeSideQuestion == nil)], initial: true) { _, _ in
+            sideQuestionCloser = closeSideQuestion
+        }
+        .onChange(of: chosenModel) { _, choice in
+            guard let choice else { return }
+            chosenModel = nil
+            guard session.canRunCommand else { return }
+            modelPicker = nil
+            let newModel = choice.matches(session.model) ? nil : choice
+            let effort = effortChanged && (newModel != nil || pickerEffort != session.effortLevel) ? pickerEffort : nil
+            if newModel != nil || effort != nil { modelRequest = ModelRequest(model: newModel, effort: effort) }
+        }
+        .animation(ChatMotion.hover, value: ComposerDraft.mode(of: draft))
+        .onChange(of: draft) { _, new in
+            highlighted = 0
+            if new != dismissedFor { dismissedFor = nil }
+            history.draftChanged(to: new)
+        }
+        .onChange(of: field) { _, text in fieldChanged(to: text) }
+        .onChange(of: draft, initial: true) { _, new in draftChanged(to: new) }
+        .onChange(of: sentMessages, initial: true) { _, new in history.update(entries: new) }
+        .onAppear { commandList = commands }
+        .onChange(of: commands) { _, new in commandList = new }
+        .onAppear { mentionList = FileMention.all(from: files) }
+        .onChange(of: files) { _, new in mentionList = FileMention.all(from: new) }
+        .onChange(of: folderRoot, initial: true) { _, new in folders.root = new }
+        .onAppear(perform: watchPastes)
+        .onAppear { suggestion = session.canReply ? session.suggestion : nil }
+        .onChange(of: session.suggestion) { _, new in suggestion = session.canReply ? new : nil }
+        .onDisappear {
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+            pasteMonitor = nil
+        }
+    }
+
+    /// The box itself: the field, its buttons, and the plate under them.
+    private var box: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Always here, at no height while there's nothing to say. It
             // opens upward a frame at a time, so the box grows from its
@@ -1846,120 +1966,6 @@ private struct Composer: View {
         .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
         .animation(ChatMotion.dock, value: isStarting)
         .animation(.easeOut(duration: 0.5), value: showsStartingBeam)
-        .overlay(alignment: .top) {
-            // Shown whenever it's open, not only while the box has focus:
-            // focus arrives a beat after a click on the model pill, too
-            // late for the animation. Losing focus closes it (below).
-            if let permissions, let picker = permissions.picker {
-                PermissionList(picker: picker, highlighted: min(permissionRow, picker.options.count - 1),
-                               pick: { permissions.choose($0, picker) }, highlight: { permissionRow = $0 })
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(Self.listTransition(from: .bottomTrailing))
-                .frame(height: 0, alignment: .bottom)
-                .offset(y: -8)
-            } else if let row = modelPicker {
-                ModelPicker(catalog: session.agentCatalog, current: session.model, highlighted: row, canSwitch: session.canRunCommand,
-                            effort: pickerEffort, pick: { chosenModel = $0 },
-                            pickEffort: { pickerEffort = $0; effortChanged = true },
-                            highlight: { modelPicker = $0 })
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(Self.listTransition(from: .bottomTrailing))
-                .frame(height: 0, alignment: .bottom)
-                .offset(y: -8)
-            } else if focused, let suggestions {
-                Group {
-                    switch suggestions.list {
-                    case .commands(let commands):
-                        CommandSuggestions(commands: commands, highlighted: min(highlighted, commands.count - 1),
-                                           runs: suggestions.token.isWholeMessage, highlight: { highlighted = $0 }) { command in
-                            accept(command, for: suggestions.token, sending: false)
-                        }
-                    case .files(let mentions):
-                        FileSuggestions(mentions: mentions, highlighted: min(highlighted, mentions.count - 1),
-                                        highlight: { highlighted = $0 }) { mention in
-                            fill(suggestions.token, with: mention.insertion)
-                        }
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .transition(Self.listTransition(from: .bottomLeading))
-                // A zero-height frame at the box's top edge, with the list
-                // hanging up out of it, so it floats above the box.
-                .frame(height: 0, alignment: .bottom)
-                .offset(y: -8)
-            }
-        }
-        // Pictures fade in and the box grows to hold them, rather than
-        // jumping taller.
-        .animation(motionLevel == .still ? nil : ChatMotion.arrive, value: attachments.map(\.id))
-        .animation(ChatMotion.hover, value: suggestions == nil)
-        // Opening takes a moment longer than closing, which gets out of the way.
-        .animation(ChatMotion.picker(open: modelPicker != nil), value: modelPicker == nil)
-        .animation(ChatMotion.picker(open: permissions?.picker != nil), value: permissions?.picker == nil)
-        // The list follows the terminal: a confirmation replaces it, and
-        // picking or backing out closes it there.
-        .onChange(of: permissions?.picker, initial: true) { _, picker in
-            permissionRow = picker?.current ?? 0
-            permissionControls = permissions
-        }
-        .onChange(of: session.id) { _, _ in permissionControls = permissions }
-        .onChange(of: focused) { _, isFocused in
-            if !isFocused { modelPicker = nil }
-        }
-        // The dictation key works on whichever message box has the cursor.
-        .onChange(of: focused, initial: true) { _, isFocused in
-            if isFocused { dictation.focus(dictationTarget) } else { dictation.blur(session.id) }
-        }
-        .onDisappear { dictation.blur(session.id) }
-        .animation(ChatMotion.status, value: dictation.isEnabled)
-        .onChange(of: showsStatus, initial: true) { was, shows in
-            showStatus(shows, animated: was != shows)
-        }
-        .onChange(of: session, initial: true) { _, session in
-            guard ComposerStatus.shows(for: session) else { return }
-            lastStatus = session
-            if dictation.activeTarget != session.id { lastWasDictation = false }
-        }
-        .onChange(of: dictation.activeTarget == session.id, initial: true) { _, dictating in
-            lastWasDictation = dictating || (lastWasDictation && !ComposerStatus.shows(for: session))
-        }
-        .animation(ChatMotion.status, value: dictation.activeTarget == session.id)
-        .onChange(of: showsStop, initial: true) { _, stops in
-            stopper = stops ? interrupt : nil
-        }
-        .onChange(of: [session.id.uuidString, String(closeSideQuestion == nil)], initial: true) { _, _ in
-            sideQuestionCloser = closeSideQuestion
-        }
-        .onChange(of: chosenModel) { _, choice in
-            guard let choice else { return }
-            chosenModel = nil
-            guard session.canRunCommand else { return }
-            modelPicker = nil
-            let newModel = choice.matches(session.model) ? nil : choice
-            let effort = effortChanged && (newModel != nil || pickerEffort != session.effortLevel) ? pickerEffort : nil
-            if newModel != nil || effort != nil { modelRequest = ModelRequest(model: newModel, effort: effort) }
-        }
-        .animation(ChatMotion.hover, value: ComposerDraft.mode(of: draft))
-        .onChange(of: draft) { _, new in
-            highlighted = 0
-            if new != dismissedFor { dismissedFor = nil }
-            history.draftChanged(to: new)
-        }
-        .onChange(of: field) { _, text in fieldChanged(to: text) }
-        .onChange(of: draft, initial: true) { _, new in draftChanged(to: new) }
-        .onChange(of: sentMessages, initial: true) { _, new in history.update(entries: new) }
-        .onAppear { commandList = commands }
-        .onChange(of: commands) { _, new in commandList = new }
-        .onAppear { mentionList = FileMention.all(from: files) }
-        .onChange(of: files) { _, new in mentionList = FileMention.all(from: new) }
-        .onChange(of: folderRoot, initial: true) { _, new in folders.root = new }
-        .onAppear(perform: watchPastes)
-        .onAppear { suggestion = session.canReply ? session.suggestion : nil }
-        .onChange(of: session.suggestion) { _, new in suggestion = session.canReply ? new : nil }
-        .onDisappear {
-            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
-            pasteMonitor = nil
-        }
     }
 
     /// The text field pastes text only, so a picture on the clipboard is
@@ -1983,7 +1989,7 @@ private struct Composer: View {
         let pickerEffort = $pickerEffort
         let effortChanged = $effortChanged
         let history = $history
-        let accept: (SlashCommand, ComposerToken, Bool) -> Void = { accept($0, for: $1, sending: $2) }
+        let accept: (SlashCommand, ComposerToken, Bool) -> Void = { self.accept($0, for: $1, sending: $2) }
         let fill = fill
         let stopper = $stopper
         let sideQuestionCloser = $sideQuestionCloser
@@ -2478,7 +2484,7 @@ private struct ModePill: View {
 
     var body: some View {
         Menu {
-            Picker("Mode", selection: Binding(get: { shown }, set: choose)) {
+            Picker("Mode", selection: Binding(get: { shown }, set: { choose($0) })) {
                 ForEach(PermissionMode.offered, id: \.self) { option in
                     // Two lines of text: the name, and what it does under it.
                     Label {
