@@ -427,7 +427,7 @@ private struct ChatBody: View {
             // The offer to install the plugin fades out once it's in.
             .animation(ChatMotion.hover, value: pluginNeeded?.name)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaBar(edge: .bottom, spacing: 0) { dock }
+            .benchSafeAreaBar(edge: .bottom, spacing: 0) { dock }
         .environment(\.chatTimingID, source.timingID)
         .onChange(of: screenForTiming, initial: true) { _, screen in
             ChatTiming.note("chat showing", tab: source.timingID, details: "\(screen) messages=\(source.messages?.count ?? 0)")
@@ -539,7 +539,7 @@ private struct ChatBody: View {
                 .sticksToBottom(sentKey: turns.lastSentID)
                 // Text fades as it slides under the message box, and under
                 // the tab bar at the top.
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .benchSoftScrollEdge(.bottom)
                 .softTopEdge(surface: palette.canvas)
             }
             .transition(.opacity)
@@ -3509,10 +3509,10 @@ enum ComposerRig {
                     .padding(.bottom, 12)
                 }
                 .sticksToBottom(sentKey: 0)
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
+                .benchSoftScrollEdge(.bottom)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaBar(edge: .bottom, spacing: 0) {
+            .benchSafeAreaBar(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
                     Composer(session: session, draft: $draft, attachments: $attachments, send: {}, sendRightAway: {},
                              interrupt: {}, switchModel: { _ in }, setEffort: { _ in }, runCommand: { _ in })

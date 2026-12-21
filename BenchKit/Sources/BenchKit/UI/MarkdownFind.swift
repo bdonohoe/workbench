@@ -113,8 +113,8 @@ public struct MarkdownFind: Equatable, Sendable {
     func highlight(_ text: inout AttributedString) -> Int {
         let found = ranges(in: String(text.characters))
         for (index, range) in found.enumerated() {
-            let start = text.utf16.index(text.startIndex, offsetBy: range.location)
-            let end = text.utf16.index(start, offsetBy: range.length)
+            guard let found = text.indices(ofUTF16: range) else { continue }
+            let (start, end) = (found.lowerBound, found.upperBound)
             if index == current {
                 text[start..<end].backgroundColor = Self.currentFill
                 text[start..<end].foregroundColor = Self.currentInk

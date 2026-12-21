@@ -30,7 +30,13 @@ make build     # builds Workbench.app into build/
 make run       # builds and launches
 ```
 
-Requires Xcode 27 and xcodegen (`brew install xcodegen`).
+Requires Xcode 26 or later and xcodegen (`brew install xcodegen`). The
+iPhone app needs Xcode 27.
+
+Workbench runs on macOS 15 or later. On macOS 15, dictation skips its
+technical-terms cleanup, which needs macOS 26, and browser tabs have a find
+bar of their own. The sessions dashboard in the menu bar needs macOS 27.3,
+and Xcode 27.3 to build it; without them the rest builds and runs as usual.
 
 To sign with your own Apple developer team, copy
 `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and fill it in.
