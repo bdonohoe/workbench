@@ -247,7 +247,7 @@ final class BenchCommandRunner {
             guard let number = GitHubIssue.number(from: named) else {
                 throw call.usage("“\(named)” isn't an issue number. Give one like --issue 412.")
             }
-            guard PullRequests.ghPath != nil else {
+            guard await CodeHosts.host(for: parent.url).isInstalled else {
                 throw Self.fail("Starting from an issue needs the GitHub CLI. Install it with `brew install gh`, then `gh auth login`.")
             }
             guard let found = await GitHubIssues.issue(number, repo: parent.url) else {

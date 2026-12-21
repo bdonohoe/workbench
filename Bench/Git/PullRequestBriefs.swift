@@ -243,13 +243,8 @@ final class PullRequestBriefs {
         case nil:
             return nil
         case .issue(let number, let title):
-            struct Issue: Decodable {
-                var title: String
-                var body: String?
-            }
-            if let data = try? GitHubCLI.run(["issue", "view", "\(number)", "--json", "title,body"], in: root).get(),
-               let issue = try? JSONDecoder().decode(Issue.self, from: data) {
-                return .init(label: "#\(number)", title: issue.title, body: issue.body ?? "")
+            if let issue = await CodeHosts.host(for: root).issueText(number, in: root) {
+                return .init(label: "#\(number)", title: issue.title, body: issue.body)
             }
             return title.map { .init(label: "#\(number)", title: $0) }
         case .ticket(let identifier, let title):

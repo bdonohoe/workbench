@@ -226,18 +226,19 @@ final class GitHubLists {
         let key = repo.standardizedFileURL
         guard lists[key]?.isLoading != true else { return }
         lists[key, default: Lists()].isLoading = true
-        async let issues = GitHubCLI.ask(["issue", "list", "--state", "open", "--limit", "\(Self.limit)", "--json", GitHubIssue.jsonFields], in: repo)
-        async let pulls = GitHubCLI.ask(["pr", "list", "--state", "open", "--limit", "\(Self.limit)", "--json", GitHubPullRequest.jsonFields], in: repo)
+        let limit = Self.limit
+        async let issues = CodeHosts.ask(repo) { $0.openIssues(limit: limit, in: repo) }
+        async let pulls = CodeHosts.ask(repo) { $0.openPullRequests(limit: limit, in: repo) }
         let (issueAnswer, pullAnswer) = await (issues, pulls)
         var current = lists[key] ?? Lists()
         current.isLoading = false
         current.problem = nil
         switch issueAnswer {
-        case .success(let data): current.issues = GitHubIssue.parseList(data)
+        case .success(let found): current.issues = found
         case .failure(let problem): current.problem = problem
         }
         switch pullAnswer {
-        case .success(let data): current.pulls = GitHubPullRequest.parseList(data)
+        case .success(let found): current.pulls = found
         case .failure(let problem): current.problem = problem
         }
         if current.problem == nil { current.loaded = Date() }
@@ -252,13 +253,7 @@ final class GitHubLists {
 
     /// One pull request by number, open or not, for `bench agent --pr`.
     nonisolated static func pull(_ number: Int, repo: URL) async -> Result<GitHubPullRequest, GitHubProblem> {
-        switch await GitHubCLI.ask(["pr", "view", "\(number)", "--json", GitHubPullRequest.jsonFields], in: repo) {
-        case .success(let data):
-            guard let pull = GitHubPullRequest.parseOne(data) else { return .failure(.other("GitHub has no pull request #\(number) here.")) }
-            return .success(pull)
-        case .failure(let problem):
-            return .failure(problem)
-        }
+        await CodeHosts.ask(repo) { $0.pullRequest(number, in: repo) }
     }
 
     #if DEBUG

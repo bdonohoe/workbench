@@ -216,8 +216,8 @@ struct BenchApp: App {
             _ = terminals?.sendToClaude(prompt, in: project, send: true)
         }
         let deployments = Deployments()
-        pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow in
-            deployments?.watch(projectID: projectID, name: name, pr: pr)
+        pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow, host in
+            deployments?.watch(projectID: projectID, name: name, pr: pr, host: host)
             // A merge you were waiting on gets a word, like checks and deploys do.
             if justNow {
                 Toasts.shared.show("\(name) #\(pr.number) merged",
