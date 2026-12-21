@@ -1,0 +1,7 @@
+# Topic branches merged into main, in this order, by fork/integrate.sh.
+# Each is based on an upstream release tag and can be offered upstream on
+# its own.
+macos-15
+edge-to-edge
+feat/forgejo-hosting-support
+fork-tools
