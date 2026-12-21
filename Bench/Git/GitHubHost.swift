@@ -6,6 +6,7 @@ import Foundation
 nonisolated struct GitHubHost: CodeHost {
     var name: String { "GitHub" }
     var isInstalled: Bool { GitHubCLI.path != nil }
+    var commands: HostCommands { .github }
 
     func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo? {
         // Fails when there's no PR, no GitHub remote, or no login.

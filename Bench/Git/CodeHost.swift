@@ -1,10 +1,11 @@
 import BenchKit
 import Foundation
+import os
 
 /// A service that hosts repos, and how Workbench reads it: the pull
 /// request for a branch and its checks, a repo's open issues and pull
 /// requests, and the deploys that follow a merge. GitHub's (`GitHubHost`)
-/// is the only one so far.
+/// and Forgejo's (`ForgejoHost`).
 ///
 /// Each call blocks while the host answers, so make it off the main
 /// thread. The issues and pull requests are `GitHubIssue` and
@@ -14,6 +15,11 @@ nonisolated protocol CodeHost: Sendable {
     var name: String { get }
     /// Whether the tool Workbench asks the host through is installed.
     var isInstalled: Bool { get }
+    /// The commands an agent reaches this repo's host with, for prompts.
+    var commands: HostCommands { get }
+    /// Variables for a terminal tab in this repo, so the host's tool
+    /// finds it when an agent runs it without flags of its own.
+    var environment: [String: String] { get }
 
     /// The host for a folder whose repo is on it, going by its remotes,
     /// or nil. Hosts other than GitHub claim the folders that are theirs;
@@ -48,6 +54,8 @@ nonisolated extension CodeHost {
     static func claim(_ remotes: [GitRemote], in root: URL) async -> Self? { nil }
 
     func deployments(of sha: String, repo: String) -> Deployments.LoadResult { .repoNeverDeploys }
+
+    var environment: [String: String] { [:] }
 }
 
 /// Which host each folder's repo is on, decided from its git remotes the
@@ -59,13 +67,12 @@ nonisolated enum CodeHosts {
     static let others: [any CodeHost.Type] = [ForgejoHost.self]
     static let github = GitHubHost()
 
-    private static let known = Known()
+    private static let hosts = OSAllocatedUnfairLock<[String: any CodeHost]>(initialState: [:])
 
     /// The host for a folder: a repo's own checkout or one of its worktrees.
     static func host(for root: URL) async -> any CodeHost {
         guard !others.isEmpty else { return github }
-        let key = root.standardizedFileURL
-        if let host = await known.host(for: key) { return host }
+        if let host = known(root) { return host }
         let listing = await GitClient(root: root).optionalString(["remote", "-v"]) ?? ""
         let remotes = GitRemote.all(in: listing)
         var found: any CodeHost = github
@@ -75,19 +82,28 @@ nonisolated enum CodeHosts {
                 break
             }
         }
-        await known.set(found, for: key)
-        return found
+        let host = found
+        hosts.withLock { $0[root.standardizedFileURL.path] = host }
+        return host
+    }
+
+    /// The host for a folder, if it's been worked out already: for code
+    /// that can't wait, like a prompt sent from a button. Workbench asks
+    /// as soon as it reads a folder's pull request, so by the time there's
+    /// a button to press it's known.
+    static func known(_ root: URL) -> (any CodeHost)? {
+        guard !others.isEmpty else { return github }
+        return hosts.withLock { $0[root.standardizedFileURL.path] }
+    }
+
+    /// The commands for a folder's host, or GitHub's while it isn't known.
+    static func commands(for root: URL) -> HostCommands {
+        known(root)?.commands ?? .github
     }
 
     /// Runs a blocking call to a folder's host off the main thread.
     static func ask<T: Sendable>(_ root: URL, _ call: @escaping @Sendable (any CodeHost) -> T) async -> T {
         let host = await host(for: root)
         return await Task.detached(priority: .userInitiated) { call(host) }.value
-    }
-
-    private actor Known {
-        var hosts: [URL: any CodeHost] = [:]
-        func host(for root: URL) -> (any CodeHost)? { hosts[root] }
-        func set(_ host: any CodeHost, for root: URL) { hosts[root] = host }
     }
 }

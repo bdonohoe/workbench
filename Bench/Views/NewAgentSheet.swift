@@ -56,11 +56,14 @@ struct NewAgentSheet: View {
     /// from the list here would.
     init(parent: Project, prompt: String = "", attachments: [RemoteAttachment] = [], issue: GitHubIssue? = nil) {
         self.parent = parent
-        _prompt = State(initialValue: issue?.prompt ?? prompt)
+        _prompt = State(initialValue: issue?.prompt(CodeHosts.commands(for: parent.url)) ?? prompt)
         _branch = State(initialValue: issue?.branch ?? (prompt.isEmpty ? "" : Worktrees.suggestBranch(from: prompt)))
         _attachments = State(initialValue: attachments)
         _issue = State(initialValue: issue)
     }
+
+    /// How the agent reaches the repo's host, for an issue's prompt.
+    private var host: HostCommands { CodeHosts.commands(for: parent.url) }
 
     private var agentName: String { Agents.provider(agent)?.name ?? Agents.standard.name }
 
@@ -557,7 +560,7 @@ struct NewAgentSheet: View {
     /// Whatever was typed besides the picked issue's own prompt.
     private var ownWords: String {
         var text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let issue, text.hasPrefix(issue.prompt) { text = String(text.dropFirst(issue.prompt.count)) }
+        if let issue, case let written = issue.prompt(host), text.hasPrefix(written) { text = String(text.dropFirst(written.count)) }
         if let ticket {
             let written = LinearTask.prompt(for: ticket)
             if text.hasPrefix(written) { text = String(text.dropFirst(written.count)) }
@@ -570,7 +573,7 @@ struct NewAgentSheet: View {
     private func pick(_ picked: GitHubIssue) {
         let own = ownWords
         issue = picked
-        prompt = own.isEmpty ? picked.prompt : picked.prompt + "\n\n" + own
+        prompt = own.isEmpty ? picked.prompt(host) : picked.prompt(host) + "\n\n" + own
         if !branchEdited { branch = BranchNames.unused(picked.branch, taken: taken) }
         showsIssues = false
         promptFocused = true

@@ -72,13 +72,14 @@ public struct GitHubIssue: Equatable, Identifiable, Sendable {
 
     /// The first prompt for an agent that starts from this issue. It
     /// points at the issue rather than quoting it, so Claude reads the
-    /// comments too and the prompt stays short enough to edit.
-    public var prompt: String {
+    /// comments too and the prompt stays short enough to edit. `host`
+    /// says which tool reads it.
+    public func prompt(_ host: HostCommands) -> String {
         """
         \(isBug ? "Fix" : "Work on") issue #\(number): \(title)
         \(url.absoluteString)
 
-        Read the issue and its comments with `gh issue view \(number) --comments` before you start. If you open a pull request, put "Fixes #\(number)" in its description so the issue closes when it merges.
+        Read the issue and its comments with `\(host.issueView(number))` before you start. If you open a pull request, put "Fixes #\(number)" in its description so the issue closes when it merges.
         """
     }
 

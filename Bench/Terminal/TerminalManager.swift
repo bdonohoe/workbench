@@ -195,6 +195,12 @@ final class TerminalSession: TerminalSurfaceDelegate {
         if let folder = codexAccount.folder, tab.isTerminal {
             launch.environment["CODEX_HOME"] = folder
         }
+        // What the repo's host tool needs to find it, like `fj`'s server.
+        // Known once its pull request has been looked for, which happens
+        // soon after a project is added.
+        for (key, value) in CodeHosts.known(project.url)?.environment ?? [:] {
+            launch.environment[key] = value
+        }
         // Lets PortScanner tell which tab a server was started from.
         launch.environment[PortScanner.environmentKey] = tab.id.uuidString
         // The `bench` tool, so the shell (and Claude) can add projects.

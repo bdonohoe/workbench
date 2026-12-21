@@ -35,6 +35,7 @@ struct ChangesPanel: View {
                         },
                         actions: actions.all,
                         pullRequest: pullRequests.info[project.id],
+                        host: CodeHosts.commands(for: project.url),
                         isWaitingToMerge: pullRequests.mergeWhenReady[project.id] != nil,
                         otherProjects: otherProjects(elsewhere),
                         lastTurn: lastTurn
@@ -178,6 +179,8 @@ struct ChangesList<FileMenu: View>: View {
     /// The pull request for this branch. It gets its own row under Remote,
     /// a link to it on GitHub, and takes Open PR's place.
     var pullRequest: PullRequestInfo?
+    /// How the agent reaches the repo's host, for Fix Checks.
+    var host: HostCommands = .github
     /// Merge is waiting for this pull request's checks to pass.
     var isWaitingToMerge = false
     /// Other projects this project's Claude edited, with changes still
@@ -562,7 +565,7 @@ struct ChangesList<FileMenu: View>: View {
                 mergeWhenReady?(prompt)
             }
         case .failing:
-            let fix = ClaudeAction.fixChecksPrompt(pullRequest: pr.number, failing: pr.failingNames)
+            let fix = ClaudeAction.fixChecksPrompt(pullRequest: pr.number, failing: pr.failingNames, host: host)
             return ActionItem(id: id, title: "Fix Checks", symbol: "wrench.and.screwdriver",
                               help: "\(checks ?? "Checks failing"). Asks the agent: \(fix)") { actionProblem = run(fix) }
         case .passing, .none:

@@ -24,6 +24,12 @@ nonisolated struct ForgejoHost: CodeHost {
 
     var name: String { "Forgejo" }
     var isInstalled: Bool { ForgejoCLI.path != nil }
+    var commands: HostCommands {
+        .forgejo(server: server, repo: repo, headOwner: repo.hasPrefix(headOwner + "/") ? nil : headOwner)
+    }
+    /// `fj` reads the server from FJ_HOST, with the repo it was pinned to
+    /// when the remote doesn't say (`pin`).
+    var environment: [String: String] { ["FJ_HOST": server] }
 
     static func claim(_ remotes: [GitRemote], in root: URL) async -> ForgejoHost? {
         guard ForgejoCLI.path != nil else { return nil }
@@ -37,8 +43,21 @@ nonisolated struct ForgejoHost: CodeHost {
         }
         guard let base = found.first else { return nil }
         let origin = found.first { $0.remote.name == "origin" && $0.server == base.server }
+        if base.remote.host != base.server || base.remote.port != nil {
+            await pin(base.remote.slug, server: base.server, in: root)
+        }
         return ForgejoHost(server: base.server, repo: base.remote.slug,
                            headOwner: (origin ?? base).remote.owner, remote: base.remote.name)
+    }
+
+    /// `fj` takes the server from the remote's address, so it can't find a
+    /// repo whose remote is on another host or port, like SSH on its own
+    /// port. Pinning the repo (`fj repo set-default`, which the repo's
+    /// worktrees share) and FJ_HOST in its tabs (`environment`) lets a
+    /// plain `fj pr create` work there. A repo pinned already is left alone.
+    private static func pin(_ repo: String, server: String, in root: URL) async {
+        guard await GitClient(root: root).optionalString(["config", "--get", "fj.resolved"]) == nil else { return }
+        _ = await Task.detached { ForgejoCLI.run(["repo", "set-default", repo, "--host", server], in: root) }.value
     }
 
     /// `upstream`, then `origin`, then the rest, the order `fj` itself

@@ -276,7 +276,8 @@ final class BenchCommandRunner {
             prompt = LinearTask.prompt(for: ticket.issue, adding: call.arguments.text(from: 0) ?? call.request.input ?? "")
         } else if let issue {
             let more = (call.arguments.text(from: 0) ?? call.request.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            prompt = more.isEmpty ? issue.prompt : issue.prompt + "\n\n" + more
+            let written = issue.prompt(await CodeHosts.host(for: parent.url).commands)
+            prompt = more.isEmpty ? written : written + "\n\n" + more
         } else {
             prompt = try text(call, missing: "Say what the agent should work on.")
         }

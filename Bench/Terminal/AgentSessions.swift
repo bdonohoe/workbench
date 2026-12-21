@@ -42,8 +42,12 @@ enum AgentSessions {
     /// What the agent is told about where it's running, so "start an agent
     /// on this" works without explaining the tool first. It's made from
     /// the table of commands, and points at `bench help` for the rest.
-    static func benchNote(for provider: any AgentProvider) -> String {
-        BenchCommand.note(localArtifacts: !provider.publishesArtifacts)
+    /// On a repo that isn't on GitHub, it also says how to reach its host,
+    /// so prompts that name `gh` still get done the right way.
+    static func benchNote(for provider: any AgentProvider, folder: String) -> String {
+        let note = BenchCommand.note(localArtifacts: !provider.publishesArtifacts)
+        guard let host = CodeHosts.known(URL(fileURLWithPath: folder))?.commands.note else { return note }
+        return note + "\n\n" + host
     }
 
     /// The command typed into a new agent tab's shell, and the environment
@@ -65,7 +69,7 @@ enum AgentSessions {
         // The note and the prompt go in through the environment, not typed
         // out (see `AgentLaunch.Start.prompt`).
         var environment = ["BENCH_SESSION_FILE": sessionFile.path, "BENCH_STATE_FILE": stateFile.path,
-                           "BENCH_NOTE": benchNote(for: provider),
+                           "BENCH_NOTE": benchNote(for: provider, folder: folder),
                            // What the note described, for the hook that notices when it's out of date.
                            "BENCH_COMMANDS": BenchCommand.version]
         let start: AgentLaunch.Start

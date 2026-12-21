@@ -1,3 +1,4 @@
+import BenchKit
 import Foundation
 import Testing
 @testable import Bench
@@ -61,6 +62,12 @@ struct ClaudeActionsTests {
         let action = ClaudeAction(name: "PR", prompt: "Open a PR for {branch} against {base}.")
         #expect(action.filledPrompt(branch: "feat/x", base: "main") == "Open a PR for feat/x against main.")
         #expect(action.filledPrompt(branch: nil, base: nil) == "Open a PR for the current branch against the default branch.")
+    }
+
+    @Test func fixChecksNamesTheHostsCommands() {
+        let forgejo = HostCommands.forgejo(server: "git.example.org", repo: "o/r")
+        #expect(ClaudeAction.fixChecksPrompt(pullRequest: 42, failing: ["test"], host: forgejo).contains("fj run view <run id> --log-failed"))
+        #expect(ClaudeAction.fixChecksPrompt(pullRequest: 42, failing: [], host: .github).contains("gh pr checks 42"))
     }
 
     @Test func savesAndReadsBack() throws {
