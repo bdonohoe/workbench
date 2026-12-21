@@ -30,23 +30,17 @@ struct RemoteProjectView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // At the top of the window, in line with the traffic lights,
+            // like this Mac's tabs.
+            tabRow
             if let client, client.status != .connected {
                 ConnectionStrip(client: client, name: macs.name(for: host), problem: macs.problem(for: host))
-                    .padding(.bottom, TerminalCard.margin)
             }
-            // Set into the window as a rounded card, like this Mac's tabs.
-            VStack(spacing: 0) {
-                tabRow
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .canvasCard()
-            .padding([.horizontal, .bottom], TerminalCard.margin)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // The card runs up to the top of the window, its tab row in line
-        // with the traffic lights, so there's no band over it.
-        .padding(.top, CardBand.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(TerminalTheme.shared.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .navigationTitle("\(project?.name ?? "Project") on \(macs.name(for: host))")
         .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
@@ -125,10 +119,10 @@ struct RemoteProjectView: View {
         }
     }
 
-    /// The tabs, at the top of the card.
+    /// The tabs, at the top of the window.
     private var tabRow: some View {
         TabRow {
-            CardBandLeading()
+            TabRowLeading()
         } tabs: {
             ForEach(tabs, id: \.self) { tab in
                 RemoteTabButton(tab: tab, session: session(for: tab), isSelected: tab == selected,
@@ -150,7 +144,7 @@ struct RemoteProjectView: View {
                     client?.stopShortcut(projectID: projectID, shortcutID: running.id)
                 }
             }
-            CardBandTrailing()
+            TabRowTrailing()
         }
         .animation(Theme.Motion.tab, value: tabs)
     }

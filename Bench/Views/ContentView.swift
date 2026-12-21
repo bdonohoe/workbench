@@ -266,7 +266,8 @@ struct ContentView: View {
                         .transition(.opacity)
                 }
             }
-            .background(TrafficLightsPlacement(shift: trafficLightsOnCard ? CardBand.trafficLightsShift : 0))
+            .background(TrafficLightsPlacement(shift: trafficLightsOnTabRow ? ProjectRail.width : 0))
+            .background(ColumnDividers())
             .background(WindowTracker(projectID: nil, store: store))
             .onAppear {
                 #if DEBUG
@@ -308,9 +309,9 @@ struct ContentView: View {
             }
     }
 
-    /// A project's card fills the main area and the sidebar is collapsed
-    /// to its icons, so the traffic lights sit on the card's tab row.
-    private var trafficLightsOnCard: Bool {
+    /// A project fills the main area and the sidebar is collapsed to its
+    /// icons, so the traffic lights sit on the project's tab row.
+    private var trafficLightsOnTabRow: Bool {
         guard store.sidebarVisibility == .detailOnly, !store.showsPage else { return false }
         if let remote = store.selectedRemote { return macs.client(for: remote.host) != nil }
         return store.selectedProject != nil
@@ -335,6 +336,7 @@ struct ContentView: View {
                     ProjectRail()
                         .environment(\.companionPalette, TerminalTheme.shared.sidebarPalette)
                         .terminalChromeBackground()
+                        .overlay(alignment: .trailing) { Divider() }
                         .ignoresSafeArea(.container, edges: .top)
                         .modifier(FadeInOnAppear())
                 }
@@ -415,7 +417,6 @@ struct ContentView: View {
             } else if let remote = store.selectedRemote, macs.client(for: remote.host) != nil {
                 RemoteProjectView(host: remote.host, projectID: remote.projectID)
                     .id(remote)
-                    .terminalCanvasBackground()
                     .inspector(isPresented: $store.showsChanges) {
                         RemoteInspector(host: remote.host, projectID: remote.projectID)
                             .id(remote)
@@ -424,7 +425,6 @@ struct ContentView: View {
                     }
             } else if let project = store.selectedProject {
                 ProjectDetailView(project: project)
-                    .terminalChromeBackground()
                     .inspector(isPresented: $store.showsChanges) {
                         LocalInspector(project: project)
                             .placedNotMeasured()

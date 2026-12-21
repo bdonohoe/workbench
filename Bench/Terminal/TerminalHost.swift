@@ -6,9 +6,10 @@ import SwiftUI
 /// container instead of recreating the shell.
 struct TerminalHost: NSViewRepresentable {
     let session: TerminalSession
+    /// Keeps text clear of the pane's edges.
+    private static let inset: CGFloat = 4
     /// The terminal's background, shown in the small inset around it.
     var background: NSColor?
-    var cornerRadius: CGFloat = 0
     /// False while it's hidden under a chat, so it doesn't take the keys.
     var takesFocus = true
 
@@ -16,16 +17,13 @@ struct TerminalHost: NSViewRepresentable {
         let container = ContainerView()
         container.wantsLayer = true
         container.layer?.masksToBounds = true
-        container.layer?.cornerCurve = .continuous
         updateNSView(container, context: context)
         return container
     }
 
     func updateNSView(_ container: ContainerView, context: Context) {
-        container.layer?.cornerRadius = cornerRadius
         container.layer?.backgroundColor = background?.cgColor
-        // Keeps text clear of the rounded corners.
-        container.inset = cornerRadius > 0 ? 4 : 0
+        container.inset = Self.inset
         container.takesFocus = takesFocus
         container.show(session)
     }

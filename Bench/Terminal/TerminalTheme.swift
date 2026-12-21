@@ -283,15 +283,8 @@ extension View {
         modifier(TerminalPanelBackground())
     }
 
-    /// Fills in the terminal background behind a project's tabs when
-    /// matching the terminal theme, so the tab bar blends into it.
-    func terminalCanvasBackground() -> some View {
-        modifier(TerminalCanvasBackground())
-    }
-
-    /// Behind a project's tab bar and around its terminal card: the
-    /// sidebars' color when matching the terminal theme, the window's
-    /// otherwise.
+    /// Behind the project icons of a collapsed sidebar: the sidebars'
+    /// color when matching the terminal theme, the window's otherwise.
     func terminalChromeBackground() -> some View {
         background(TerminalTheme.shared.panel ?? Color(nsColor: .windowBackgroundColor))
     }
@@ -299,13 +292,6 @@ extension View {
 
 // These keep one view structure whether matching is on or off, so turning
 // it on or off doesn't rebuild the terminal views inside them.
-
-private struct TerminalCanvasBackground: ViewModifier {
-    func body(content: Content) -> some View {
-        let theme = TerminalTheme.shared
-        content.background(theme.colorScheme == nil ? Color.clear : theme.canvas)
-    }
-}
 
 private struct TerminalSheet: ViewModifier {
     func body(content: Content) -> some View {

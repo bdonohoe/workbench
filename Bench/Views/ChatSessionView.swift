@@ -417,8 +417,8 @@ private struct ChatBody: View {
     }
 
     var body: some View {
-        // The conversation runs on under the message box, which floats on
-        // it, with the system's soft edge where the two meet.
+        // The conversation runs on under the message box's panel, which
+        // blurs it.
         // A conversation that had to load fades in. One that was ready
         // when its tab opened is just there. The stack gives the fade a
         // parent that stays put while what's in it changes.
@@ -427,7 +427,15 @@ private struct ChatBody: View {
             // The offer to install the plugin fades out once it's in.
             .animation(ChatMotion.hover, value: pluginNeeded?.name)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaBar(edge: .bottom, spacing: 0) { dock }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                dock.background {
+                    Rectangle().fill(.ultraThinMaterial)
+                        .overlay(palette.canvas.opacity(0.7))
+                        // The same line as the one under the tabs.
+                        .overlay(alignment: .top) { Divider() }
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
         .environment(\.chatTimingID, source.timingID)
         .onChange(of: screenForTiming, initial: true) { _, screen in
             ChatTiming.note("chat showing", tab: source.timingID, details: "\(screen) messages=\(source.messages?.count ?? 0)")
@@ -537,10 +545,9 @@ private struct ChatBody: View {
                     .padding(.bottom, 12)
                 }
                 .sticksToBottom(sentKey: turns.lastSentID)
-                // Text fades as it slides under the message box, and under
-                // the tab bar at the top.
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-                .softTopEdge(surface: palette.canvas)
+                // A scroll bar that always shows has a line down its outer
+                // side. This tucks it under the line beside the column.
+                .padding(.trailing, -1)
             }
             .transition(.opacity)
         }
@@ -728,8 +735,7 @@ private struct ChatBody: View {
         .frame(maxWidth: ChatLayout.column + 24)
         .frame(minWidth: 0, maxWidth: .infinity)
         .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
+        .padding(.vertical, 16)
         .animation(ChatMotion.dock, value: session?.isAllowOrDeny)
         .animation(ChatMotion.dock, value: session?.questions)
         .animation(ChatMotion.dock, value: session?.isCompacting)
@@ -3281,38 +3287,6 @@ private struct ScrollEdgesWatcher: NSViewRepresentable {
         @objc private func scrolled() { scheduleCheck() }
         @objc private func selectionChanged() { scheduleCheck() }
     }
-}
-
-
-/// Fades scrolled text out under the top of its card, where the system's
-/// soft edge has no bar to work from. It only shows once something has
-/// scrolled up there, so the first lines of a conversation stay whole.
-private struct SoftTopEdge: ViewModifier {
-    let surface: Color
-    @State private var isScrolled = false
-
-    func body(content: Content) -> some View {
-        content
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 4 } action: { _, scrolled in
-                isScrolled = scrolled
-            }
-            .overlay(alignment: .top) {
-                LinearGradient(stops: [.init(color: surface, location: 0),
-                                       .init(color: surface.opacity(0.75), location: 0.35),
-                                       .init(color: surface.opacity(0), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
-                    .opacity(isScrolled ? 1 : 0)
-                    .animation(ChatMotion.status, value: isScrolled)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-    }
-}
-
-extension View {
-    /// Fades this scroll view's content out at its top edge, into `surface`.
-    func softTopEdge(surface: Color) -> some View { modifier(SoftTopEdge(surface: surface)) }
 }
 
 #if DEBUG

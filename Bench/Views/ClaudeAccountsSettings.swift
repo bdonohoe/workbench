@@ -372,8 +372,7 @@ struct AccountsFoundBanner: View {
             InfoBanner(symbol: "person.2.fill", text: message(found),
                        action: ("Choose Projects…", { store.settingsSection = .accounts }),
                        dismiss: { accounts.dismissFound() })
-                .padding(.horizontal, TerminalCard.margin)
-                .padding(.bottom, 6)
+                .padding(6)
         }
     }
 
