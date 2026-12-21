@@ -53,7 +53,7 @@ final class PageControl {
 
     /// The tab's page, loaded. A tab that hasn't been on screen yet gets
     /// its page made here, and loads without coming to the front.
-    func page(for tab: TabRecord) async throws -> WebPage {
+    func page(for tab: TabRecord) async throws -> any TabPage {
         let page = previews.page(for: tab.id, url: tab.pageURL ?? tab.previewURL)
         // Up to 15 seconds for a page that's still loading.
         for _ in 0..<150 where page.isLoading {
@@ -104,7 +104,7 @@ final class PageControl {
 
     /// Makes sure the agent may click and type in the tab, asking you if
     /// that isn't settled. Throws what to tell the agent when it may not.
-    private func permit(_ tab: TabRecord, page: WebPage, by asker: Asker) async throws {
+    private func permit(_ tab: TabRecord, page: any TabPage, by asker: Asker) async throws {
         guard let url = page.url else { throw Problem(message: "That tab has no page yet.") }
         guard let project = store.projects.first(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }
         let root = store.rootID(of: project.id)
@@ -143,7 +143,7 @@ final class PageControl {
 
     /// Waits for what an action set off, then says where the page ended
     /// up and whether it complained.
-    private func settle(_ page: WebPage, tab: TabRecord, before: URL?, errorsBefore: Int) async throws -> String {
+    private func settle(_ page: any TabPage, tab: TabRecord, before: URL?, errorsBefore: Int) async throws -> String {
         try await Task.sleep(for: .milliseconds(350))
         for _ in 0..<100 where page.isLoading {
             try await Task.sleep(for: .milliseconds(100))
@@ -182,7 +182,7 @@ final class PageControl {
             throw Problem(message: busy)
         }
         let errorsBefore = previews.console(for: tab.id)?.unseenErrors ?? 0
-        page.load(URLRequest(url: there))
+        page.open(there)
         let said = try await settle(page, tab: tab, before: nil, errorsBefore: errorsBefore)
         return "Went to \(page.url?.absoluteString ?? there.absoluteString)." + said.replacingOccurrences(of: " The page is now \(page.url?.absoluteString ?? "").", with: "")
     }
@@ -204,19 +204,19 @@ final class PageControl {
     }
 
     /// The page as PNG data: what's showing, or all of it top to bottom.
-    static func picture(of page: WebPage, full: Bool) async throws -> Data {
+    static func picture(of page: any TabPage, full: Bool) async throws -> Data {
         let metrics = try await page.callJavaScript("""
         return [window.innerWidth, window.innerHeight, window.scrollX, window.scrollY,
                 Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)]
         """, contentWorld: world) as? [NSNumber] ?? []
-        var region = WebPage.ExportedContentConfiguration.Region.contents
+        var region: CGRect?
         var width = offscreenSize.width
         if metrics.count == 5, metrics[0].doubleValue > 0, metrics[1].doubleValue > 0 {
             width = metrics[0].doubleValue
             let height = full ? max(metrics[4].doubleValue, metrics[1].doubleValue) : metrics[1].doubleValue
-            region = .rect(CGRect(x: full ? 0 : metrics[2].doubleValue, y: full ? 0 : metrics[3].doubleValue, width: width, height: height))
+            region = CGRect(x: full ? 0 : metrics[2].doubleValue, y: full ? 0 : metrics[3].doubleValue, width: width, height: height)
         }
-        let data = try await page.exported(as: .image(region: region, snapshotWidth: min(width, longestSide)))
+        let data = try await page.picture(of: region, width: min(width, longestSide))
         return png(data) ?? data
     }
 

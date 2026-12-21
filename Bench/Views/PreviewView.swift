@@ -14,7 +14,7 @@ final class PreviewPages {
         var count: Int
     }
 
-    private var pages: [UUID: WebPage] = [:]
+    private var pages: [UUID: any TabPage] = [:]
     private var zooms: [UUID: Double] = [:]
     /// For tabs on an HTML file on this Mac: the file as the page has it,
     /// so the tab can reload when the file changes, even while it was out
@@ -27,25 +27,37 @@ final class PreviewPages {
     /// asked when that isn't settled.
     let permissions = PagePermissions()
     private(set) var addressFocus: AddressFocus?
+    /// The last Find command from the menu, before macOS 26 (see
+    /// `LegacyPageView`).
+    var findRequest: FindRequest?
     /// Opens a page a link asked for in a tab of its own, after the tab
     /// the link was in. Set at launch.
     @ObservationIgnored var openInNewTab: ((URL, UUID) -> Void)?
 
-    func page(for tabID: UUID, url: URL?) -> WebPage {
+    func page(for tabID: UUID, url: URL?) -> any TabPage {
         if let page = pages[tabID] { return page }
         // What the page logs and throws is kept, for `bench page console`.
-        var configuration = WebPage.Configuration()
         let console = PageConsole()
-        console.attach(to: &configuration)
         consoles[tabID] = console
         // Clicking or typing in the page yourself takes it back from an agent.
-        PageInputWatcher { [weak self] in self?.driving.takeOver(tabID) }.attach(to: &configuration)
-        let page = WebPage(configuration: configuration, navigationDecider: BrowserNavigation { [weak self] url in
-            self?.openInNewTab?(url, tabID)
-        })
-        // Inspect Element in the page's menu: these are often dev servers.
-        page.isInspectable = true
-        if let url { page.load(URLRequest(url: url)) }
+        let watcher = PageInputWatcher { [weak self] in self?.driving.takeOver(tabID) }
+        let openInNewTab: (URL) -> Void = { [weak self] url in self?.openInNewTab?(url, tabID) }
+        let page: any TabPage
+        if #available(macOS 26, *) {
+            var configuration = WebPage.Configuration()
+            console.attach(to: &configuration)
+            watcher.attach(to: &configuration)
+            let webPage = WebPage(configuration: configuration, navigationDecider: BrowserNavigation(openInNewTab: openInNewTab))
+            // Inspect Element in the page's menu: these are often dev servers.
+            webPage.isInspectable = true
+            page = webPage
+        } else {
+            let configuration = WKWebViewConfiguration()
+            console.attach(to: configuration)
+            watcher.attach(to: configuration)
+            page = LegacyWebPage(configuration: configuration, openInNewTab: openInNewTab)
+        }
+        if let url { page.open(url) }
         pages[tabID] = page
         return page
     }
@@ -66,7 +78,7 @@ final class PreviewPages {
     }
 
     /// A tab's page, if the tab has been on screen to make one.
-    func existing(_ tabID: UUID) -> WebPage? { pages[tabID] }
+    func existing(_ tabID: UUID) -> (any TabPage)? { pages[tabID] }
 
     /// What a tab's page has logged, once the tab has a page.
     func console(for tabID: UUID) -> PageConsole? { consoles[tabID] }
@@ -151,6 +163,7 @@ final class PreviewPages {
     }
 }
 
+@available(macOS 26, *)
 extension WebPage {
     var canGoBack: Bool { !backForwardList.backList.isEmpty }
     var canGoForward: Bool { !backForwardList.forwardList.isEmpty }
@@ -167,6 +180,7 @@ extension WebPage {
 /// Where a browser tab's links go: pages stay in the tab, a link that
 /// asks for a new window gets a new tab, and anything that isn't a web
 /// page (mail, another app's links) goes to the app that handles it.
+@available(macOS 26, *)
 private struct BrowserNavigation: WebPage.NavigationDeciding {
     private static let pageSchemes: Set<String> = ["http", "https", "file", "about", "blob", "data", "javascript"]
     let openInNewTab: (URL) -> Void
@@ -190,7 +204,7 @@ private struct BrowserNavigation: WebPage.NavigationDeciding {
 /// A browser tab: one of Claude's published pages, a local dev server, or
 /// any site you type in.
 struct PreviewView: View {
-    let page: WebPage
+    let page: any TabPage
     /// Where the tab started, for the Home button. nil for a tab opened
     /// empty, which has nowhere to go back to.
     let home: URL?
@@ -290,7 +304,7 @@ struct PreviewView: View {
     private func reloadKeepingPlace() async {
         let place = (try? await page.callJavaScript("return [window.scrollX, window.scrollY]")) as? [Double]
         do {
-            for try await _ in page.reload() {}
+            try await page.refreshAndWait()
         } catch {
             return
         }
@@ -309,10 +323,17 @@ struct PreviewView: View {
             message(symbol: "globe", title: "Search or enter an address",
                     detail: "Type a site, a search, or just a port number for a server on this Mac.") { EmptyView() }
         } else {
-            HeldWebView(page: page, tabID: tabID) {
-                $0.webViewBackForwardNavigationGestures(.enabled)
-                    .findNavigator(isPresented: $finding)
-                    .replaceDisabled()
+            if #available(macOS 26, *) {
+                HeldWebView(tabID: tabID) {
+                    WebView(page as! WebPage)
+                        .webViewBackForwardNavigationGestures(.enabled)
+                        .findNavigator(isPresented: $finding)
+                        .replaceDisabled()
+                }
+            } else {
+                HeldWebView(tabID: tabID) {
+                    LegacyPageView(page: page as! LegacyWebPage, tabID: tabID, finding: $finding)
+                }
             }
         }
     }
@@ -454,7 +475,7 @@ struct PreviewView: View {
     }
 
     private func reload() {
-        if let failure { load(failure.url) } else { page.reload() }
+        if let failure { load(failure.url) } else { page.refresh() }
     }
 
     private func button(_ symbol: String, help: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
@@ -535,14 +556,12 @@ struct PreviewView: View {
         let load = loads
         Task {
             do {
-                for try await _ in page.load(URLRequest(url: url)) {}
+                try await page.openAndWait(url)
             } catch {
                 // Going somewhere else before this one finished isn't a failure.
-                var cause = error
-                if case WebPage.NavigationError.failedProvisionalNavigation(let underlying) = error { cause = underlying }
-                let code = (cause as NSError).code
+                let code = (error as NSError).code
                 guard load == loads, code != NSURLErrorCancelled, code != 102 else { return }
-                failure = (url, cause.localizedDescription)
+                failure = (url, error.localizedDescription)
                 destination = nil
                 if !editingAddress { address = shortAddress }
             }
@@ -696,15 +715,14 @@ extension PreviewPages {
 /// that had the page has really gone, which the marker beside it reports.
 private struct HeldWebView<Content: View>: View {
     @Environment(PreviewPages.self) private var previews
-    let page: WebPage
     let tabID: UUID
-    @ViewBuilder let modified: (WebView) -> Content
+    @ViewBuilder let content: () -> Content
     @State private var id = UUID()
 
     var body: some View {
         let holder = previews.holder(of: tabID)
         ZStack {
-            if holder == id { modified(WebView(page)) }
+            if holder == id { content() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // There from the start, so a view taken down between asking for

@@ -19,19 +19,18 @@ struct PageActionsTests {
     <p id="out"></p><p id="echo"></p>
     """
 
-    private func page() async throws -> WebPage {
-        let page = WebPage()
-        for try await _ in page.load(html: Self.html, baseURL: URL(string: "http://localhost:5173/")!) {}
+    private func page() async throws -> any TabPage {
+        let page = try await testPage(showing: Self.html, baseURL: URL(string: "http://localhost:5173/")!)
         _ = try await page.callJavaScript(PageOutline.script, contentWorld: PageControl.world)
         return page
     }
 
-    private func act(_ page: WebPage, _ action: String, _ target: String, text: String = "", enter: Bool = false) async throws -> [String: Any] {
+    private func act(_ page: any TabPage, _ action: String, _ target: String, text: String = "", enter: Bool = false) async throws -> [String: Any] {
         try await page.callJavaScript(PageActions.script, arguments: ["action": action, "target": target, "text": text, "enter": enter, "agent": "Claude"],
                                       contentWorld: PageControl.world) as? [String: Any] ?? [:]
     }
 
-    private func text(_ page: WebPage, _ id: String) async throws -> String {
+    private func text(_ page: any TabPage, _ id: String) async throws -> String {
         try await page.callJavaScript("return document.getElementById(id).textContent", arguments: ["id": id]) as? String ?? ""
     }
 
