@@ -235,6 +235,9 @@ struct KeptChatHost<Chat: View>: NSViewRepresentable {
         private var make: () -> NSView? = { nil }
         private var isWaiting = false
 
+        // Xcode 26.3's optimizer crashes on the implicit deinit.
+        deinit {}
+
         func show(_ make: @escaping () -> NSView?) {
             self.make = make
             wanted = make()
