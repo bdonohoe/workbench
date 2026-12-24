@@ -114,7 +114,9 @@ public struct EmptyStateScaffold<Illustration: View, Accessory: View>: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // No wider than it's given: the illustration has a fixed width, and
+        // in a narrow side panel it would widen everything beside it too.
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
         .opacity(appeared ? 1 : 0)
         .animation(.easeOut(duration: 0.2), value: appeared)
         .onAppear { appeared = true }

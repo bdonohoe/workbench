@@ -12,18 +12,14 @@ struct ProjectDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Fills the main area to its edges, its tab row in line with
+            // the traffic lights and the side columns' bands.
+            TabBar(project: project)
             AccountsFoundBanner()
-            // The card runs up to the top of the window, its tab row in
-            // line with the traffic lights, so there's no band over it.
-            VStack(spacing: 0) {
-                TabBar(project: project)
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .canvasCard()
-            .padding([.horizontal, .bottom], TerminalCard.margin)
-            .padding(.top, CardBand.topInset)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(TerminalTheme.shared.canvas)
         .ignoresSafeArea(.container, edges: .top)
         .navigationTitle(project.name)
         #if DEBUG
@@ -41,7 +37,7 @@ struct ProjectDetailView: View {
         #endif
     }
 
-    /// The selected tab's content, set into the window as a rounded card.
+    /// The selected tab's content.
     @ViewBuilder private var content: some View {
         Group {
             if let error = terminals.startupError {
@@ -85,7 +81,6 @@ private struct TabContent: View {
     let project: Project
     let tab: TabRecord
     var isFocused = true
-    var cornerRadius: CGFloat = TerminalCard.radius
     /// Whether a chat here is one of the kept ones (see KeptChats). Not in
     /// a split, where each side is clipped, ringed and dimmed by its pane.
     var keepsChat = true
@@ -126,7 +121,7 @@ private struct TabContent: View {
         ZStack {
             // Kept in place and full size under the chat, so
             // Claude's screen keeps its shape and the shell runs on.
-            TerminalHost(session: session, background: TerminalTheme.shared.background, cornerRadius: cornerRadius,
+            TerminalHost(session: session, background: TerminalTheme.shared.background,
                          takesFocus: !chat && isFocused)
                 .opacity(chat ? 0 : 1)
                 // The terminal never fades. It stays whole under the chat
@@ -256,16 +251,16 @@ private struct TabPanes: View {
         let isSplit = split != nil
         let focused = tab.id == focusedID
         return TabContent(project: project, tab: tab, isFocused: focused, keepsChat: !isSplit)
-            .clipShape(isSplit ? AnyShape(TerminalCard.shape) : AnyShape(Rectangle()))
+            .clipShape(Rectangle())
             .overlay {
                 // A ring around the side you're typing in, and the other
                 // side dimmed, like Ghostty's splits.
                 if isSplit, focused {
-                    TerminalCard.shape
+                    Rectangle()
                         .strokeBorder(TerminalTheme.shared.focusRing(ringColor).opacity(0.9), lineWidth: 2)
                         .allowsHitTesting(false)
                 } else if isSplit {
-                    TerminalCard.shape
+                    Rectangle()
                         .fill(Color(nsColor: TerminalTheme.shared.background ?? .black).opacity(0.3))
                         .allowsHitTesting(false)
                 }
@@ -607,67 +602,6 @@ private struct LocalChatView: View {
     }
 }
 
-/// The terminal sits in the window like a card, inset from the edges with
-/// rounded corners, rather than running into them.
-enum TerminalCard {
-    static let radius: CGFloat = Theme.Radius.card
-    static let margin: CGFloat = 6
-    /// The hairline drawn around the card, inside its edge.
-    static let border: CGFloat = 1
-    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
-    /// The light catching the card's top edge in a dark window, strongest
-    /// along the top and gone a little way down the sides. The open tab
-    /// wears the same, so the two still read as one sheet.
-    static let topLight = LinearGradient(colors: [.white.opacity(0.11), .white.opacity(0)],
-                                         startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.5))
-}
-
-/// Sets content into the window as the canvas card: a sheet resting on the
-/// window, not a panel level with it. A dark window shows that with light
-/// along the card's top edge, where a shadow would be lost; a light one
-/// with a soft shadow under it.
-private struct CanvasCard: ViewModifier {
-    var surface: Color
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let dark = scheme == .dark
-        content
-            .background(surface)
-            .clipShape(TerminalCard.shape)
-            .overlay(TerminalCard.shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: TerminalCard.border))
-            .overlay {
-                if dark {
-                    TerminalCard.shape.strokeBorder(TerminalCard.topLight)
-                        // The top edge and the corners' turn, fading into
-                        // the plain hairline down the sides. A hard stop
-                        // showed as a step beside the tab row.
-                        .mask(alignment: .top) {
-                            LinearGradient(stops: [.init(color: .black, location: 0),
-                                                   .init(color: .black, location: 0.25),
-                                                   .init(color: .clear, location: 1)],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: TabChipMetrics.rowHeight + TerminalCard.radius)
-                        }
-                        .allowsHitTesting(false)
-                }
-            }
-            .background {
-                TerminalCard.shape
-                    .fill(surface)
-                    .shadow(color: .black.opacity(dark ? 0.32 : 0.09), radius: 7, y: 3)
-                    .allowsHitTesting(false)
-            }
-    }
-}
-
-extension View {
-    /// Draws this as the card the tab bar sits on.
-    func canvasCard(surface: Color = TerminalTheme.shared.canvas) -> some View {
-        modifier(CanvasCard(surface: surface))
-    }
-}
-
 private struct TabBar: View {
     @Environment(AppStore.self) private var store
     @Environment(TerminalManager.self) private var terminals
@@ -723,7 +657,7 @@ private struct TabBar: View {
     var body: some View {
         let starting = store.showsStartPage(project)
         TabRow {
-            CardBandLeading()
+            TabRowLeading()
         } tabs: {
             ForEach(project.tabStops) { tab in
                 Group {
@@ -765,7 +699,7 @@ private struct TabBar: View {
                     withAnimation(Theme.Motion.layout) { store.setShowsChat(showsChat, tab: tab.id, in: project.id) }
                 }
             }
-            CardBandTrailing()
+            TabRowTrailing()
         }
         // On the row, not the ForEach, so tabs coming and going are
         // animated, not just the ones that stay.

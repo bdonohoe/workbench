@@ -7,7 +7,7 @@ import SwiftUI
 /// title) and what sits beside the title. Drawing lives here so the two
 /// rows can't drift apart.
 ///
-/// Tabs are plain text in a row at the top of the card: the open one is
+/// Tabs are plain text in a row at the top of the window: the open one is
 /// brighter, with an underline from its icon to its close button. What a
 /// tab's program is doing shows as a word after its title ("Working",
 /// "Needs you"). The open tab always shows its close button, and the others
@@ -151,7 +151,7 @@ private struct TabPressStyle: ButtonStyle {
             .background {
                 RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
                     .fill(configuration.isPressed ? Theme.Fill.pressed : isHovering ? Theme.Fill.hover : Color.clear)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 3)
                     .padding(.horizontal, 3)
             }
             .pressAnimation(configuration.isPressed)
@@ -244,12 +244,12 @@ private struct TabChipNameField: View {
     }
 }
 
-/// The row of tabs at the top of the card, with the ＋ after them, and a
-/// hairline under it. The tabs scroll sideways when there are too many.
-/// The card runs up to the top of the window, so this row is also the
-/// window's title bar here: `leading` and `end` hold the window's buttons
-/// (the sidebar's when it's collapsed, the right panel's when it's hidden)
-/// and the controls for the open tab, and the empty space drags the window.
+/// The row of tabs at the top of the main area, with the ＋ after them,
+/// and a divider under it, level with the side columns' bands. The tabs
+/// scroll sideways when there are too many. This row is also the window's
+/// title bar here: `leading` and `end` hold the window's buttons (the
+/// sidebar's when it's collapsed, the right panel's when it's hidden) and
+/// the controls for the open tab, and the empty space drags the window.
 struct TabRow<Leading: View, Tabs: View, Trailing: View, End: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let tabs: Tabs
@@ -257,36 +257,31 @@ struct TabRow<Leading: View, Tabs: View, Trailing: View, End: View>: View {
     @ViewBuilder let end: End
 
     var body: some View {
-        HStack(spacing: 2) {
-            leading
-            // Only as wide as its tabs until they run out of room, so
-            // what follows sits right after the last tab.
-            TabsWidth {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        tabs
+        VStack(spacing: 0) {
+            WindowBand(spacing: 2) {
+                leading
+                // Only as wide as its tabs until they run out of room, so
+                // what follows sits right after the last tab.
+                TabsWidth {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .bottom, spacing: 0) {
+                            tabs
+                        }
+                        // A press on a tab drags the tab, never the window.
+                        .background(WindowHold())
+                        .padding(.horizontal, 6)
                     }
-                    // A press on a tab drags the tab, never the window.
-                    .background(WindowHold())
-                    .padding(.horizontal, 6)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 }
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                trailing
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    end
+                }
+                .fixedSize()
             }
-            trailing
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                end
-            }
-            .fixedSize()
-        }
-        .frame(height: TabChipMetrics.rowHeight)
-        .padding(.trailing, 8)
-        .background(WindowTitleArea())
-        .overlay(alignment: .bottom) {
-            // Between the card's side borders, not across them: run to the
-            // card's edge, its ends stuck out a point past the surface.
-            Rectangle().fill(Theme.Fill.hairline).frame(height: 1)
-                .padding(.horizontal, TerminalCard.border)
+            .padding(.trailing, 8)
+            Divider()
         }
     }
 }
@@ -311,32 +306,20 @@ extension TabRow where Leading == EmptyView, End == EmptyView {
     }
 }
 
-/// The window's buttons at the ends of the card's tab row, now that the
-/// card runs up to the top of the window.
-enum CardBand {
-    /// The card's top edge, from the top of the window, so the tab row's
-    /// middle lines up with the traffic lights and the side columns' bands.
-    static var topInset: CGFloat { WindowChrome.rowMidY - TabChipMetrics.rowHeight / 2 }
-    /// How far the traffic lights move right to sit on the card, when the
-    /// sidebar is collapsed to its icons: as far in from the card's left
-    /// edge as they are down from its top.
-    static var trafficLightsShift: CGFloat { ProjectRail.width + TerminalCard.margin - topInset }
-}
-
 /// The sidebar's buttons at the start of the tab row when it's collapsed
-/// to icons, after room for the traffic lights, which move onto the card
+/// to icons, after room for the traffic lights, which move onto the row
 /// then (the icons' column is too thin for them).
-struct CardBandLeading: View {
+struct TabRowLeading: View {
     @Environment(AppStore.self) private var store
     @Environment(\.projectWindowID) private var windowID
 
     var body: some View {
         if windowID != nil {
             // A project's own window has no sidebar, so only the traffic
-            // lights sit here, at the window's edge and not past a rail.
-            Spacer().frame(width: WindowChrome.trafficLightsWidth - 4 - TerminalCard.margin)
+            // lights sit here.
+            Spacer().frame(width: WindowChrome.trafficLightsWidth - 4)
         } else if store.sidebarVisibility == .detailOnly {
-            Spacer().frame(width: WindowChrome.trafficLightsWidth - 4 - CardBand.topInset)
+            Spacer().frame(width: WindowChrome.trafficLightsWidth - 4)
             SidebarBandButtons()
             Divider().frame(height: 16).padding(.horizontal, 4)
         }
@@ -345,7 +328,7 @@ struct CardBandLeading: View {
 
 /// Feedback and the right panel's button at the end of the tab row, when
 /// the right panel is hidden (when it's open they sit over it).
-struct CardBandTrailing: View {
+struct TabRowTrailing: View {
     @Environment(AppStore.self) private var store
     @Environment(\.projectWindowID) private var windowID
 
@@ -465,9 +448,8 @@ private struct TabWidthReveal: Layout {
 }
 
 enum TabChipMetrics {
-    /// The row the tabs sit in, at the top of the card.
-    static let rowHeight: CGFloat = 36
-    static let height: CGFloat = 36
+    /// The whole of the band's row, so the underline sits at its bottom.
+    static let height: CGFloat = WindowChrome.rowHeight
     /// Space at each end of a tab, which is also the gap between two.
     static let sidePadding: CGFloat = 12
     /// Longer titles end in "…".
@@ -527,8 +509,8 @@ enum BarButtonMetrics {
 }
 
 #if DEBUG
-/// A tab bar on its card, drawn to PNGs in light and dark, for checking
-/// the tabs' look. BENCH_RENDER_TABS=<folder>.
+/// A tab bar over an empty page, drawn to PNGs in light and dark, for
+/// checking the tabs' look. BENCH_RENDER_TABS=<folder>.
 enum TabStripPreview {
     static func render(to folder: URL) {
         _ = NSApplication.shared
@@ -545,27 +527,22 @@ enum TabStripPreview {
 
     private static func scene(width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: WindowChrome.bandHeight)
-            VStack(spacing: 0) {
-                TabRow {
-                    chip("sparkle", .orange, "Claude", open: true, activity: .working)
-                    chip("terminal", .secondary, "Shell")
-                    chip("doc.text", .indigo, "README.md", preview: true)
-                    SplitTabPair(axis: .sideBySide, isOpen: false, setAxis: { _ in }, swap: {}, separate: {}) {
-                        chip("sparkle", .orange, "Claude", activity: .waiting, embedded: true)
-                    } second: {
-                        chip("sparkle", .orange, "Tests", embedded: true)
-                    }
-                    chip("sparkle", .orange, "Codex", activity: .done)
-                } trailing: {
-                    Image(benchSymbol: "plus").font(.ui(size: 12, weight: .medium)).frame(width: 28, height: 28)
+            TabRow {
+                chip("sparkle", .orange, "Claude", open: true, activity: .working)
+                chip("terminal", .secondary, "Shell")
+                chip("doc.text", .indigo, "README.md", preview: true)
+                SplitTabPair(axis: .sideBySide, isOpen: false, setAxis: { _ in }, swap: {}, separate: {}) {
+                    chip("sparkle", .orange, "Claude", activity: .waiting, embedded: true)
+                } second: {
+                    chip("sparkle", .orange, "Tests", embedded: true)
                 }
-                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                chip("sparkle", .orange, "Codex", activity: .done)
+            } trailing: {
+                Image(benchSymbol: "plus").font(.ui(size: 12, weight: .medium)).frame(width: 28, height: 28)
             }
-            .canvasCard()
-            .padding([.horizontal, .bottom], TerminalCard.margin)
+            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(TerminalTheme.shared.canvas)
     }
 
     private static func render(to folder: URL, name: String, width: CGFloat) {
