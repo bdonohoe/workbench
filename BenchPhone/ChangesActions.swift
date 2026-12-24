@@ -2,7 +2,7 @@ import BenchKit
 import Observation
 import SwiftUI
 
-/// The Commit, Push and Open PR sent from here, by project. Kept while the
+/// The Commit, Push, Open PR and Pull sent from here, by project. Kept while the
 /// app runs, so leaving Changes and coming back still says how the last
 /// one went.
 @MainActor
@@ -13,7 +13,7 @@ final class ChangesActionRuns {
 }
 
 /// Under the Changes list: what to do with the work next. One main button
-/// for the next step (Commit, then Push, then Open PR) with the others
+/// for the next step (Commit, then Push, then Open PR, then Pull) with the others
 /// beside it, and above them how the last one is going or went. The agent
 /// on the Mac does the git work, as the Mac's own buttons have it do.
 struct ChangesActionBar: View {
@@ -102,7 +102,7 @@ struct ChangesActionBar: View {
             refresh()
         }
         #if DEBUG
-        // For screenshots: BENCH_CHANGES_TAP=commit|push|pullRequest taps
+        // For screenshots: BENCH_CHANGES_TAP=commit|push|pullRequest|pull taps
         // that button once the list is in, and "commit,push" taps the
         // second when the first has gone through.
         .task(id: actions) {
@@ -210,11 +210,12 @@ private struct ChangesActionButton: View {
         case .commit: "Asks the agent on your Mac to commit these changes"
         case .push: "Asks the agent on your Mac to push this branch"
         case .pullRequest: "Asks the agent on your Mac to open a pull request"
+        case .pull: "Asks the agent on your Mac to pull the latest commits"
         }
     }
 }
 
-/// How a Commit, Push or Open PR is going, or how it went.
+/// How a Commit, Push, Open PR or Pull is going, or how it went.
 private struct ChangesRunCard: View {
     let run: ChangesActionRun
     let session: CompanionSession?
@@ -289,14 +290,17 @@ private struct ChangesRunCard: View {
         case (.running, .commit): return "Committing"
         case (.running, .push): return "Pushing"
         case (.running, .pullRequest): return "Opening a pull request"
+        case (.running, .pull): return "Pulling"
         case (.needsYou, _): return "\(agent) needs you"
         case (.succeeded(.committed), _): return "Committed"
         case (.succeeded(.pushed), _): return "Pushed"
+        case (.succeeded(.pulled), _): return "Pulled"
         case (.succeeded(.pullRequest), _): return "Pull request opened"
         case (.succeeded(.finished), _): return "\(agent) finished"
         case (.failed, .commit): return "Couldn't commit"
         case (.failed, .push): return "Couldn't push"
         case (.failed, .pullRequest): return "Couldn't open a pull request"
+        case (.failed, .pull): return "Couldn't pull"
         }
     }
 
@@ -310,6 +314,7 @@ private struct ChangesRunCard: View {
             return session?.question ?? "It stopped to ask you something."
         case .succeeded(.committed(let subject)): return subject
         case .succeeded(.pushed(let upstream)): return upstream.map { "To \($0)" }
+        case .succeeded(.pulled(let commits)): return "\(commits) new \(commits == 1 ? "commit" : "commits")"
         case .succeeded(.finished(let summary)): return summary
         case .succeeded(.pullRequest): return nil
         case .failed(let why): return why

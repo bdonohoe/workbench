@@ -469,8 +469,8 @@ private struct OverviewCard: View {
     @ViewBuilder
     private var footer: some View {
         let files = (monitor.snapshot?.staged ?? []) + (monitor.snapshot?.unstaged ?? [])
-        let added = files.reduce(0) { $0 + $1.additions }
-        let removed = files.reduce(0) { $0 + $1.deletions }
+        let lead = files.headline
+        let added = lead.additions, removed = lead.deletions
         let projectPorts = ports.ports(forTab: item.tab.id)
         let usage = item.session?.usage
         if added + removed > 0 || !projectPorts.isEmpty || usage != nil {

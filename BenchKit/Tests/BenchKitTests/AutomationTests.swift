@@ -151,6 +151,46 @@ struct AutomationTests {
         #expect(automation.runPrompt.hasPrefix("x\n\n(Workbench sent this on a schedule"))
     }
 
+    @Test func itsModelAndEffortAreSavedAndPutIntoWords() throws {
+        var automation = Automation(name: "Sweep", prompt: "Sweep up", projectID: UUID(), model: "opus", effort: .high,
+                                    schedule: AutomationSchedule(every: .day, hour: 2))
+        let back = try JSONDecoder().decode(Automation.self, from: JSONEncoder().encode(automation))
+        #expect(back.model == "opus")
+        #expect(back.effort == .high)
+        #expect(automation.modelSummary(models: ModelChoice.all) == "Opus, High")
+        #expect(automation.modelSummary() == "opus, High")
+        automation.effort = nil
+        #expect(automation.modelSummary(models: ModelChoice.all) == "Opus")
+        automation.model = nil
+        #expect(automation.modelSummary() == nil)
+        automation.effort = .xhigh
+        #expect(automation.modelSummary() == "Extra High effort")
+    }
+
+    @Test func aTypedModelOrEffortIsReadAsTheAgentNamesThem() {
+        let claude = AgentCatalog.claude
+        #expect(claude.model(named: "Opus") == "opus")
+        #expect(claude.model(named: " sonnet ") == "sonnet")
+        // A full name goes through as typed.
+        #expect(claude.model(named: "claude-opus-5-5") == "claude-opus-5-5")
+        #expect(claude.effort(named: "HIGH") == .high)
+        #expect(claude.effort(named: "extra high") == .xhigh)
+        #expect(claude.effort(named: "xhigh") == .xhigh)
+        #expect(claude.effort(named: "enormous") == nil)
+        let few = AgentCatalog(models: [], efforts: [.low, .high], quickCommands: [], features: [])
+        #expect(few.effort(named: "max") == nil)
+    }
+
+    @Test func oneFromBeforeModelsUsesTheAgentsOwn() throws {
+        let automation = Automation(name: "Sweep", prompt: "Sweep up", projectID: UUID(), schedule: AutomationSchedule(every: .day, hour: 2))
+        var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(automation)) as? [String: Any])
+        #expect(saved["model"] == nil && saved["effort"] == nil)
+        // An effort level this version doesn't know is the agent's own, not a failure.
+        saved["effort"] = "ludicrous"
+        let back = try JSONDecoder().decode(Automation.self, from: JSONSerialization.data(withJSONObject: saved))
+        #expect(back.model == nil && back.effort == nil)
+    }
+
     @Test func aRunIsLateOnlyWhenItMatters() {
         let due = date(2026, 12, 17, 7)
         #expect(AutomationRun(automationID: UUID(), due: due, started: due.addingTimeInterval(40)).lateBy == nil)

@@ -340,6 +340,7 @@ private struct ChatBody: View {
     /// Set where a turn's changes can be shown, as for this Mac's own tabs.
     @Environment(\.turnReview) private var turnReview
     @AppStorage(LastTurn.shownKey) private var showsLastTurn = true
+    @AppStorage(CodeChangesStyle.key) private var changesStyle = CodeChangesStyle.standard
     let source: any ChatSource
     /// The messages as turns, grouped once per change.
     let turns: Conversation
@@ -472,7 +473,9 @@ private struct ChatBody: View {
         } else if let messages = source.messages, messages.isEmpty, !turns.hasPendingSent {
             EmptyStateScaffold(title: "Ready when you are",
                                message: "Tell \(session?.agentTitle ?? "your agent") what to work on. Type `/` for commands, `@` to point it at a file, or `/help` to see what else the chat can do.") {
-                ConversationEmptyIllustration(appeared: $0)
+                // The typing starts as the light around the message box
+                // closes, or once a slow start has let the light go.
+                ConversationEmptyIllustration(appeared: $0 && !(session?.isStarting == true && session?.canReply != true && !startsSlowly))
             } accessory: {
                 if let session { LiveRow(session: session).padding(.top, 14) }
             }
@@ -521,6 +524,7 @@ private struct ChatBody: View {
                     }
                     .animatesArrivals(turns.map(\.id), animation: ChatMotion.arrival(for: turns.last))
                     .environment(\.agentStatuses, session?.agentsByCall ?? [:])
+                    .environment(\.collapsesDiffs, changesStyle == .summary)
                         // Under the turns, with its own space above it
                         // (see LiveRow). Queued messages only show while
                         // Claude is busy, and this only once it's done,
@@ -553,7 +557,7 @@ private struct ChatBody: View {
             TranscriptTurnView(turn: turn, isLive: isLive)
                 .equatable()
             if let changes {
-                TurnChangesCard(changes: changes)
+                TurnChangesCard(changes: changes, listsFiles: changesStyle != .summary)
                     .transition(.opacity)
             }
         }
@@ -590,7 +594,44 @@ private struct ChatBody: View {
             commandCard = .help
         case .export:
             exportConversation()
+        case .handoff(let name):
+            handOff(named: name)
         }
+    }
+
+    /// The agents this tab's conversation can move to, for one of this
+    /// Mac's own tabs.
+    private var handOffTargets: [HandoffTarget] {
+        guard let tab = (source as? LocalChatSource)?.tab else { return [] }
+        return Handoffs.targets(from: tab.agent).map { HandoffTarget(id: $0.id, name: $0.name, symbol: $0.symbol) }
+    }
+
+    private var handOff: ((AgentID) -> Void)? {
+        guard let tab = (source as? LocalChatSource)?.tab else { return nil }
+        return { [store] agent in store.handOff(tab: tab.id, to: agent) }
+    }
+
+    /// `/handoff codex`: the agent named, or the only one there is.
+    private func handOff(named name: String) {
+        let targets = handOffTargets
+        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
+        let match = wanted.isEmpty && targets.count == 1 ? targets.first
+            : targets.first { $0.id.rawValue == wanted || $0.name.lowercased() == wanted }
+        if let match, let handOff {
+            handOff(match.id)
+            return
+        }
+        let alert = BenchAlert()
+        if targets.isEmpty {
+            alert.messageText = "There's no other agent to continue with"
+            alert.informativeText = "Turn on another coding agent in Settings > Agents first."
+        } else {
+            alert.messageText = wanted.isEmpty ? "Which agent should continue this conversation?" : "There's no agent called \"\(name)\""
+            alert.informativeText = "Type " + targets.map { "/handoff \($0.id.rawValue)" }.joined(separator: " or ")
+                + ", or pick one at the bottom of the model list."
+        }
+        alert.addButton(withTitle: "OK")
+        _ = alert.runModal()
     }
 
     /// Asks where to save the conversation, then has Claude Code write it
@@ -700,13 +741,16 @@ private struct ChatBody: View {
                          switchModel: { source.reply($0.command, attachments: []) },
                          setEffort: { source.reply($0.command, attachments: []) },
                          runCommand: { source.reply($0.command, attachments: []) },
-                         commands: source.showTerminal == nil ? source.slashCommands.filter { !$0.opensInTerminal } : source.slashCommands.map(\.inLocalChat),
+                         commands: source.showTerminal == nil ? source.slashCommands.filter { !$0.opensInTerminal }
+                            : source.slashCommands.map(\.inLocalChat) + (handOffTargets.isEmpty ? [] : [.handoff]),
                          files: source.projectFiles ?? [],
                          folderRoot: source.folderRoot,
                          runInTerminal: source.showTerminal.map { show in
                              { text in source.reply(text, attachments: []); show() }
                          },
                          runChatCommand: source.showTerminal == nil ? nil : { run($0) },
+                         handOffTargets: handOffTargets,
+                         handOff: handOff,
                          sentMessages: turns.sentTexts,
                          setPermissionMode: source.setPermissionMode,
                          permissions: source.permissions,
@@ -1363,6 +1407,10 @@ private struct Composer: View {
     var runInTerminal: ((String) -> Void)?
     /// Runs a command the chat handles itself, in this Mac's own chats.
     var runChatCommand: ((ChatCommand) -> Void)?
+    /// Other agents the conversation can move to, offered under the models.
+    var handOffTargets: [HandoffTarget] = []
+    /// Moves the conversation to a new tab running that agent.
+    var handOff: ((AgentID) -> Void)?
     /// The messages sent in this conversation, oldest first, for the up
     /// arrow to bring back.
     var sentMessages: [String] = []
@@ -1378,6 +1426,19 @@ private struct Composer: View {
     @Environment(\.motionLevel) private var motionLevel
     /// Claude Code is starting in the tab, so there's nothing to type to yet.
     private var isStarting: Bool { session.isStarting && !session.canReply }
+    /// The session the light around the box was last growing for, so it
+    /// closes for that one and not for a tab that was ready all along.
+    @State private var startedLoop: UUID?
+    /// The middle of the turning mark, where the light sets off from.
+    @State private var startingMark = CGPoint.zero
+    private static let boxSpace = "composerBox"
+
+    /// Whether the light around the box is showing, and closing.
+    private var startingLoop: (shows: Bool, closes: Bool) {
+        if isStarting { return (showsStartingBeam, false) }
+        return (startedLoop == session.id && session.canReply, true)
+    }
+
     @FocusState private var focused: Bool
     /// Steps through `sentMessages` with the arrows. State so the key
     /// monitor sees where you are.
@@ -1411,6 +1472,9 @@ private struct Composer: View {
     /// The effort level shown in that list, and whether you changed it.
     @State private var pickerEffort: EffortLevel?
     @State private var effortChanged = false
+    /// Shift-Up or Shift-Down was pressed: how far to move the effort. The
+    /// key monitor only sets it, as it holds on to an older `session`.
+    @State private var effortStep: Int?
     /// What the list asked for, waiting on the switch.
     @State private var modelRequest: ModelRequest?
     /// How far open the status line is, from 0 to 1.
@@ -1734,8 +1798,9 @@ private struct Composer: View {
                         if isStarting {
                             HStack(spacing: 7) {
                                 // Claude's turning mark in the theme's accent,
-                                // like the light around the box. Not the
-                                // working color: nothing is at work yet.
+                                // like the light around the box, which sets off
+                                // from it. Not the working color: nothing is at
+                                // work yet.
                                 if motionLevel == .still {
                                     Text("✻\u{FE0E}")
                                         .font(.system(size: 13, weight: .semibold))
@@ -1745,6 +1810,10 @@ private struct Composer: View {
                                     LayerMotion(kind: .glyphs(NSColor(palette.accent), size: 12))
                                         .frame(width: 12, height: 12)
                                         .allowsHitTesting(false)
+                                        .onGeometryChange(for: CGPoint.self) {
+                                            let frame = $0.frame(in: .named(Self.boxSpace))
+                                            return CGPoint(x: frame.midX, y: frame.midY)
+                                        } action: { startingMark = $0 }
                                 }
                                 Text("Starting \(session.agentTitle)")
                                     .font(ChatStyle.input)
@@ -1832,16 +1901,33 @@ private struct Composer: View {
             }
         }
         .animation(ChatMotion.hover, value: focused)
-        // Light runs around the box while Claude starts. It's a thin line
-        // that stops within seconds, so it plays at the Calm setting too,
-        // which is about areas that would otherwise move for as long as
-        // Claude works.
+        .coordinateSpace(.named(Self.boxSpace))
+        // Light grows around the box while Claude starts, and closes at the
+        // send button when it's ready. You can type from that moment: the
+        // ending plays around you. It's a thin line that's gone within
+        // seconds, so it plays at the Calm setting too, which is about areas
+        // that would otherwise move for as long as Claude works.
         .overlay {
-            if isStarting, showsStartingBeam, motionLevel != .still {
-                LayerMotion(kind: .beam(NSColor(palette.accent)), cornerRadius: Theme.Radius.dock)
+            if startingLoop.shows, motionLevel != .still {
+                StartingLoop(color: NSColor(palette.accent), mark: startingMark,
+                             // The bottom padding and half the button.
+                             sendInset: 23, cornerRadius: Theme.Radius.dock, closes: startingLoop.closes)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
+        }
+        // A slow start has already let the light go, so there's none to close.
+        .onChange(of: isStarting && showsStartingBeam, initial: true) { _, grows in
+            if grows { startedLoop = session.id } else if isStarting { startedLoop = nil }
+        }
+        // Nor one for a tab you left while it was starting and came back to.
+        .onChange(of: session.id) { _, id in
+            startedLoop = isStarting && showsStartingBeam ? id : nil
+        }
+        .task(id: startingLoop.shows && startingLoop.closes) {
+            guard startingLoop.shows, startingLoop.closes else { return }
+            try? await Task.sleep(for: .seconds(StartingLoop.ending))
+            if !Task.isCancelled { startedLoop = nil }
         }
         .plate(palette, in: RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
         .animation(ChatMotion.dock, value: isStarting)
@@ -1861,7 +1947,9 @@ private struct Composer: View {
                 ModelPicker(catalog: session.agentCatalog, current: session.model, highlighted: row, canSwitch: session.canRunCommand,
                             effort: pickerEffort, pick: { chosenModel = $0 },
                             pickEffort: { pickerEffort = $0; effortChanged = true },
-                            highlight: { modelPicker = $0 })
+                            highlight: { modelPicker = $0 },
+                            handOffTargets: handOff == nil ? [] : handOffTargets,
+                            handOff: { agent in modelPicker = nil; handOff?(agent) })
                 .fixedSize(horizontal: false, vertical: true)
                 .transition(Self.listTransition(from: .bottomTrailing))
                 .frame(height: 0, alignment: .bottom)
@@ -1930,6 +2018,15 @@ private struct Composer: View {
         .onChange(of: [session.id.uuidString, String(closeSideQuestion == nil)], initial: true) { _, _ in
             sideQuestionCloser = closeSideQuestion
         }
+        .onChange(of: effortStep) { _, step in
+            guard let step else { return }
+            effortStep = nil
+            guard session.canRunCommand, !session.agentCatalog.efforts.isEmpty else { return }
+            if modelPicker == nil { openModelPicker() }
+            // Not known before the first reply, so from the usual default.
+            pickerEffort = (pickerEffort ?? .medium).stepped(step)
+            effortChanged = true
+        }
         .onChange(of: chosenModel) { _, choice in
             guard let choice else { return }
             chosenModel = nil
@@ -1982,6 +2079,7 @@ private struct Composer: View {
         let chosenModel = $chosenModel
         let pickerEffort = $pickerEffort
         let effortChanged = $effortChanged
+        let effortStep = $effortStep
         let history = $history
         let accept: (SlashCommand, ComposerToken, Bool) -> Void = { accept($0, for: $1, sending: $2) }
         let fill = fill
@@ -2016,6 +2114,15 @@ private struct Composer: View {
                     }
                 }
             }
+            // Shift-Up and Shift-Down change the effort, as they do in Claude
+            // Code's terminal. The model list opens to show it, and Return
+            // there sets it. With a message in the box they select text.
+            if focused.wrappedValue, event.keyCode == 126 || event.keyCode == 125,
+               modifiers.subtracting([.numericPad, .function]) == .shift,
+               modelPicker.wrappedValue != nil || draft.wrappedValue.isEmpty {
+                effortStep.wrappedValue = event.keyCode == 126 ? 1 : -1
+                return nil
+            }
             // While the model list shows: up and down move, left and right
             // change the effort, Return or a number switches, Escape closes
             // it. Any other key closes it and types.
@@ -2027,7 +2134,7 @@ private struct Composer: View {
                 case 126 where plain: modelPicker.wrappedValue = (row + models.count - 1) % models.count; return nil
                 case 123 where plain, 124 where plain:
                     let step = event.keyCode == 124 ? 1 : -1
-                    pickerEffort.wrappedValue = pickerEffort.wrappedValue?.stepped(step) ?? .high
+                    pickerEffort.wrappedValue = (pickerEffort.wrappedValue ?? .medium).stepped(step)
                     effortChanged.wrappedValue = true
                     return nil
                 case 36 where plain, 76 where plain: chosenModel.wrappedValue = models[row]; return nil
@@ -2704,6 +2811,9 @@ private struct ModelPicker: View {
     let pickEffort: (EffortLevel) -> Void
     /// The pointer moved onto a row, which takes the highlight.
     let highlight: (Int) -> Void
+    /// Other agents the conversation can move to.
+    var handOffTargets: [HandoffTarget] = []
+    var handOff: (AgentID) -> Void = { _ in }
     /// The row the pointer last took, so scrolling under it doesn't chase
     /// the highlight and fight the trackpad.
     @State private var hovered: Int?
@@ -2736,6 +2846,7 @@ private struct ModelPicker: View {
                 }
             }
             effortRow
+            if !handOffTargets.isEmpty { handOffRow }
             Text(canSwitch ? "↑↓ model · ←→ effort · Return to switch · Esc to cancel"
                  : "You can change the model once the agent finishes · Esc to close")
                 .font(.ui(size: Theme.TypeScale.meta))
@@ -2808,6 +2919,36 @@ private struct ModelPicker: View {
     private func scroll(_ proxy: ScrollViewProxy, anchor: UnitPoint?) {
         guard catalog.models.indices.contains(highlighted) else { return }
         proxy.scrollTo(catalog.models[highlighted].id, anchor: anchor)
+    }
+
+    /// Moving to another agent: a button for each, which opens a new tab
+    /// with this conversation in it. Works while the agent is busy too,
+    /// since it only reads what's been said.
+    private var handOffRow: some View {
+        HStack(spacing: 4) {
+            Text("Continue in")
+                .font(.ui(size: 12, weight: .medium))
+                .foregroundStyle(palette.inkMuted)
+                .fixedSize()
+            ForEach(handOffTargets) { target in
+                Button { handOff(target.id) } label: {
+                    Label(target.name, benchSymbol: target.symbol)
+                        .font(.ui(size: Theme.TypeScale.bodySmall, weight: .medium))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(palette.ink.opacity(0.05), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(ListRowPress())
+                .help("Open a new \(target.name) tab that picks up this conversation")
+                .accessibilityLabel("Continue in \(target.name)")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
     /// Effort, as five steps to click, like the dots in Claude Code's list.
@@ -3527,3 +3668,10 @@ enum ComposerRig {
     }
 }
 #endif
+
+/// Another agent a conversation can move to, as the chat offers it.
+struct HandoffTarget: Identifiable, Equatable {
+    let id: AgentID
+    let name: String
+    let symbol: String
+}

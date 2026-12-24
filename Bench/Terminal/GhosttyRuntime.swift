@@ -364,7 +364,7 @@ final class GhosttyRuntime {
         case GHOSTTY_ACTION_SHOW_CHILD_EXITED:
             // Returning false lets libghostty show its own "process exited" text.
             guard let view else { return false }
-            return view.delegate?.terminalChildExited(view) ?? false
+            return view.delegate?.terminalChildExited(view, after: Double(action.action.child_exited.timetime_ms) / 1000) ?? false
 
         case GHOSTTY_ACTION_CONFIG_CHANGE:
             // Sent with the config actually in use, including after a

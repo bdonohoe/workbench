@@ -15,10 +15,10 @@ protocol TerminalSurfaceDelegate: AnyObject {
     func terminal(_ view: TerminalSurfaceView, didReportProgress active: Bool)
     func terminalRequestedNewTab(_ view: TerminalSurfaceView)
     func terminalDidClose(_ view: TerminalSurfaceView)
-    /// The program ended with an error, so Ghostty is about to show
-    /// "Process exited" and wait for a key. True if the delegate dealt
-    /// with it instead.
-    func terminalChildExited(_ view: TerminalSurfaceView) -> Bool
+    /// The program ended after running for that many seconds, so Ghostty is
+    /// about to show "Process exited" and wait for a key, which closes the
+    /// terminal. True if the delegate dealt with it instead.
+    func terminalChildExited(_ view: TerminalSurfaceView, after seconds: TimeInterval) -> Bool
     /// Clicked, so it has the keyboard now. Only clicks count, not focus
     /// AppKit hands out on its own, like to the first view in a new window.
     func terminalWasClicked(_ view: TerminalSurfaceView)
@@ -29,7 +29,7 @@ protocol TerminalSurfaceDelegate: AnyObject {
 extension TerminalSurfaceDelegate {
     func terminalWasClicked(_ view: TerminalSurfaceView) {}
     func terminalRequestedOtherPane(_ view: TerminalSurfaceView) -> Bool { false }
-    func terminalChildExited(_ view: TerminalSurfaceView) -> Bool { false }
+    func terminalChildExited(_ view: TerminalSurfaceView, after seconds: TimeInterval) -> Bool { false }
 }
 
 /// An AppKit view hosting one libghostty surface (one shell process).

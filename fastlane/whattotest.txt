@@ -1,12 +1,10 @@
-New in 1.4:
-• Tap the arrows beside the message box to expand a long draft. Try folding and turning iPhone Duo while you write.
-• Tap the progress row to see the full checklist, then close it to keep typing.
-• Try Reply instead on a permission request. Tap Review to see the command again.
-• Open an artifact from the tab row to see the page your agent made.
-• When an agent wants to use a browser tab, answer from its chat.
-• See what an agent is doing in a browser tab, and stop it.
-• Get a notification when an agent asks to use a tab.
-• Automations in the menu lists your Mac's scheduled agents.
-• See how each one's last run went and when the next is.
-• Flip the switch to pause an automation, or tap Run Now.
-• Needs the new Mac build.
+New in 1.4.1:
+• Changes opens with where your branch stands and how much changed.
+• Tap Pull to have your agent grab new commits.
+• Lockfiles, snapshots, and generated files get their own count.
+• Open a video or audio file and it plays right from your Mac.
+• PDFs and SVGs open in the app now too.
+• Images fit the screen instead of spilling off it.
+• Away from home without Tailscale, videos, audio, and PDFs max out at 1 MB.
+• Automations show their model and effort if you've picked them.
+• Playing files needs Workbench 0.18 or later on your Mac.

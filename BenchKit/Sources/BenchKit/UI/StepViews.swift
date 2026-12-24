@@ -20,7 +20,8 @@ extension EnvironmentValues {
     @Entry public var stepFonts = StepFonts.phone
     /// The type for Markdown's blocks: headings, code, and tables.
     @Entry public var markdownFonts = MarkdownFonts.standard
-    /// True to fold an edit's lines away until tapped, for small screens.
+    /// True to fold an edit's lines away until asked for: on small screens,
+    /// and where changes show as a summary.
     @Entry public var collapsesDiffs = false
     /// The other project a file Claude edited is in, by its full path, or
     /// nil when it's in the conversation's own project (or none).
@@ -742,7 +743,7 @@ private struct EditRow: View {
     @State private var chosen: Bool?
     @State private var isHovering = false
 
-    /// On a phone the lines stay folded until asked for.
+    /// On a phone, and in Summary, the lines stay folded until asked for.
     private var isOpen: Bool { chosen ?? (isNewest && !collapses) }
 
     private var hasLines: Bool {

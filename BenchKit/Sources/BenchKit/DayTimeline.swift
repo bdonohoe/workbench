@@ -270,7 +270,7 @@ public struct SessionTimeline: Sendable {
     private mutating func close(at: Date, finished: Bool) {
         guard let open else { return }
         work.append(DaySpan(kind: .working, start: open.start, end: max(open.start, at), text: open.text))
-        if finished { finishes.append(DayFinish(at: max(open.start, at), prompt: open.text, summary: lastText.map(Self.firstLine))) }
+        if finished { finishes.append(DayFinish(at: max(open.start, at), prompt: open.text, summary: lastText.map { MarkdownPlain.line(Self.openingLine($0), limit: 200) })) }
         self.open = nil
         lastText = nil
         pending = []
@@ -315,9 +315,12 @@ public struct SessionTimeline: Sendable {
         return day
     }
 
+    private static func openingLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+    }
+
     static func firstLine(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = openingLine(text).trimmingCharacters(in: .whitespaces)
         return trimmed.count > 200 ? String(trimmed.prefix(199)) + "…" : trimmed
     }
 }

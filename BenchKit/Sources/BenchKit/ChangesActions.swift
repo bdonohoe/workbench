@@ -1,12 +1,12 @@
 import Foundation
 
-/// The git steps the Changes panel offers: Commit, Push and Open PR. Each
+/// The git steps the Changes panel offers: Commit, Push, Open PR and Pull. Each
 /// is a message to the project's agent, which does the git work itself, so
 /// they work the same whichever host the repo lives on. The Mac's buttons
 /// start from these words (and can be reworded there); the phone sends
 /// them as they are.
 public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Identifiable {
-    case commit, push, pullRequest
+    case commit, push, pullRequest, pull
 
     public var id: String { rawValue }
 
@@ -16,6 +16,7 @@ public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Id
         case .commit: "Commit"
         case .push: "Push"
         case .pullRequest: "Open PR"
+        case .pull: "Pull"
         }
     }
 
@@ -25,6 +26,7 @@ public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Id
         case .commit: "checkmark.circle"
         case .push: "arrow.up.circle"
         case .pullRequest: "arrow.triangle.pull"
+        case .pull: "arrow.down.circle"
         }
     }
 
@@ -50,6 +52,13 @@ public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Id
             CLI. Write a title and description that say what changed and why, in this repo's style (check the PR \
             template or recent PRs if there are any). When it's up, tell me the URL.
             """
+        case .pull:
+            """
+            Pull the latest commits into {branch} from its remote. If {branch} has commits of its own that the \
+            remote doesn't, combine them the way this repo usually does (rebase or merge). Keep any uncommitted \
+            changes as they are. If those changes are in the way, or there's a conflict, stop and tell me instead \
+            of working around it. Don't push.
+            """
         }
     }
 
@@ -67,8 +76,8 @@ public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Id
     }
 
     /// Whether there's anything for it to do: Commit needs changes, Push
-    /// needs commits the remote doesn't have, and Open PR needs a branch
-    /// of its own with no pull request yet.
+    /// needs commits the remote doesn't have, Open PR needs a branch of its
+    /// own with no pull request yet, and Pull needs commits only the remote has.
     public func isAvailable(in snapshot: ChangesSnapshot, pullRequest: CompanionPullRequest?) -> Bool {
         guard snapshot.isRepository else { return false }
         switch self {
@@ -83,10 +92,13 @@ public enum ChangesAction: String, Codable, Sendable, Hashable, CaseIterable, Id
         case .pullRequest:
             guard pullRequest == nil, let branch = snapshot.branch, branch != snapshot.shortBase else { return false }
             return !snapshot.commits.isEmpty || !(snapshot.staged.isEmpty && snapshot.unstaged.isEmpty)
+        case .pull:
+            return (snapshot.unpulled ?? 0) > 0
         }
     }
 
-    /// The steps that can be taken now, in the order they'd be taken.
+    /// The steps that can be taken now, in the order they'd be taken. Pull
+    /// is last, so it only leads when nothing here is waiting to go out.
     public static func available(in snapshot: ChangesSnapshot, pullRequest: CompanionPullRequest?) -> [ChangesAction] {
         allCases.filter { $0.isAvailable(in: snapshot, pullRequest: pullRequest) }
     }
@@ -111,7 +123,7 @@ extension ChangesSnapshot {
     }
 }
 
-/// One Commit, Push or Open PR sent from a device that can only watch:
+/// One Commit, Push, Open PR or Pull sent from a device that can only watch:
 /// what it was waiting for, and how it came out. The agent does the work
 /// in its own time, so the outcome is read off what the Mac reports next:
 /// the repo's state, the pull request, and whether the agent is still at it.
@@ -131,6 +143,8 @@ public struct ChangesActionRun: Sendable, Hashable {
         case committed(subject: String?)
         /// The remote branch it went to, like "origin/feat/x".
         case pushed(upstream: String?)
+        /// How many commits came in.
+        case pulled(commits: Int)
         /// The pull request. The number and title are nil when all there
         /// is to go on is the link the agent gave.
         case pullRequest(number: Int?, title: String?, url: URL)
@@ -145,6 +159,7 @@ public struct ChangesActionRun: Sendable, Hashable {
         var uncommitted: Int
         var upstream: String?
         var unpushed: Int?
+        var unpulled: Int?
         var pullRequest: Int?
     }
 
@@ -178,7 +193,7 @@ public struct ChangesActionRun: Sendable, Hashable {
         knownSessions = Set(project?.sessions.map(\.id) ?? [])
         baseline = Baseline(head: changes?.commits.first?.hash,
                             uncommitted: (changes?.staged.count ?? 0) + (changes?.unstaged.count ?? 0),
-                            upstream: changes?.upstream, unpushed: changes?.unpushed,
+                            upstream: changes?.upstream, unpushed: changes?.unpushed, unpulled: changes?.unpulled,
                             pullRequest: project?.pullRequest?.number)
     }
 
@@ -253,7 +268,7 @@ public struct ChangesActionRun: Sendable, Hashable {
             let stopped = stoppedAt ?? now
             stoppedAt = stopped
             // The agent says the link before the Mac finds the pull request.
-            if action == .pullRequest, let url = Self.pullRequestURL(in: session.summary) ?? Self.pullRequestURL(in: session.note) {
+            if action == .pullRequest, let url = Self.pullRequestURL(in: session.closing) ?? Self.pullRequestURL(in: session.summary) ?? Self.pullRequestURL(in: session.note) {
                 phase = .succeeded(.pullRequest(number: Self.number(in: url), title: nil, url: url))
             } else if now.timeIntervalSince(stopped) >= Self.settleTime(for: action) {
                 phase = canTell(changes) ? .failed(Self.stoppedShort(action, name: session.agentName ?? "Claude", summary: session.summary))
@@ -280,6 +295,9 @@ public struct ChangesActionRun: Sendable, Hashable {
         case .push:
             guard let changes, let upstream = changes.upstream, changes.unpushed == 0 else { return nil }
             return baseline.upstream == nil || (baseline.unpushed ?? 1) > 0 ? .pushed(upstream: upstream) : nil
+        case .pull:
+            guard let changes, changes.unpulled == 0, let before = baseline.unpulled, before > 0 else { return nil }
+            return .pulled(commits: before)
         case .pullRequest:
             guard let pr = project?.pullRequest, pr.number != baseline.pullRequest, pr.state == .open || pr.state == .draft else { return nil }
             return .pullRequest(number: pr.number, title: pr.title, url: pr.url)
@@ -289,7 +307,7 @@ public struct ChangesActionRun: Sendable, Hashable {
     /// Whether the Mac reports enough to know the action didn't happen.
     private func canTell(_ changes: ChangesSnapshot?) -> Bool {
         switch action {
-        case .commit, .pullRequest: true
+        case .commit, .pullRequest, .pull: true
         // Older Macs don't say what's unpushed.
         case .push: changes?.branches != nil
         }
@@ -301,6 +319,7 @@ public struct ChangesActionRun: Sendable, Hashable {
         case .commit: "committing"
         case .push: "pushing"
         case .pullRequest: "opening a pull request"
+        case .pull: "pulling"
         }
         let lead = "\(name) stopped without \(what)."
         guard let said = firstLine(summary) else { return lead }
