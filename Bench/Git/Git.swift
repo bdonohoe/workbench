@@ -21,6 +21,10 @@ nonisolated struct GitSnapshot: Sendable, Equatable {
     var unpulled: Int?
     /// When anything was last fetched into this repository.
     var lastFetch: Date?
+    /// Everything the branch has over its base, committed or not.
+    var total: ChangeTotals?
+    /// The part of `total` in snapshots, lockfiles and other generated files.
+    var generatedTotal: ChangeTotals?
     var isRepository = true
     var error: String?
 
@@ -34,7 +38,8 @@ nonisolated struct GitSnapshot: Sendable, Equatable {
                         againstBase: againstBase, commits: commits, isRepository: isRepository, error: error,
                         aheadOfBase: aheadOfBase, behindBase: behindBase, forkedAt: forkedAt, upstream: upstream,
                         unpushed: unpushed, unpulled: unpulled, lastFetch: lastFetch,
-                        branches: Array(branches.prefix(40)), chosenBase: chosenBase)
+                        branches: Array(branches.prefix(40)), chosenBase: chosenBase, total: total,
+                        generatedTotal: generatedTotal)
     }
 }
 
@@ -240,7 +245,8 @@ nonisolated struct GitClient: Sendable {
 
         let base: String? = if let baseOverride { baseOverride } else { await defaultBase() }
         snapshot.baseRef = base
-        if let base, let mergeBase = await mergeBase(base) {
+        let fork: String? = if let base { await mergeBase(base) } else { nil }
+        if let base, let mergeBase = fork {
             let nums = await numstat(["diff", "--numstat", "-z", "-M", mergeBase, "HEAD"])
             let kinds = await nameStatus(["diff", "--name-status", "-z", "-M", mergeBase, "HEAD"])
             snapshot.againstBase = kinds.map { path, info in
@@ -268,7 +274,46 @@ nonisolated struct GitClient: Sendable {
             }
         }
         snapshot.lastFetch = await lastFetchDate()
+        let marks = await generatedMarks((snapshot.staged + snapshot.unstaged + snapshot.againstBase).map(\.path))
+        if !marks.isEmpty {
+            for list in [\GitSnapshot.staged, \.unstaged, \.againstBase] {
+                for index in snapshot[keyPath: list].indices {
+                    snapshot[keyPath: list][index].markedGenerated = marks[snapshot[keyPath: list][index].path]
+                }
+            }
+        }
+        if let changes = await changes(of: snapshot, since: fork ?? "HEAD", marks: marks) {
+            snapshot.total = ChangeTotals(changes)
+            snapshot.generatedTotal = ChangeTotals(changes.filter(\.isGenerated))
+        }
         return snapshot
+    }
+
+    /// What .gitattributes says about which of these are generated, for the
+    /// ones it mentions.
+    private nonisolated func generatedMarks(_ paths: [String]) async -> [String: Bool] {
+        guard !paths.isEmpty else { return [:] }
+        var stdin = Data()
+        for path in Set(paths) {
+            stdin.append(contentsOf: path.utf8)
+            stdin.append(0)
+        }
+        guard let data = try? await run(["check-attr", "--stdin", "-z", "linguist-generated"], input: stdin) else { return [:] }
+        return GeneratedFiles.parseAttributes(data)
+    }
+
+    /// The working copy against `fork`, untracked files included. With
+    /// nothing uncommitted that's what's on the branch, already counted.
+    /// nil when git can't say, as in a repository with no commits.
+    private nonisolated func changes(of snapshot: GitSnapshot, since fork: String, marks: [String: Bool]) async -> [FileChange]? {
+        guard !(snapshot.staged.isEmpty && snapshot.unstaged.isEmpty) else { return snapshot.againstBase }
+        guard let data = try? await run(["diff", "--numstat", "-z", "-M", fork]) else { return nil }
+        let tracked = Self.parseNumstat(data)
+        let untracked = snapshot.unstaged.filter { $0.kind == .untracked && tracked[$0.path] == nil }
+        return untracked + tracked.map { path, stat in
+            FileChange(path: path, kind: .modified, additions: stat.0, deletions: stat.1, isBinary: stat.2,
+                       section: .againstBase, markedGenerated: marks[path])
+        }
     }
 
     /// "N\tM" from rev-list: commits only on the left side, only on the right.

@@ -346,14 +346,16 @@ enum AutomationRunner {
             let id = try await AgentLauncher.start(parent: parent, branch: branch, base: base, prompt: prompt,
                                                    files: parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url),
                                                    command: parent.setupCommand, select: false, savesSetup: false,
-                                                   store: store, terminals: terminals, agent: automation.agent)
+                                                   store: store, terminals: terminals, agent: automation.agent,
+                                                   model: automation.model, effort: automation.effort)
             Analytics.capture(.agentStarted, ["kind": "automation", "count": 1, "from_phone": false, "from_command": false,
                                               "agent": (automation.agent ?? Agents.standard.id).rawValue])
             return Automations.Started(projectID: id, tabID: store.project(id)?.tabs.first { $0.kind == .agent }?.id, branch: branch)
         case .folder:
             // A new tab in the project, behind whichever tab is in front.
             let front = project.selectedTabID
-            guard let tab = store.addTab(.agent, to: project.id, prompt: prompt, title: automation.name, agent: automation.agent) else {
+            guard let tab = store.addTab(.agent, to: project.id, prompt: prompt, title: automation.name, agent: automation.agent,
+                                         model: automation.model, effort: automation.effort) else {
                 throw Automations.Problem(message: "Couldn't open a tab in \(project.name).")
             }
             if let front { store.selectTab(front, in: project.id) }
@@ -396,7 +398,7 @@ enum AutomationRunner {
             // Idle with no stop since the run began is a tab still coming up.
             guard let stopped = live.stoppedAt, stopped >= run.started else { return .starting }
             let said = CompanionSnapshots.transcriptPath(tabID: tabID, terminals: terminals)
-                .flatMap(AgentStateWatcher.lastAssistantText) ?? live.summary
+                .flatMap(AgentStateWatcher.lastAssistantMessage).map { MarkdownPlain.line($0, limit: 220) } ?? live.summary
             return .stopped(said: said)
         }
     }

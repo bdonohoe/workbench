@@ -63,6 +63,7 @@ enum Analytics {
         // Mac: everyday use.
         case projectAdded = "project_added"
         case claudeTabOpened = "claude_tab_opened"
+        case agentHandoff = "agent_handoff"
         case claudeAccountsFound = "claude_accounts_found"
         case claudeAccountAdded = "claude_account_added"
         case claudeAccountChosen = "claude_account_chosen"
@@ -76,6 +77,9 @@ enum Analytics {
         case projectWindowOpened = "project_window_opened"
         case artifactTargetChosen = "artifact_target_chosen"
         case agentStarted = "agent_started"
+        /// Someone who updated was asked for Summary or Detailed (property
+        /// `style`).
+        case codeChangesStyleChosen = "code_changes_style_chosen"
         case agentRemoved = "agent_removed"
         case diffCommentAdded = "diff_comment_added"
         case iphoneEnabled = "iphone_enabled"

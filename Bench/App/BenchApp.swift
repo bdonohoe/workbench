@@ -39,6 +39,8 @@ struct BenchApp: App {
         // Settings > General, put in place now so the running app couldn't
         // save over it.
         SettingsTransfer.applyPending()
+        // Before any panel reads it, and after an import that may have set it.
+        CodeChangesStyle.settle()
         // First, so a crash anywhere in launch is reported next time.
         Analytics.start()
         // Before any window or terminal exists, so they start in the right look.
@@ -169,6 +171,7 @@ struct BenchApp: App {
             "agents": store.projects.filter { $0.isWorktree && !$0.isExternalWorktree }.count,
             "welcome_seen": !store.showsWelcome,
             "chat_view_default": AppStore.newClaudeTabsShowChat,
+            "code_changes_style": UserDefaults.standard.string(forKey: CodeChangesStyle.key) ?? "none",
         ])
         SidebarLayout.registerDefault(hasProjects: !store.projects.isEmpty)
         store.startClock()
@@ -303,6 +306,22 @@ struct BenchApp: App {
         runner.notify = { [weak store, weak terminals, weak companion] request in
             guard let store, let terminals, let companion else { return (false, "Workbench isn't ready.") }
             return Self.notify(request, store: store, terminals: terminals, companion: companion)
+        }
+        runner.tailscalePort = { [weak companion] port in
+            guard let companion else { return (false, "Workbench isn't ready.") }
+            guard let port else { return (true, "Tailscale Serve listens on port \(companion.servePort).") }
+            guard companion.isEnabled else {
+                return (false, "Turn on \"Let my iPhone and other Macs connect\" in Workbench's settings first.")
+            }
+            guard Tailscale.isInstalled else { return (false, "Tailscale isn't installed on this Mac.") }
+            guard port != companion.servePort else { return (true, "Tailscale Serve already listens on port \(port). Nothing changed.") }
+            if let problem = await companion.setServePort(port) {
+                return (false, "Still on port \(companion.servePort). Port \(port) didn't work: \(problem)")
+            }
+            if let error = companion.tailscaleError {
+                return (false, "Port \(port) is saved, but Tailscale isn't ready: \(error)")
+            }
+            return (true, "Tailscale Serve now listens on port \(port). Pair your devices again with the new code in Settings › Remote Access.")
         }
         runner.phones = { [weak companion] in
             guard let companion, companion.isEnabled else { return nil }

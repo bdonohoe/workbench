@@ -77,6 +77,8 @@ extension NSAttributedString.Key {
     static let benchMarker = NSAttributedString.Key("BenchMarker")
     /// A run's bold, italic and so on, as an InlinePresentationIntent's raw value.
     static let benchInline = NSAttributedString.Key("BenchInline")
+    /// Marks a site's logo and the gap after it, which aren't the text.
+    static let benchIcon = NSAttributedString.Key("BenchIcon")
 }
 
 /// Paragraphs, headings and list items from one reply as a single text
@@ -261,6 +263,7 @@ struct ProseColors: Equatable {
     private func inline(_ line: String, base: NSFont) -> NSAttributedString {
         let parsed = MarkdownCache.shared.inline(line)
         let result = NSMutableAttributedString()
+        let icons = LinkSite.icons(in: parsed)
         for run in parsed.runs {
             let piece = String(parsed[run.range].characters)
             var font = base
@@ -286,6 +289,15 @@ struct ProseColors: Equatable {
                 attributes[.foregroundColor] = colors.link
             }
             attributes[.font] = font
+            if let link = run.link, let icon = icons.first(where: { $0.at == run.range.lowerBound }),
+               let attachment = SiteIconAttachment(asset: icon.asset, font: base, color: colors.link) {
+                // Part of the link, so a click on the logo opens it too.
+                let mark = NSMutableAttributedString(attachment: attachment)
+                mark.append(NSAttributedString(string: LinkSite.gap))
+                mark.addAttributes([.font: base, .foregroundColor: colors.link, .link: link, .benchIcon: true],
+                                   range: NSRange(location: 0, length: mark.length))
+                result.append(mark)
+            }
             result.append(NSAttributedString(string: piece, attributes: attributes))
         }
         return result
@@ -369,7 +381,11 @@ private struct ProseTextView: NSViewRepresentable {
         }
         let several = paragraphs.count > 1
         if !several, isOneStyle(text, range) {
-            return Copied(text: string.substring(with: range), isMarkdown: false)
+            var bare = ""
+            text.enumerateAttribute(.benchIcon, in: range) { icon, run, _ in
+                if icon == nil { bare += string.substring(with: run) }
+            }
+            return Copied(text: bare, isMarkdown: false)
         }
         for paragraph in paragraphs {
             let selected = NSIntersectionRange(paragraph, range)
@@ -385,6 +401,7 @@ private struct ProseTextView: NSViewRepresentable {
             guard bodyRange.length > 0 else { continue }
             var body = ""
             text.enumerateAttributes(in: bodyRange) { attributes, run, _ in
+                guard attributes[.benchIcon] == nil else { return }
                 body += inline(string.substring(with: run), attributes: attributes)
             }
             if isItem {
@@ -416,6 +433,7 @@ private struct ProseTextView: NSViewRepresentable {
         var styles = Set<String>()
         var marker = false
         text.enumerateAttributes(in: range) { attributes, _, _ in
+            guard attributes[.benchIcon] == nil else { return }
             if attributes[.benchMarker] != nil { marker = true }
             styles.insert("\(attributes[.benchInline] as? UInt ?? 0) \(url(attributes[.link])?.absoluteString ?? "")")
         }

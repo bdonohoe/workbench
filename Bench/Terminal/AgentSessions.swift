@@ -51,7 +51,8 @@ enum AgentSessions {
     /// in front of the command so a shell profile that sets it can't win.
     static func launch(tabID: UUID, folder: String, prompt: String?, resuming pastSession: String? = nil,
                        account: ClaudeProfile = .main(), agentAccount: UUID? = nil,
-                       provider: any AgentProvider = Agents.standard) -> (input: String, environment: [String: String]) {
+                       provider: any AgentProvider = Agents.standard,
+                       model: String? = nil, effort: EffortLevel? = nil) -> (input: String, environment: [String: String]) {
         let sessionFile = sessionsFolder.appendingPathComponent("\(tabID.uuidString).json")
         let stateFile = stateFolder.appendingPathComponent(tabID.uuidString)
         // State and events left over from before Bench quit no longer apply.
@@ -81,7 +82,8 @@ enum AgentSessions {
         }
         let base = provider.command()
         var command = provider.accountPrefix(claude: account, agentAccount: agentAccount) + base
-        command += provider.launchArguments(for: AgentLaunch(tabID: tabID, folder: folder, start: start, account: account, noteVariable: "BENCH_NOTE"),
+        command += provider.launchArguments(for: AgentLaunch(tabID: tabID, folder: folder, start: start, account: account, noteVariable: "BENCH_NOTE",
+                                                                        model: model, effort: effort),
                                             environment: &environment)
         // Explain a missing program instead of leaving only the shell's
         // "command not found". Works in zsh, bash, and fish.

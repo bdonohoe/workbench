@@ -1385,6 +1385,7 @@ private struct ClaudeSettings: View {
     @AppStorage(AppStore.newTabsShowChatKey) private var newTabsShowChat = false
     @AppStorage(Recaps.enabledKey) private var writesRecaps = true
     @AppStorage(LastTurn.shownKey) private var showsLastTurn = true
+    @AppStorage(CodeChangesStyle.key) private var changesStyle = CodeChangesStyle.standard
     /// Empty until the first artifact click asks.
     @AppStorage(ArtifactLinks.targetKey) private var artifactTarget = ""
 
@@ -1416,9 +1417,15 @@ private struct ClaudeSettings: View {
         KeepWorkingSettings()
         WorktreeSettings()
         BrowserTabSettings()
-        SettingsGroup(title: "Last Turn") {
+        SettingsGroup(title: "Code Changes") {
+            SettingsRow(title: "Show code changes as",
+                        detail: "Summary leads with what got done. The code is a click away.",
+                        more: "Detailed lists every changed file in the right panel, and opens the newest edit in the chat to show its lines. Summary shows a recap, how much changed, and things to try, and keeps each edit in the chat to one line.") {
+                SettingsSegments(title: "Show code changes as", selection: $changesStyle,
+                                 options: [("Detailed", .detailed), ("Summary", .summary)])
+            }
             SettingsRow("Show what the last turn changed",
-                        detail: "A list of the files a turn changed under it in the chat, and a Last turn filter in Changes.",
+                        detail: "What a turn changed, under it in the chat, and a Last turn filter over the changed files.",
                         isOn: $showsLastTurn)
         }
         SettingsGroup(title: "Written by Your Agent",
@@ -1530,7 +1537,7 @@ private struct ShortcutsSettings: View {
 }
 
 /// The buttons under the branch in the Changes panel, each a message to
-/// Claude. Commit, Push, and Open PR come built in.
+/// Claude. Commit, Push, Pull, Open PR, and Merge come built in.
 private struct ClaudeActionsSettings: View {
     @Environment(ClaudeActions.self) private var actions
     @State private var editing: ClaudeAction?
@@ -1539,7 +1546,7 @@ private struct ClaudeActionsSettings: View {
         SettingsGroup(title: "Agent Actions",
                       footer: "Each action is a button in the Changes panel that sends its message to the project's agent tab, or opens one. The agent does the git work itself, so the same buttons work on GitHub, GitLab, or anywhere else. Write {branch} and {base} in a message to put in the branch names. Drag to reorder.") {
             if actions.all.isEmpty {
-                Text("No actions. Add one, or restore Commit, Push, and Open PR.")
+                Text("No actions. Add one, or restore the built-in ones.")
                     .font(.ui(size: 13))
                     .foregroundStyle(.secondary)
             } else {
@@ -1571,7 +1578,7 @@ private struct ClaudeActionsSettings: View {
     private func confirmRestoreDefaults() {
         let alert = BenchAlert()
         alert.messageText = "Restore the default actions?"
-        alert.informativeText = "Commit, Push, and Open PR come back as they were. Actions you added or changed are deleted."
+        alert.informativeText = "Commit, Push, Pull, Open PR, and Merge come back as they were. Actions you added or changed are deleted."
         alert.addButton(withTitle: "Restore Defaults").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -1599,6 +1606,81 @@ private struct RelayAddressField: View {
             .onChange(of: isFocused) { _, focused in
                 if !focused { relay.setCustomAddress(text) }
             }
+    }
+}
+
+/// The HTTPS port Tailscale Serve listens on. Changing it changes the
+/// address in the pairing code, so it takes a button (or Return) and asks
+/// first. Clicking away never changes it.
+private struct TailscalePortRow: View {
+    @Environment(Companion.self) private var companion
+    @State private var text = ""
+    @State private var problem: String?
+
+    var body: some View {
+        SettingsRow(title: "Tailscale port",
+                    detail: "The HTTPS port for Tailscale Serve. Change it if something else on this Mac uses 443. You'll need to pair your devices again.") {
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 8) {
+                    if companion.isMovingPort { ProgressView().controlSize(.small) }
+                    TextField("", text: $text, prompt: Text(String(TailscaleServeConfig.defaultPort)))
+                        .accessibilityLabel("Tailscale port")
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 80)
+                        .onSubmit(commit)
+                    if trimmed != String(companion.servePort) {
+                        Button("Change", action: commit).disabled(trimmed.isEmpty)
+                    } else if companion.servePort != TailscaleServeConfig.defaultPort {
+                        Button("Reset") { change(to: TailscaleServeConfig.defaultPort) }
+                    }
+                }
+                .disabled(companion.isMovingPort)
+                if let problem {
+                    Text(problem)
+                        .foregroundStyle(Theme.Status.failed)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .onAppear { text = String(companion.servePort) }
+            .onChange(of: companion.servePort) { _, port in
+                text = String(port)
+                problem = nil
+            }
+        }
+    }
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespaces) }
+
+    private func commit() {
+        guard !trimmed.isEmpty else { return }
+        guard let port = Int(trimmed).flatMap(Companion.validPort) else {
+            problem = "Use a number from 1 to 65535."
+            return
+        }
+        change(to: port)
+    }
+
+    private func change(to port: UInt16) {
+        problem = nil
+        guard port != companion.servePort else {
+            text = String(port)
+            return
+        }
+        let alert = BenchAlert()
+        alert.messageText = "Move Tailscale to port \(port)?"
+        alert.informativeText = "You'll need to pair your devices again with the new code. Until you do, they can't connect over Tailscale, and their notifications won't say what happened."
+        alert.addButton(withTitle: "Change Port")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            text = String(companion.servePort)
+            return
+        }
+        Task {
+            if let failure = await companion.setServePort(port) {
+                problem = "Still on port \(companion.servePort). Port \(port) didn't work: \(failure)"
+            }
+        }
     }
 }
 
@@ -1647,6 +1729,9 @@ private struct CompanionSettings: View {
                         }
                     }
                     .textSelection(.enabled)
+                }
+                if Tailscale.isInstalled {
+                    TailscalePortRow()
                 }
                 SettingsRow("3. Workbench relay",
                             detail: "A fallback for when neither of those answers. Encrypted end to end, so the relay can't read it.",

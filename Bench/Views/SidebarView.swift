@@ -183,6 +183,7 @@ struct SidebarView: View {
             .animation(.snappy(duration: 0.2), value: activeIDs)
             .animation(.snappy(duration: 0.2), value: store.groups)
             .animation(.snappy(duration: 0.2), value: store.ungroupedCollapsed)
+            .animation(.snappy(duration: 0.2), value: store.foldedProjects)
             .animation(.easeOut(duration: 0.15), value: store.selectedProjectID)
             }
         }
@@ -665,6 +666,12 @@ extension TabActivity {
         if all.contains(.remoteWorking) { return .remoteWorking }
         return nil
     }
+
+    /// The same, then finished work you haven't looked at: what a project
+    /// shows for the worktrees folded away under it.
+    static func mostNotable(_ all: [TabActivity]) -> TabActivity? {
+        busiest(all) ?? [.attention, .done].first(where: all.contains)
+    }
 }
 
 /// A custom group's name, or Ungrouped, with a count, folding the rows
@@ -916,6 +923,11 @@ private struct ProjectRow: View {
                 ? .init(placeholder: automaticTitle(branch: monitor.snapshot?.branch), name: name)
                 : .init(placeholder: project.folderName, name: project.name)
         }
+        if !project.isWorktree, !store.worktrees(of: project.id).isEmpty {
+            let hidden = store.sidebarWorktrees(of: project.id).hidden
+            model.fold = .init(isFolded: store.foldedProjects.contains(project.id), hiddenCount: hidden.count,
+                               activity: .mostNotable(hidden.map { terminals.activity(for: $0) }))
+        }
         let lastFinish = terminals.lastFinish(for: project)
         if let active = terminals.activeSince(for: project) {
             model.timer = ActiveTimerModel(since: active.since, action: active.action, tabID: active.tabID)
@@ -981,7 +993,8 @@ private struct ProjectRow: View {
             rename: { name in finishRenaming(name) },
             newAgent: newAgent,
             openTicket: (project.linear?.url ?? (Self.issuePill(project.github) == nil ? nil : project.github?.url))
-                .map { url in { NSWorkspace.shared.open(url) } })
+                .map { url in { NSWorkspace.shared.open(url) } },
+            toggleFold: { store.setFolded(project.id, !store.foldedProjects.contains(project.id)) })
     }
 
     /// "#412" for an agent started from a GitHub issue. A pull request's
@@ -1176,6 +1189,7 @@ private struct ProjectRowMenu: View {
                 Button("Make Active") { store.setActive(project.id, true) }
             }
         }
+        if !store.worktrees(of: project.id).isEmpty { WorktreeFoldMenuItem(projectID: project.id) }
         phoneToggle
         Divider()
         Button("New Agent on a Branch…") { store.startNewAgent(from: project.id, inMainWindow: true) }
@@ -1494,8 +1508,9 @@ struct FinishedDetail: View {
     /// "5 files +212 −38", uncommitted.
     private var changeCounts: some View {
         let files = Set(changes.map(\.path)).count
-        let added = changes.reduce(0) { $0 + $1.additions }
-        let removed = changes.reduce(0) { $0 + $1.deletions }
+        // As in Summary, snapshots and the like count as files but not lines.
+        let lead = changes.headline
+        let added = lead.additions, removed = lead.deletions
         return HStack(spacing: 4) {
             Text(files == 1 ? "1 file" : "\(files) files")
                 .foregroundStyle(.secondary)
@@ -1506,7 +1521,8 @@ struct FinishedDetail: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 1.5)
         .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous))
-        .help("Uncommitted changes")
+        .help(lead == ChangeTotals(changes) ? "Uncommitted changes"
+              : "Uncommitted changes, not counting lines in \(GeneratedFiles.title(for: changes.filter(\.isGenerated)).lowercased())")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(files == 1 ? "1 file" : "\(files) files"), \(added) added, \(removed) removed, uncommitted")
         .onAppear {
@@ -1568,7 +1584,13 @@ enum LocalRowsPreview {
         let recipes = Project(path: root.appendingPathComponent("Recipes").path)
         var website = Project(path: root.appendingPathComponent("website").path)
         website.customName = "Website (Astro)"
-        let projects = [bench, worktree, recipes, website]
+        let folded = Project(path: root.appendingPathComponent("Nonogame").path)
+        let hidden = (1...3).map { number in
+            var project = Project(path: root.appendingPathComponent("Nonogame-worktrees/agent-\(number)").path)
+            project.parentID = folded.id
+            return project
+        }
+        let projects = [bench, worktree, recipes, website, folded] + hidden
         for project in projects {
             try? FileManager.default.createDirectory(at: project.url, withIntermediateDirectories: true)
         }
@@ -1576,6 +1598,9 @@ enum LocalRowsPreview {
         let stateFile = root.appendingPathComponent("state.json")
         try? JSONEncoder().encode(Fixture(projects: projects)).write(to: stateFile)
         let store = AppStore(fileURL: stateFile)
+        // Taken back at the end: it's saved in the real app's preferences.
+        store.setFolded(folded.id, true)
+        defer { store.setFolded(folded.id, false) }
         let terminals = TerminalManager(store: store)
         let pullRequests = PullRequests()
         let deployments = Deployments()
@@ -1586,6 +1611,11 @@ enum LocalRowsPreview {
         let companion = Companion(snapshots: CompanionSnapshots(
             store: store, terminals: terminals, pullRequests: pullRequests, deployments: deployments, monitors: monitors,
             files: FileListMonitors(), icons: icons, cleaner: cleaner, shortcuts: TabShortcuts(), ports: ports))
+        func busyFold(_ project: Project, _ activity: TabActivity) -> SidebarRowModel {
+            var model = SidebarRowModel(name: "A long project name here", isWorktree: false, icon: .local(project, nil), activity: .idle)
+            model.fold = .init(isFolded: true, hiddenCount: 12, activity: activity)
+            return model
+        }
         // Standard and Compact layouts, then the smaller rows of Recent and Inactive.
         for (name, layout, compact) in [("standard", SidebarLayout.standard, false), ("compact", .compact, false), ("small", .standard, true)] {
             // Its own settings, so the real app's layout is left alone.
@@ -1597,6 +1627,12 @@ enum LocalRowsPreview {
                     .padding(.leading, compact ? 14 : 18)
                 ProjectRow(project: recipes, isSelected: false, shortcut: 2, compact: compact)
                 ProjectRow(project: website, isSelected: false, compact: compact)
+                ProjectRow(project: folded, isSelected: false, compact: compact)
+                // Folded, with something going on out of sight.
+                ForEach([TabActivity.working, .waiting, .done], id: \.self) { activity in
+                    SidebarRowBody(model: busyFold(folded, activity), isSelected: false, compact: compact, actions: SidebarRowActions())
+                        .modifier(SidebarRowChrome(activity: .idle, isSelected: false, isHovering: false, isCard: !compact))
+                }
             }
             .padding(10).frame(width: 280)
             .environment(store).environment(terminals).environment(monitors).environment(icons).environment(ports)
@@ -1681,7 +1717,8 @@ enum StepsBarPreview {
                           status: i < 3 ? .completed : i == 3 ? .inProgress : .pending)
         }
         let changes = [FileChange(path: "a.swift", kind: .modified, additions: 180, deletions: 30, section: .unstaged),
-                       FileChange(path: "b.swift", kind: .modified, additions: 32, deletions: 8, section: .unstaged)]
+                       FileChange(path: "b.swift", kind: .modified, additions: 32, deletions: 8, section: .unstaged),
+                       FileChange(path: "b.test.ts.snap", kind: .modified, additions: 4020, deletions: 12, section: .unstaged)]
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let view = VStack(spacing: 4) {
                 HStack(alignment: .top, spacing: 10) {

@@ -17,10 +17,18 @@ struct InspectorModePicker: View {
     /// Files with uncommitted changes, shown beside Changes.
     var changeCount = 0
     @Environment(\.inspectorPickerFit) private var fit
+    @AppStorage(CodeChangesStyle.key) private var changesStyle = CodeChangesStyle.standard
 
     var body: some View {
         HStack(spacing: 0) {
-            if hasChanges { tab(.changes, "Changes", symbol: "plusminus", count: changeCount) }
+            if hasChanges {
+                // The summary says how much changed itself.
+                if changesStyle == .summary {
+                    tab(.changes, "Summary", symbol: "doc.text", count: 0)
+                } else {
+                    tab(.changes, "Changes", symbol: "plusminus", count: changeCount)
+                }
+            }
             tab(.files, "Files", symbol: "folder", count: 0)
             tab(.artifacts, "Artifacts", symbol: "doc.richtext", count: artifactCount)
         }
@@ -206,7 +214,7 @@ struct ArtifactsPanel: View {
 
 /// A server running in one of the project's tabs. Click it to preview it
 /// in a Workbench tab; pointing at it offers the browser and Stop too.
-private struct ServerRow: View {
+struct ServerRow: View {
     @Environment(AppStore.self) private var store
     let server: LocalServer
     let projectID: UUID
@@ -298,7 +306,7 @@ private struct ServerRow: View {
     }
 }
 
-private struct ArtifactRow: View {
+struct ArtifactRow: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.companionPalette) private var palette
     @Environment(AppStore.self) private var store

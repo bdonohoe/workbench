@@ -127,6 +127,18 @@ struct ClaudeHooksTests {
         #expect(try askFiles(stateFile).isEmpty)
     }
 
+    /// Esc, or denying a tool: Stop doesn't run, only Interrupt.
+    @Test func interruptingEndsTheTurn() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bench-hooks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let stateFile = folder.appendingPathComponent("tab")
+        try runAll("PreToolUse", tool: "AskUserQuestion", input: ask("toolu_A"), stateFile: stateFile)
+        try runAll("Interrupt", tool: "", input: #"{"hook_event_name":"Interrupt","source":"user","reason":"permission_denied","via":"terminal"}"#, stateFile: stateFile)
+        #expect(try String(contentsOf: stateFile, encoding: .utf8) == "done")
+        #expect(try askFiles(stateFile).isEmpty)
+    }
+
     @Test func aSubagentOutsideAQuestionIsRecordedAsBefore() throws {
         // A subagent's permission prompt: approving it means work goes on.
         let bash = #"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#

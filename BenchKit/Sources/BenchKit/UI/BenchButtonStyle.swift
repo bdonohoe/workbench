@@ -85,9 +85,11 @@ public struct BenchButtonStyle: ButtonStyle {
     let fullWidth: Bool
     /// Where the label sits in a button wider than it.
     let alignment: Alignment
+    /// The space on each side of the label, when it isn't the size's own.
+    let padding: CGFloat?
 
     public init(_ role: Role, _ size: Size? = nil, fill: Color? = nil, ink: Color? = nil, scale: CGFloat = 1,
-                fullWidth: Bool = false, alignment: Alignment = .center) {
+                fullWidth: Bool = false, alignment: Alignment = .center, padding: CGFloat? = nil) {
         self.role = role
         self.size = size
         self.fill = fill
@@ -95,6 +97,7 @@ public struct BenchButtonStyle: ButtonStyle {
         self.scale = scale
         self.fullWidth = fullWidth
         self.alignment = alignment
+        self.padding = padding
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -148,7 +151,7 @@ public struct BenchButtonStyle: ButtonStyle {
                               weight: isFilled ? .semibold : .medium))
                 .foregroundStyle(ink)
                 .lineLimit(1)
-                .padding(.horizontal, size.padding)
+                .padding(.horizontal, style.padding ?? size.padding)
                 .frame(maxWidth: style.fullWidth ? .infinity : nil, minHeight: (size.height * style.scale).rounded(),
                        alignment: style.alignment)
                 .background { plate(shape, size: size) }

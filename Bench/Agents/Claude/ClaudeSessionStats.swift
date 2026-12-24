@@ -64,6 +64,11 @@ nonisolated enum ClaudeSessionStats {
             if let model = message["model"] as? String, entry["isSidechain"] as? Bool != true {
                 state.usage.model = model
                 state.usage.switchedTo = nil
+                // Newer versions of Claude Code note the effort each reply ran at.
+                if let level = entry["effort"] as? String {
+                    state.effort = level
+                    state.effortAt = (entry["timestamp"] as? String).flatMap { try? iso.parse($0) } ?? Date()
+                }
             }
         }
     }

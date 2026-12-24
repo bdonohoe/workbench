@@ -57,6 +57,9 @@ struct CodexProvider: AgentProvider {
             environment["BENCH_CODEX_NOTE"] = "developer_instructions=" + tomlQuote(note)
             arguments += #" -c "$BENCH_CODEX_NOTE""#
         }
+        if let model = launch.model { arguments += " -m \(shellQuote(model))" }
+        // Codex has no flag for effort: it's a setting, for this launch.
+        if let effort = launch.effort { arguments += " -c " + shellQuote("model_reasoning_effort=\"\(effort.rawValue)\"") }
         switch launch.start {
         case .fresh: break
         case .prompt(let variable): arguments += #" "$\#(variable)""#

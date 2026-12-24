@@ -53,6 +53,9 @@ struct ClaudeProvider: AgentProvider {
             NSLog("Bench: couldn't set up Claude session tracking: \(error)")
         }
         arguments += #" --append-system-prompt "$\#(launch.noteVariable)""#
+        // After your own command's flags, so the model asked for wins.
+        if let model = launch.model { arguments += " --model \(shellQuote(model))" }
+        if let effort = launch.effort { arguments += " --effort \(effort.rawValue)" }
         switch launch.start {
         case .fresh: break
         case .prompt(let variable): arguments += #" "$\#(variable)""#
@@ -186,6 +189,11 @@ struct ClaudeProvider: AgentProvider {
                 "hooks": [Hook.writeState(.waiting), Hook.saveEvent("question")],
             ]],
             "Stop": [["hooks": [Hook.writeState(.done), Hook.saveEvent("stop"), forgetAsks]]],
+            // You stopped it, or denied a tool, so it's your turn again.
+            // Stop doesn't run then. Claude Code before 2.1.335 has no such
+            // event; for those, the transcript's note of it is watched for
+            // (see TerminalManager.checkForInterrupts).
+            "Interrupt": [["hooks": [Hook.writeState(.done), forgetAsks]]],
             // Wakes Bench up to see that a subagent finished.
             "SubagentStop": [["hooks": [Hook.saveEvent("agent")]]],
             // A model switch picked in the chat view (Mac or phone) goes

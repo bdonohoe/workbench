@@ -114,6 +114,8 @@ struct AntigravityProvider: AgentProvider {
             }
             arguments += " --settings \(shellQuote(Self.settingsFile.path))"
         }
+        if let model = launch.model { arguments += " --model \(shellQuote(model))" }
+        if let effort = launch.effort { arguments += " --effort \(effort.rawValue)" }
         switch launch.start {
         case .fresh: return arguments
         case .prompt(let variable): return arguments + #" -i "$\#(variable)""#

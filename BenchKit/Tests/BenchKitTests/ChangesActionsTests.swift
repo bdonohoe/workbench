@@ -82,6 +82,28 @@ private let pullRequest = CompanionPullRequest(number: 43, title: "Fix the expor
     #expect(run.phase == .succeeded(.pushed(upstream: "origin/feat/x")))
 }
 
+@Test func pullShowsWhenTheRemoteIsAheadAndSaysHowManyCameIn() {
+    var behind = ChangesSnapshot(branch: "main", baseRef: "origin/main", upstream: "origin/main", unpushed: 0, unpulled: 4, branches: ["main"])
+    #expect(ChangesAction.available(in: behind, pullRequest: nil) == [.pull])
+    #expect(BranchProgress(snapshot: behind).isToPull)
+    // Your own work comes first.
+    var both = dirty()
+    both.unpulled = 1
+    #expect(ChangesAction.available(in: both, pullRequest: nil) == [.commit, .pullRequest, .pull])
+
+    var run = ChangesActionRun(action: .pull, sessionID: sessionID, project: project(.done), changes: behind, now: start)
+    run.update(project: project(.working), changes: behind, now: start.addingTimeInterval(2))
+    #expect(run.phase == .running)
+    var stopped = run
+    stopped.update(project: project(.done, summary: "There's a conflict."), changes: behind, now: start.addingTimeInterval(4))
+    stopped.update(project: project(.done, summary: "There's a conflict."), changes: behind, now: start.addingTimeInterval(15))
+    #expect(stopped.phase == .failed("Claude stopped without pulling. It said: There's a conflict."))
+    behind.unpulled = 0
+    run.update(project: project(.working), changes: behind, now: start.addingTimeInterval(4))
+    #expect(run.phase == .succeeded(.pulled(commits: 4)))
+    #expect(ChangesAction.available(in: behind, pullRequest: nil).isEmpty)
+}
+
 @Test func anOlderMacCantSayWhetherThePushWentThrough() {
     let old = ChangesSnapshot(branch: "feat/x", baseRef: "origin/main", commits: committed().commits)
     var run = ChangesActionRun(action: .push, sessionID: sessionID, project: project(.done), changes: old, now: start)

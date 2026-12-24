@@ -358,6 +358,12 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: Binding(
+            get: { store.asksCodeChangesStyle && !store.showsWelcome },
+            set: { if !$0 { store.answerCodeChangesStyle(.detailed) } }
+        )) {
+            CodeChangesChoiceSheet { store.answerCodeChangesStyle($0) }
+        }
+        .sheet(isPresented: Binding(
             get: { offlineQueue.showsFailedPrompts },
             set: { offlineQueue.showsFailedPrompts = $0 }
         )) {
