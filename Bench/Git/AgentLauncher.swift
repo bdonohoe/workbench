@@ -31,6 +31,8 @@ enum AgentLauncher {
             throw error
         }
         if savesSetup { store.setWorktreeSetup(files: files, command: command, for: parent.id) }
+        // Its tabs take the host's environment, so know it before they open.
+        _ = await CodeHosts.host(for: folder)
         let id = store.addWorktree(parent: parent, path: folder.path, branch: branch, base: base, prompt: prompt, setupCommand: command, select: select, agent: agent,
                                    model: model, effort: effort)
         if let worktree = store.project(id) {

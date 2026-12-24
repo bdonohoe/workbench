@@ -79,7 +79,7 @@ nonisolated enum Worktrees {
             } catch {
                 throw Failure(message: String(describing: error))
             }
-            if case .failure(let problem) = await GitHubCLI.ask(["pr", "checkout", "\(pullRequest)", "--branch", branch], in: folder) {
+            if case .failure(let problem) = await CodeHosts.ask(repo, { $0.checkOut(pullRequest: pullRequest, as: branch, in: folder) }) {
                 // Nothing of a half-made worktree is left behind.
                 _ = try? await git.run(["worktree", "remove", "--force", folder.path])
                 removeIfEmpty(folder.deletingLastPathComponent())

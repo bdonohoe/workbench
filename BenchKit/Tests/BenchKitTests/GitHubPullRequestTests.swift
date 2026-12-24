@@ -86,19 +86,19 @@ private let listJSON = Data(#"""
 
 @Test func writesAPromptForEachJob() {
     let pr = GitHubPullRequest.parseList(listJSON)[0]
-    let review = pr.prompt(for: .review)
+    let review = pr.prompt(for: .review, host: .github)
     #expect(review.hasPrefix("Review pull request #231: Remember the window size per project\nhttps://github.com/o/r/pull/231\n"))
     #expect(review.contains("gh pr diff 231"))
     #expect(review.contains("don't post anything to GitHub unless I ask"))
-    #expect(pr.prompt(for: .comments).hasPrefix("Address the review comments on pull request #231"))
-    let checks = pr.prompt(for: .checks)
+    #expect(pr.prompt(for: .comments, host: .github).hasPrefix("Address the review comments on pull request #231"))
+    let checks = pr.prompt(for: .checks, host: .github)
     #expect(checks.hasPrefix("Fix the failing checks on pull request #231"))
     #expect(checks.contains("See what failed (test) with `gh pr checks 231`"))
 }
 
 @Test func aJobOfYourOwnGoesUnderTheHeading() {
     let pr = GitHubPullRequest.parseList(listJSON)[0]
-    let prompt = pr.prompt(saying: "  Rebase this on main and fix the conflicts.\n")
+    let prompt = pr.prompt(saying: "  Rebase this on main and fix the conflicts.\n", host: .github)
     #expect(prompt.hasPrefix("Work on pull request #231: Remember the window size per project\nhttps://github.com/o/r/pull/231\n"))
     #expect(prompt.hasSuffix("before you start.\n\nRebase this on main and fix the conflicts."))
 }

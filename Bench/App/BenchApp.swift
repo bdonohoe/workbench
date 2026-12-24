@@ -219,8 +219,8 @@ struct BenchApp: App {
             _ = terminals?.sendToClaude(prompt, in: project, send: true)
         }
         let deployments = Deployments()
-        pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow in
-            deployments?.watch(projectID: projectID, name: name, pr: pr)
+        pullRequests.onMerged = { [weak deployments] projectID, name, pr, justNow, host in
+            deployments?.watch(projectID: projectID, name: name, pr: pr, host: host)
             // A merge you were waiting on gets a word, like checks and deploys do.
             if justNow {
                 Toasts.shared.show("\(name) #\(pr.number) merged",
@@ -733,7 +733,7 @@ struct BenchCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .option])
             Button("Linear Tickets") { actions.openLinear() }
                 .disabled(!actions.canOpenLinear)
-            Button("GitHub Issues and Pull Requests") { actions.openGitHub() }
+            Button("Issues and Pull Requests") { actions.openGitHub() }
                 .disabled(!actions.canOpenGitHub)
             Divider()
             // One item whose name follows the window in front.

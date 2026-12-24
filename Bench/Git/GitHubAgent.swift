@@ -12,7 +12,8 @@ enum GitHubAgent {
                       agent: AgentID? = nil) async throws -> UUID {
         let branch = await Worktrees.unusedBranch(issue.branch, repo: parent.url)
         let id = try await AgentLauncher.start(
-            parent: parent, branch: branch, base: await AgentLauncher.preferredBase(repo: parent.url), prompt: issue.prompt,
+            parent: parent, branch: branch, base: await AgentLauncher.preferredBase(repo: parent.url),
+            prompt: issue.prompt(await CodeHosts.host(for: parent.url).commands),
             files: parent.setupFiles ?? Worktrees.suggestedSetupFiles(repo: parent.url), command: parent.setupCommand,
             select: select, savesSetup: false, store: store, terminals: terminals, agent: agent)
         store.setGitHub(GitHubLink(kind: .issue, number: issue.number, url: issue.url, title: issue.title), for: id)
@@ -29,7 +30,8 @@ enum GitHubAgent {
     static func start(_ pull: GitHubPullRequest, job: GitHubPullRequest.Job, saying task: String? = nil, parent: Project,
                       select: Bool, store: AppStore, terminals: TerminalManager, agent: AgentID? = nil) async throws -> UUID {
         let task = task?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let prompt = task.map(pull.prompt(saying:)) ?? pull.prompt(for: job)
+        let host = await CodeHosts.host(for: parent.url).commands
+        let prompt = task.map { pull.prompt(saying: $0, host: host) } ?? pull.prompt(for: job, host: host)
         let id: UUID
         if let existing = await project(on: pull, parent: parent, store: store) {
             guard let tab = store.addTab(.agent, to: existing, prompt: prompt, agent: agent) else {

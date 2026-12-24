@@ -188,7 +188,7 @@ final class PullRequestReviews {
                                             stopper: AgentRunner.Stopper) async -> Result<Saved, PullRequestBriefs.Failure> {
         typealias Failure = PullRequestBriefs.Failure
         guard let head = pr.headCommit else {
-            return .failure(Failure(message: "GitHub hasn't said which commit this pull request ends on yet. Try again in a moment."))
+            return .failure(Failure(message: "\(CodeHosts.name(for: root)) hasn't said which commit this pull request ends on yet. Try again in a moment."))
         }
         guard let source = await PullRequestBriefs.source(root: root, head: head, baseRef: baseRef) else {
             return .failure(Failure(message: "This pull request has commits that aren't on this Mac yet. Pull the branch, then try again."))

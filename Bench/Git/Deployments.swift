@@ -40,6 +40,8 @@ final class Deployments {
     @ObservationIgnored var onFinished: ((UUID, String, DeployInfo) -> Void)?
 
     private struct Watch {
+        /// The host the pull request is on, which is asked about its deploys.
+        var host: any CodeHost
         var repo: String
         var sha: String
         var projectID: UUID
@@ -74,9 +76,9 @@ final class Deployments {
     }
 
     /// Starts following the deploy of a merged PR's commit.
-    func watch(projectID: UUID, name: String, pr: PullRequestInfo) {
+    func watch(projectID: UUID, name: String, pr: PullRequestInfo, host: any CodeHost) {
         guard let sha = pr.mergeCommit, let repo = Self.repo(from: pr.url), watches[sha] == nil else { return }
-        watches[sha] = Watch(repo: repo, sha: sha, projectID: projectID, name: name, prNumber: pr.number, prTitle: pr.title)
+        watches[sha] = Watch(host: host, repo: repo, sha: sha, projectID: projectID, name: name, prNumber: pr.number, prTitle: pr.title)
         fetch(sha)
     }
 
@@ -107,11 +109,11 @@ final class Deployments {
     }
 
     private func fetch(_ sha: String) {
-        guard let watch = watches[sha], !inFlight.contains(sha), let gh = PullRequests.ghPath else { return }
+        guard let watch = watches[sha], !inFlight.contains(sha), watch.host.isInstalled else { return }
         inFlight.insert(sha)
         watches[sha]?.lastFetch = .now
         Task.detached(priority: .utility) {
-            let result = Self.load(gh: gh, repo: watch.repo, sha: sha)
+            let result = watch.host.deployments(of: sha, repo: watch.repo)
             await MainActor.run { [weak self] in
                 self?.inFlight.remove(sha)
                 self?.apply(result, to: watch)
@@ -285,14 +287,16 @@ final class Deployments {
         return .live
     }
 
-    nonisolated static func load(gh: String, repo: String, sha: String) -> LoadResult {
-        guard let deployments = api(gh: gh, "repos/\(repo)/deployments?sha=\(sha)&per_page=30") as? [[String: Any]] else {
+    /// Reads a commit's deploys with `api`, which answers a GitHub REST
+    /// path like "repos/owner/name/deployments" with its JSON, or nil.
+    nonisolated static func load(repo: String, sha: String, api: (String) -> Any?) -> LoadResult {
+        guard let deployments = api("repos/\(repo)/deployments?sha=\(sha)&per_page=30") as? [[String: Any]] else {
             return .failed
         }
         if deployments.isEmpty {
             // Hosts take a few seconds to pick up a push. Keep waiting only
             // if this repo has ever had a deploy.
-            guard let any = api(gh: gh, "repos/\(repo)/deployments?per_page=1") as? [[String: Any]] else { return .failed }
+            guard let any = api("repos/\(repo)/deployments?per_page=1") as? [[String: Any]] else { return .failed }
             return any.isEmpty ? .repoNeverDeploys : .notStarted
         }
         // Newest first. A redeploy of the same commit replaces the older
@@ -303,12 +307,12 @@ final class Deployments {
             guard let id = deployment["id"] as? Int else { continue }
             let name = deployment["environment"] as? String ?? "deploy"
             guard seen.insert(name).inserted else { continue }
-            guard let statuses = api(gh: gh, "repos/\(repo)/deployments/\(id)/statuses?per_page=100") as? [[String: Any]] else {
+            guard let statuses = api("repos/\(repo)/deployments/\(id)/statuses?per_page=100") as? [[String: Any]] else {
                 return .failed
             }
             var environment = environment(name: name, status: statuses.first)
             if ["failure", "error"].contains(environment.state) {
-                guard let history = history(gh: gh, repo: repo, environment: name, through: id) else { return .failed }
+                guard let history = history(repo: repo, environment: name, through: id, api: api) else { return .failed }
                 let attempt = statuses.first { ["pending", "queued", "in_progress"].contains($0["state"] as? String) }
                 let attemptStarted = (attempt?["created_at"] ?? deployment["created_at"]).flatMap(date)
                 environment.resolution = resolveFailure(id: id, attemptStarted: attemptStarted, history: history)
@@ -327,9 +331,9 @@ final class Deployments {
     /// The environment's recent deployments, newest first, each with its
     /// latest status. Reads only as far as it needs to: every deployment
     /// newer than `id`, and older ones until one that went live.
-    private nonisolated static func history(gh: String, repo: String, environment: String, through id: Int) -> [HistoryEntry]? {
+    private nonisolated static func history(repo: String, environment: String, through id: Int, api: (String) -> Any?) -> [HistoryEntry]? {
         let name = environment.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? environment
-        guard let deployments = api(gh: gh, "repos/\(repo)/deployments?environment=\(name)&per_page=10") as? [[String: Any]] else {
+        guard let deployments = api("repos/\(repo)/deployments?environment=\(name)&per_page=10") as? [[String: Any]] else {
             return nil
         }
         var entries: [HistoryEntry] = []
@@ -339,7 +343,7 @@ final class Deployments {
                 entries.append(HistoryEntry(id: other, state: "failure", at: nil))
                 continue
             }
-            guard let statuses = api(gh: gh, "repos/\(repo)/deployments/\(other)/statuses?per_page=1") as? [[String: Any]] else {
+            guard let statuses = api("repos/\(repo)/deployments/\(other)/statuses?per_page=1") as? [[String: Any]] else {
                 return nil
             }
             let latest = statuses.first
@@ -362,20 +366,5 @@ final class Deployments {
         }
         return Environment(name: name, state: status?["state"] as? String,
                            environmentURL: url("environment_url"), logURL: url("log_url") ?? url("target_url"))
-    }
-
-    private nonisolated static func api(gh: String, _ path: String) -> Any? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: gh)
-        process.arguments = ["api", path]
-        process.environment = Tools.environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
     }
 }

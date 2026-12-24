@@ -251,11 +251,12 @@ final class BenchCommandRunner {
             guard let number = GitHubIssue.number(from: named) else {
                 throw call.usage("“\(named)” isn't an issue number. Give one like --issue 412.")
             }
-            guard PullRequests.ghPath != nil else {
-                throw Self.fail("Starting from an issue needs the GitHub CLI. Install it with `brew install gh`, then `gh auth login`.")
+            let host = await CodeHosts.host(for: parent.url)
+            guard host.isInstalled else {
+                throw Self.fail("Starting from an issue needs \(host.toolName). \(host.setUpHint)")
             }
             guard let found = await GitHubIssues.issue(number, repo: parent.url) else {
-                throw Self.fail("GitHub has no issue #\(number) for \(parent.name), or `gh` couldn't reach it. Try `gh issue view \(number)` there.")
+                throw Self.fail("\(host.name) has no issue #\(number) for \(parent.name), or \(host.toolName) couldn't reach it. Try `\(host.commands.command("issue view \(number)"))` there.")
             }
             issue = found
         }
@@ -280,7 +281,8 @@ final class BenchCommandRunner {
             prompt = LinearTask.prompt(for: ticket.issue, adding: call.arguments.text(from: 0) ?? call.request.input ?? "")
         } else if let issue {
             let more = (call.arguments.text(from: 0) ?? call.request.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            prompt = more.isEmpty ? issue.prompt : issue.prompt + "\n\n" + more
+            let written = issue.prompt(await CodeHosts.host(for: parent.url).commands)
+            prompt = more.isEmpty ? written : written + "\n\n" + more
         } else {
             prompt = try text(call, missing: "Say what the agent should work on.")
         }
@@ -337,13 +339,15 @@ final class BenchCommandRunner {
             throw call.usage("--pr works on the pull request's own branch, so leave out --branch and --base.")
         }
         let pull: GitHubPullRequest
+        let host = await CodeHosts.host(for: parent.url)
         switch await GitHubLists.pull(number, repo: parent.url) {
         case .success(let found): pull = found
         case .failure(.noCLI):
-            throw Self.fail("Starting from a pull request needs the GitHub CLI. Install it with `brew install gh`, then `gh auth login`.")
+            throw Self.fail("Starting from a pull request needs \(host.toolName). \(host.setUpHint)")
         case .failure(let problem):
-            let said = problem.message.hasSuffix(".") ? problem.message : problem.message + "."
-            throw Self.fail("Couldn't read pull request #\(number) for \(parent.name). \(said) Try `gh pr view \(number)` there.")
+            let message = problem.message(on: host.name)
+            let said = message.hasSuffix(".") ? message : message + "."
+            throw Self.fail("Couldn't read pull request #\(number) for \(parent.name). \(said) Try `\(host.commands.command("pr view \(number)"))` there.")
         }
         var agent: (any AgentProvider)?
         if let named = call.arguments.values["with"] {

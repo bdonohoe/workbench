@@ -323,6 +323,7 @@ struct SettingsPage: View {
         case .accounts: ClaudeAccountsSettings()
         case .integrations:
             GitHubSettings()
+            ForgejoSettings()
             LinearSettings()
         case .shortcuts: ShortcutsSettings()
         case .dictation: DictationSettings()

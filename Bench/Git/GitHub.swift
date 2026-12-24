@@ -60,10 +60,13 @@ nonisolated enum GitHubCLI {
 
 extension GitHubProblem {
     /// A line for a page that couldn't load.
-    var message: String {
+    var message: String { message(on: "GitHub") }
+
+    /// The same, for a repo on another host: "Forgejo".
+    func message(on host: String) -> String {
         switch self {
-        case .noCLI: "The GitHub CLI isn't installed."
-        case .signedOut: "The GitHub CLI isn't signed in."
+        case .noCLI: host == "GitHub" ? "The GitHub CLI isn't installed." : "The \(host) CLI isn't installed."
+        case .signedOut: host == "GitHub" ? "The GitHub CLI isn't signed in." : "The \(host) CLI isn't signed in."
         case .notOnGitHub: "This project has no remote on GitHub."
         case .other(let said): said
         }
@@ -134,7 +137,8 @@ final class GitHubAccount {
 }
 
 /// Which GitHub repo each project's folder belongs to, read from its git
-/// remotes. A clone of a fork has two, and `gh` is told which to use.
+/// remotes. A clone of a fork has two, and `gh` is told which to use. A
+/// repo on another host (`CodeHosts`) is the one that host found.
 @MainActor @Observable
 final class GitHubRepos {
     static let shared = GitHubRepos()
@@ -144,6 +148,16 @@ final class GitHubRepos {
         var repo: GitHubRepoName
         /// Every GitHub repo among the folder's remotes, to choose from.
         var choices: [GitHubRepoName] = []
+        /// The server, for a repo that isn't on GitHub.
+        var server: String?
+        /// Its host's name: "GitHub".
+        var hostName = "GitHub"
+
+        /// The repo's own page on its host.
+        var url: URL {
+            guard let server else { return repo.url }
+            return URL(string: "https://\(server)/\(repo.slug)") ?? repo.url
+        }
     }
 
     private(set) var info: [URL: Info] = [:]
@@ -152,13 +166,18 @@ final class GitHubRepos {
 
     func info(for root: URL) -> Info? { info[root.standardizedFileURL] }
 
-    /// True once a folder is known to have a GitHub remote.
-    func isOnGitHub(_ root: URL) -> Bool { info(for: root) != nil }
+    /// True once a folder is known to have a remote on a host Workbench
+    /// reads: GitHub, or one like Forgejo.
+    func isHosted(_ root: URL) -> Bool { info(for: root) != nil }
 
     /// Reads the folder's remotes, once. `again` reads them afresh.
     func look(at root: URL, again: Bool = false) async {
         let key = root.standardizedFileURL
         guard again || looked.insert(key).inserted else { return }
+        if let forgejo = await CodeHosts.host(for: root) as? ForgejoHost, let repo = GitHubRepoName(slug: forgejo.repo) {
+            info[key] = Info(repo: repo, choices: [repo], server: forgejo.server, hostName: forgejo.name)
+            return
+        }
         let listing = await GitClient(root: root).optionalString(["remote", "-v"]) ?? ""
         var choices: [GitHubRepoName] = []
         for found in GitHubRepoName.remotes(in: listing) where !choices.contains(found.repo) { choices.append(found.repo) }
@@ -226,18 +245,19 @@ final class GitHubLists {
         let key = repo.standardizedFileURL
         guard lists[key]?.isLoading != true else { return }
         lists[key, default: Lists()].isLoading = true
-        async let issues = GitHubCLI.ask(["issue", "list", "--state", "open", "--limit", "\(Self.limit)", "--json", GitHubIssue.jsonFields], in: repo)
-        async let pulls = GitHubCLI.ask(["pr", "list", "--state", "open", "--limit", "\(Self.limit)", "--json", GitHubPullRequest.jsonFields], in: repo)
+        let limit = Self.limit
+        async let issues = CodeHosts.ask(repo) { $0.openIssues(limit: limit, in: repo) }
+        async let pulls = CodeHosts.ask(repo) { $0.openPullRequests(limit: limit, in: repo) }
         let (issueAnswer, pullAnswer) = await (issues, pulls)
         var current = lists[key] ?? Lists()
         current.isLoading = false
         current.problem = nil
         switch issueAnswer {
-        case .success(let data): current.issues = GitHubIssue.parseList(data)
+        case .success(let found): current.issues = found
         case .failure(let problem): current.problem = problem
         }
         switch pullAnswer {
-        case .success(let data): current.pulls = GitHubPullRequest.parseList(data)
+        case .success(let found): current.pulls = found
         case .failure(let problem): current.problem = problem
         }
         if current.problem == nil { current.loaded = Date() }
@@ -252,13 +272,7 @@ final class GitHubLists {
 
     /// One pull request by number, open or not, for `bench agent --pr`.
     nonisolated static func pull(_ number: Int, repo: URL) async -> Result<GitHubPullRequest, GitHubProblem> {
-        switch await GitHubCLI.ask(["pr", "view", "\(number)", "--json", GitHubPullRequest.jsonFields], in: repo) {
-        case .success(let data):
-            guard let pull = GitHubPullRequest.parseOne(data) else { return .failure(.other("GitHub has no pull request #\(number) here.")) }
-            return .success(pull)
-        case .failure(let problem):
-            return .failure(problem)
-        }
+        await CodeHosts.ask(repo) { $0.pullRequest(number, in: repo) }
     }
 
     #if DEBUG

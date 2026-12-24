@@ -38,6 +38,7 @@ struct ChangesPanel: View {
                         },
                         actions: actions.all,
                         pullRequest: pullRequests.info[project.id],
+                        host: CodeHosts.commands(for: project.url),
                         isWaitingToMerge: pullRequests.mergeWhenReady[project.id] != nil,
                         otherProjects: otherProjects(elsewhere),
                         lastTurn: lastTurn,
@@ -198,6 +199,8 @@ struct ChangesList<FileMenu: View>: View {
     /// The pull request for this branch. It gets its own row under Remote,
     /// a link to it on GitHub, and takes Open PR's place.
     var pullRequest: PullRequestInfo?
+    /// The repo's host, for Fix Checks and the pull request's link.
+    var host: HostCommands = .github
     /// Merge is waiting for this pull request's checks to pass.
     var isWaitingToMerge = false
     /// Other projects this project's Claude edited, with changes still
@@ -584,8 +587,8 @@ struct ChangesList<FileMenu: View>: View {
         .buttonStyle(.link)
         .fixedSize()
         .pointerStyle(.link)
-        .help("#\(pr.number) \(pr.title). Click to open it on GitHub.")
-        .accessibilityLabel("Open pull request \(pr.number) on GitHub")
+        .help("#\(pr.number) \(pr.title). Click to open it on \(host.name).")
+        .accessibilityLabel("Open pull request \(pr.number) on \(host.name)")
     }
 
     /// The pull request's number, a link to it, and where its checks stand.
@@ -596,7 +599,7 @@ struct ChangesList<FileMenu: View>: View {
             pullRequestStatus(pr)
             Spacer(minLength: 0)
         }
-        .help("#\(pr.number) \(pr.title). Click the number to open it on GitHub.")
+        .help("#\(pr.number) \(pr.title). Click the number to open it on \(host.name).")
     }
 
     /// "20h ago ↻": when the remote was last fetched, and a button to
@@ -788,7 +791,7 @@ struct ChangesList<FileMenu: View>: View {
                 mergeWhenReady?(prompt)
             }
         case .failing:
-            let fix = ClaudeAction.fixChecksPrompt(pullRequest: pr.number, failing: pr.failingNames)
+            let fix = ClaudeAction.fixChecksPrompt(pullRequest: pr.number, failing: pr.failingNames, host: host)
             return ActionItem(id: id, title: "Fix Checks", symbol: "wrench.and.screwdriver",
                               help: "\(checks ?? "Checks failing"). Asks the agent: \(fix)") { actionProblem = run(fix) }
         case .passing, .none:
