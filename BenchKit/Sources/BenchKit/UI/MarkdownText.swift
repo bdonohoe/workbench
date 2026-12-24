@@ -728,7 +728,7 @@ struct InlineStyle {
 
     init(_ parsed: AttributedString, codeFont: Font?, codeColor: Color) {
         text = parsed
-        icons = LinkSite.icons(in: parsed).map { parsed.utf16.distance(from: parsed.startIndex, to: $0.at) }
+        icons = LinkSite.icons(in: parsed).map { parsed.utf16Offset(of: $0.at) }
         for run in parsed.runs {
             let range = parsed.utf16Offsets(of: run.range)
             if run.link != nil {

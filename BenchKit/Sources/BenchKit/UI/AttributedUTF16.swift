@@ -5,6 +5,11 @@ import Foundation
 // 26; before, they're counted through the text.
 
 extension AttributedString {
+    /// Where `index` is, in UTF-16 offsets from the start.
+    func utf16Offset(of index: Index) -> Int {
+        utf16Offsets(of: startIndex..<index).upperBound
+    }
+
     /// Where `range` is, in UTF-16 offsets from the start.
     func utf16Offsets(of range: Range<Index>) -> Range<Int> {
         if #available(macOS 26, iOS 26, *) {
