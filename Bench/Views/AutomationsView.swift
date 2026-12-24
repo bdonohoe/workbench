@@ -37,6 +37,11 @@ struct AutomationsSource {
     var agents: [AgentChoice] = []
     /// What "the one new tabs use" is called there.
     var standardAgent = "Claude"
+    /// Which agent that is, when it's known.
+    var standardAgentID: AgentID?
+    /// What each agent there offers: the models and effort levels an
+    /// automation can be given.
+    var catalogs: [AgentID: AgentCatalog] = [:]
     /// The project a new automation starts in.
     var home: UUID?
     /// Something that Mac said went wrong.
@@ -58,6 +63,16 @@ struct AutomationsSource {
 
     func runs(of id: UUID) -> [AutomationRun] { runs.filter { $0.automationID == id } }
 
+    /// What an automation's agent offers, or nil when that Mac hasn't said.
+    func catalog(for agent: AgentID?) -> AgentCatalog? {
+        (agent ?? standardAgentID).flatMap { catalogs[$0] }
+    }
+
+    /// "Opus, High" for an automation given a model or an effort.
+    func modelSummary(of automation: Automation) -> String? {
+        automation.modelSummary(models: catalog(for: automation.agent)?.models ?? [])
+    }
+
     /// This Mac's.
     static func local(store: AppStore, automations: Automations, icons: ProjectIcons) -> AutomationsSource {
         var source = AutomationsSource()
@@ -66,6 +81,8 @@ struct AutomationsSource {
         source.projects = store.projects.filter { !$0.isWorktree }.map { Choice(id: $0.id, name: $0.name) }
         source.agents = Agents.offered.count > 1 ? Agents.offered.map { AgentChoice(id: $0.id, name: $0.name) } : []
         source.standardAgent = Agents.standard.name
+        source.standardAgentID = Agents.standard.id
+        source.catalogs = Dictionary(Agents.offered.map { ($0.id, $0.catalog) }, uniquingKeysWith: { first, _ in first })
         source.home = store.selectedProjectID.map { store.rootID(of: $0) } ?? source.projects.first?.id
         source.projectName = { store.project($0)?.name }
         source.icon = { id, size in
@@ -92,6 +109,14 @@ struct AutomationsSource {
         source.all = list?.automations ?? []
         source.runs = list?.runs ?? []
         source.projects = (snapshot?.topLevel ?? []).map { Choice(id: $0.id, name: $0.name) }
+        // That Mac's agents, its default first.
+        let agents = snapshot?.agents ?? []
+        source.agents = agents.count > 1 ? agents.map { AgentChoice(id: $0.id, name: $0.name) } : []
+        if let standard = agents.first {
+            source.standardAgent = standard.name
+            source.standardAgentID = standard.id
+        }
+        source.catalogs = Dictionary(agents.compactMap { agent in agent.catalog.map { (agent.id, $0) } }, uniquingKeysWith: { first, _ in first })
         source.home = store.selectedRemote.flatMap { selected in
             snapshot?.projects.first { $0.id == selected.projectID }.map { $0.parentID ?? $0.id }
         } ?? source.projects.first?.id
@@ -239,7 +264,8 @@ struct AutomationsView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     (Text(automation.name).font(.ui(size: 13, weight: .semibold))
-                        + Text("  \(projectName ?? "Project removed") · \(automation.schedule.summary())")
+                        + Text("  " + ([projectName ?? "Project removed", automation.schedule.summary()]
+                                       + [automations.modelSummary(of: automation)].compactMap { $0 }).joined(separator: " · "))
                         .font(.ui(size: 12)).foregroundStyle(.secondary))
                         .lineLimit(2)
                     AutomationStatusLine(automation: automation, run: runs.first)
@@ -380,6 +406,9 @@ struct AutomationDraft: Identifiable {
     var prompt = ""
     var projectID: UUID
     var agent: AgentID?
+    /// The model and effort it runs on, or nil for the agent's own.
+    var model: String?
+    var effort: EffortLevel?
     var often = Often.weekday
     /// 1 is Sunday.
     var weekday = 2
@@ -402,6 +431,8 @@ struct AutomationDraft: Identifiable {
         prompt = automation.prompt
         projectID = automation.projectID
         agent = automation.agent
+        model = automation.model
+        effort = automation.effort
         place = automation.place
         lastDay = automation.lastDay
         catchesUp = automation.catchesUp
@@ -445,6 +476,8 @@ struct AutomationDraft: Identifiable {
         automation.prompt = prompt
         automation.projectID = projectID
         automation.agent = agent
+        automation.model = model
+        automation.effort = effort
         automation.schedule = schedule
         automation.lastDay = lastDay
         automation.place = place
@@ -462,6 +495,13 @@ struct AutomationDraft: Identifiable {
         case .week: AutomationSchedule(every: .week(weekday: weekday), hour: hour, minute: minute)
         case .month: AutomationSchedule(every: .month(day: monthDay), hour: hour, minute: minute)
         }
+    }
+
+    /// Drops a model or an effort the agent now picked doesn't have, so
+    /// one agent's model is never handed to another.
+    mutating func keepOnly(whatIsIn catalog: AgentCatalog?) {
+        if let model, catalog?.models.contains(where: { $0.alias == model }) != true { self.model = nil }
+        if let effort, catalog?.efforts.contains(effort) != true { self.effort = nil }
     }
 
     /// The name it will go by: what was typed, or one from the prompt.
@@ -483,6 +523,24 @@ struct AutomationSheet: View {
 
     private var agentName: String {
         draft.agent.flatMap { id in source.agents.first { $0.id == id }?.name } ?? source.standardAgent
+    }
+
+    /// What the agent picked offers.
+    private var catalog: AgentCatalog? { source.catalog(for: draft.agent) }
+
+    /// The models to pick from: the agent's, and the one it already has
+    /// when that isn't among them, like a full name given to `bench schedule`.
+    private var models: [ModelChoice] {
+        let listed = catalog?.models ?? []
+        guard let model = draft.model, !listed.contains(where: { $0.alias == model }) else { return listed }
+        return listed + [ModelChoice(alias: model, name: model)]
+    }
+
+    /// The effort levels to pick from, with the one it already has.
+    private var efforts: [EffortLevel] {
+        let listed = catalog?.efforts ?? []
+        guard let effort = draft.effort, !listed.contains(effort) else { return listed }
+        return EffortLevel.allCases.filter { listed.contains($0) || $0 == effort }
     }
 
     var body: some View {
@@ -517,6 +575,7 @@ struct AutomationSheet: View {
         .animation(Theme.Motion.state, value: error)
         .animation(Theme.Motion.state, value: draft.often)
         .animation(Theme.Motion.state, value: draft.lastDay == nil)
+        .onChange(of: draft.agent) { _, _ in draft.keepOnly(whatIsIn: catalog) }
         .sheetFrame(.regular)
         .onAppear { promptFocused = draft.editing == nil }
     }
@@ -583,6 +642,28 @@ struct AutomationSheet: View {
                         ForEach(source.agents) { Text($0.name).tag(AgentID?.some($0.id)) }
                     }
                     .choice()
+                    Spacer(minLength: 0)
+                }
+            }
+            if !models.isEmpty || !efforts.isEmpty {
+                Self.hairline.frame(height: 1)
+                row("Model", symbol: "cpu") {
+                    if !models.isEmpty {
+                        Picker("Model", selection: $draft.model) {
+                            Text("The one new tabs use").tag(String?.none)
+                            ForEach(models) { Text($0.name).tag(String?.some($0.alias)) }
+                        }
+                        .choice()
+                        .help("The model each run starts on. Left alone, it's whichever one \(agentName) starts new tabs on.")
+                    }
+                    if !efforts.isEmpty {
+                        Picker("Effort", selection: $draft.effort) {
+                            Text("Usual effort").tag(EffortLevel?.none)
+                            ForEach(efforts) { Text("\($0.name) effort").tag(EffortLevel?.some($0)) }
+                        }
+                        .choice()
+                        .help("How hard it thinks on each run. Left alone, it's the effort \(agentName) has saved for the model.")
+                    }
                     Spacer(minLength: 0)
                 }
             }
@@ -665,9 +746,10 @@ struct AutomationSheet: View {
                 Spacer(minLength: 0)
             }
             Self.hairline.frame(height: 1)
-            Text(draft.place == .branch
-                 ? "Each run gets its own branch and worktree, like any agent, so it can change files and open a pull request."
-                 : "Each run is a new tab in the project's own folder. Best for jobs that only read and report.")
+            Text((draft.place == .branch
+                  ? "Each run gets its own branch and worktree, like any agent, so it can change files and open a pull request."
+                  : "Each run is a new tab in the project's own folder. Best for jobs that only read and report.")
+                 + (models.first { $0.alias == draft.model }?.usesLimitsFaster == true ? " " + ModelChoice.usesLimitsFasterHelp : ""))
                 .font(.ui(size: 11))
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -53,6 +53,17 @@ struct SidebarRowModel {
     var shortcut: Int?
     /// Set while the name is being edited in place.
     var rename: Rename?
+    /// For a project with worktrees listed under it: whether they're
+    /// folded away, and what the hidden ones are up to.
+    var fold: WorktreeFold?
+
+    struct WorktreeFold {
+        var isFolded: Bool
+        /// How many are hidden. The one on screen never is.
+        var hiddenCount = 0
+        /// What the hidden ones are doing that's worth knowing, if anything.
+        var activity: TabActivity?
+    }
 
     enum Notice {
         /// Claude was stopped by the app restarting.
@@ -121,6 +132,61 @@ struct SidebarRowActions {
     var newAgent: (() -> Void)?
     /// Opens the row's Linear ticket, for a row that has one.
     var openTicket: (() -> Void)?
+    /// Folds or unfolds the project's worktrees.
+    var toggleFold: () -> Void = {}
+}
+
+/// After a project's name when it has worktrees: a chevron that folds
+/// them away. Folded, it says how many are hidden and shows the mark of
+/// the one that needs you most, so folding hides nothing urgent.
+private struct WorktreeFoldButton: View {
+    let fold: SidebarRowModel.WorktreeFold
+    let toggle: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        let label = fold.isFolded ? "Show Worktrees" : "Hide Worktrees"
+        Button(action: toggle) {
+            HStack(spacing: 4) {
+                if let activity = fold.activity {
+                    ActivityIndicator(activity: activity, size: 8)
+                }
+                if fold.hiddenCount > 0 {
+                    Text("\(fold.hiddenCount)")
+                        .font(.ui(size: Theme.TypeScale.meta, weight: .semibold).monospacedDigit())
+                        .rolls(with: fold.hiddenCount)
+                }
+                Image(benchSymbol: "chevron.right")
+                    .font(.ui(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(fold.isFolded ? 0 : 90))
+            }
+            .foregroundStyle(isHovering ? .primary : .secondary)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 16)
+            .background(Color.primary.opacity(isHovering ? 0.12 : fold.isFolded ? 0.07 : 0), in: Capsule())
+            // A little past the capsule, which is small to aim at.
+            .contentShape(Rectangle().inset(by: -3))
+        }
+        .buttonStyle(.pressableChip)
+        .fixedSize()
+        // Taller than the name, which mustn't make the row taller.
+        .padding(.vertical, -2)
+        .onHover { isHovering = $0 }
+        .help(label)
+        .accessibilityLabel("Worktrees")
+        .accessibilityValue(fold.isFolded ? "Collapsed, \(fold.hiddenCount) hidden" : "Expanded")
+    }
+}
+
+/// "Hide Worktrees" or "Show Worktrees", for a project's right-click menu.
+struct WorktreeFoldMenuItem: View {
+    @Environment(AppStore.self) private var store
+    let projectID: UUID
+
+    var body: some View {
+        let isFolded = store.foldedProjects.contains(projectID)
+        Button(isFolded ? "Show Worktrees" : "Hide Worktrees") { store.setFolded(projectID, !isFolded) }
+    }
 }
 
 /// A round chip with a plus at the trailing edge of the row of the
@@ -406,6 +472,9 @@ struct SidebarRowBody: View {
             }
             if let ticket {
                 TicketPill(ticket: ticket, service: model.ticketService, open: actions.openTicket)
+            }
+            if let fold = model.fold {
+                WorktreeFoldButton(fold: fold, toggle: actions.toggleFold)
             }
         }
     }

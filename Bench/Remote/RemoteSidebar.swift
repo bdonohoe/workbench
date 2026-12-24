@@ -316,6 +316,7 @@ struct RemoteProjectList: View {
                 .animation(SidebarMotion.rowChange, value: snapshot.projects.map(\.activity))
                 .animation(.snappy(duration: 0.2), value: snapshot.groups)
                 .animation(.snappy(duration: 0.2), value: folds)
+                .animation(.snappy(duration: 0.2), value: store.foldedProjects)
                 .animation(.snappy(duration: 0.2), value: list.map(\.id))
                 .animation(.snappy(duration: 0.2), value: list.map(\.placement))
                 .animation(.snappy(duration: 0.2), value: inactiveCollapsed)
@@ -444,7 +445,7 @@ struct RemoteProjectList: View {
                     pendingOrder = ids + rest
                     client.reorderProjects(ids: ids)
                 }))
-        ForEach(snapshot.worktrees(of: project.id)) { worktree in
+        ForEach(store.remoteWorktrees(of: project.id, host: host, in: snapshot).listed) { worktree in
             RemoteProjectRow(host: host, project: worktree, icon: client.icons[project.id], indented: true,
                              shortcut: shortcuts[.remote(host: host, projectID: worktree.id)], compact: compact)
                 .padding(.leading, compact ? 14 : 18)
@@ -501,6 +502,19 @@ struct RemoteProjectList: View {
         .multilineTextAlignment(.center)
         .padding(.top, 24)
         .padding(.horizontal, 16)
+    }
+}
+
+extension AppStore {
+    /// Another Mac's project's worktrees: the rows this Mac's sidebar lists,
+    /// and the ones hidden while the project is folded here. The one on
+    /// screen is never hidden.
+    func remoteWorktrees(of projectID: UUID, host: String,
+                         in snapshot: ProjectsSnapshot) -> (listed: [CompanionProject], hidden: [CompanionProject]) {
+        let all = snapshot.worktrees(of: projectID)
+        guard foldedProjects.contains(projectID) else { return (all, []) }
+        let shown = selectedRemote?.host == host ? selectedRemote?.projectID : nil
+        return (all.filter { $0.id == shown }, all.filter { $0.id != shown })
     }
 }
 
@@ -615,7 +629,7 @@ struct PinnedRemoteRows: View {
             if let project, let client, let snapshot = client.snapshot {
                 RemoteProjectRow(host: host, project: project, icon: client.icons[project.id], indented: false,
                                  pinned: true, shortcut: shortcuts[.remote(host: host, projectID: project.id)], compact: compact)
-                ForEach(snapshot.worktrees(of: project.id)) { worktree in
+                ForEach(store.remoteWorktrees(of: project.id, host: host, in: snapshot).listed) { worktree in
                     RemoteProjectRow(host: host, project: worktree, icon: client.icons[project.id], indented: true, pinned: true,
                                      shortcut: shortcuts[.remote(host: host, projectID: worktree.id)], compact: compact)
                         .padding(.leading, compact ? 14 : 18)
@@ -849,6 +863,7 @@ struct RemoteProjectRow: View {
                 Button("Make Active" + there) { client.setProjectActive(project.id, active: true) }
             }
         }
+        if client.snapshot?.worktrees(of: project.id).isEmpty == false { WorktreeFoldMenuItem(projectID: project.id) }
         phoneToggle(client)
         Divider()
         Button("New Agent Tab") { client.newClaudeTab(projectID: project.id, prompt: nil) }
@@ -1046,6 +1061,11 @@ struct RemoteProjectRow: View {
                                     isWorktree: indented, icon: .remote(project, icon), activity: project.activity.tabActivity)
         model.shortcut = shortcut
         if pinned && !indented { model.macName = macs.name(for: host) }
+        if !indented, let snapshot = client?.snapshot, !snapshot.worktrees(of: project.id).isEmpty {
+            let hidden = store.remoteWorktrees(of: project.id, host: host, in: snapshot).hidden
+            model.fold = .init(isFolded: store.foldedProjects.contains(project.id), hiddenCount: hidden.count,
+                               activity: .mostNotable(hidden.map(\.activity.tabActivity)))
+        }
         if let active = project.activeSince {
             model.timer = ActiveTimerModel(since: active.since, action: active.action)
             model.task = project.sessions.first { $0.activity == project.activity }
@@ -1078,7 +1098,8 @@ struct RemoteProjectRow: View {
 
     private func actions(client: CompanionClient?) -> SidebarRowActions {
         SidebarRowActions(allow: { answer(allow: true, client: client) },
-                          deny: { answer(allow: false, client: client) })
+                          deny: { answer(allow: false, client: client) },
+                          toggleFold: { store.setFolded(project.id, !store.foldedProjects.contains(project.id)) })
     }
 
     /// Answers the allow-or-deny question on that Mac.

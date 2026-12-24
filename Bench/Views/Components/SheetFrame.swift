@@ -11,6 +11,8 @@ enum SheetWidth: CGFloat {
     case wide = 620
     /// A sheet with a terminal in it, which needs the columns.
     case terminal = 640
+    /// Two panels side by side, each about as wide as in the window.
+    case comparison = 700
 }
 
 extension View {

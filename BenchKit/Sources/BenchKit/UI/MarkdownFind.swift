@@ -131,7 +131,21 @@ public struct MarkdownFind: Equatable, Sendable {
     func highlighted(_ text: NSAttributedString) -> NSAttributedString {
         let marked = NSMutableAttributedString(attributedString: text)
         var index = 0
-        for range in ranges(in: text.string) {
+        // Looked for without the logos in front of links, which would
+        // otherwise split a match that runs into one.
+        let plain = NSMutableAttributedString(attributedString: text)
+        var icons: [NSRange] = []
+        text.enumerateAttribute(.benchIcon, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if value != nil { icons.append(range) }
+        }
+        for icon in icons.reversed() { plain.deleteCharacters(in: icon) }
+        /// Where a character of the plain text is in the drawn text.
+        func drawn(_ location: Int) -> Int {
+            icons.reduce(location) { $1.location <= $0 ? $0 + $1.length : $0 }
+        }
+        for found in ranges(in: plain.string) {
+            let start = drawn(found.location)
+            let range = NSRange(location: start, length: drawn(NSMaxRange(found) - 1) + 1 - start)
             var isMarker = false
             text.enumerateAttribute(.benchMarker, in: range) { value, _, stop in
                 if value != nil { isMarker = true; stop.pointee = true }

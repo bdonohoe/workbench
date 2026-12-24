@@ -349,6 +349,10 @@ public struct CompanionSession: Codable, Sendable, Hashable, Identifiable {
     public var agent: AgentID?
     public var agentName: String?
     public var catalog: AgentCatalog?
+    /// The opening of the agent's final message as it wrote it, Markdown
+    /// and line breaks kept. nil when `summary` is a recap, and from Macs
+    /// that predate it, whose `summary` can have Markdown in it instead.
+    public var closing: String?
 
     public init(id: UUID, title: String, activity: ActivityKind, prompt: String? = nil, action: String? = nil,
                 question: String? = nil, isAllowOrDeny: Bool = false, summary: String? = nil, stoppedAt: Date? = nil,
@@ -395,7 +399,7 @@ public struct CompanionSession: Codable, Sendable, Hashable, Identifiable {
         case id, title, activity, prompt, action, question, isAllowOrDeny, summary, stoppedAt
         case contextTokens, contextWindow, model, remoteHost, canReply, replyProblem, since, checklist
         case questions, isCompacting, agents, suggestion, trail, note, noteAt, promptAt, effort, command
-        case permissionMode, isStarting, agent, agentName, catalog
+        case permissionMode, isStarting, agent, agentName, catalog, closing
     }
 
     public init(from decoder: Decoder) throws {
@@ -404,6 +408,7 @@ public struct CompanionSession: Codable, Sendable, Hashable, Identifiable {
         agent = try c.decodeIfPresent(AgentID.self, forKey: .agent)
         agentName = try c.decodeIfPresent(String.self, forKey: .agentName)
         catalog = try? c.decodeIfPresent(AgentCatalog.self, forKey: .catalog)
+        closing = try? c.decodeIfPresent(String.self, forKey: .closing)
         title = try c.decode(String.self, forKey: .title)
         activity = try c.decode(ActivityKind.self, forKey: .activity)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
@@ -711,11 +716,15 @@ public struct CompanionAgentOption: Codable, Sendable, Hashable, Identifiable {
     public var id: AgentID
     public var name: String
     public var symbol: String
+    /// Its models and effort levels, for picking what an automation runs
+    /// on. Nil from Macs that predate that.
+    public var catalog: AgentCatalog?
 
-    public init(id: AgentID, name: String, symbol: String) {
+    public init(id: AgentID, name: String, symbol: String, catalog: AgentCatalog? = nil) {
         self.id = id
         self.name = name
         self.symbol = symbol
+        self.catalog = catalog
     }
 }
 

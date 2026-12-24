@@ -640,7 +640,7 @@ public final class DemoServer {
         }
     }
 
-    /// Acts out a Commit, Push or Open PR from the Changes screen: the
+    /// Acts out a Commit, Push, Open PR or Pull from the Changes screen: the
     /// session works for a moment, then the project's changes, counts and
     /// pull request move on as they would on a Mac.
     private func act(_ action: ChangesAction, in sessionID: UUID) {
@@ -649,6 +649,7 @@ public final class DemoServer {
         case .commit: "git commit"
         case .push: "git push"
         case .pullRequest: "gh pr create"
+        case .pull: "git pull"
         }
         update(sessionID) {
             $0.activity = .working
@@ -663,7 +664,7 @@ public final class DemoServer {
             let branch = state.branch ?? "main"
             var said = ""
             // Open PR commits what's uncommitted and pushes first.
-            if action != .push, !(state.staged + state.unstaged).isEmpty {
+            if action == .commit || action == .pullRequest, !(state.staged + state.unstaged).isEmpty {
                 let files = state.staged + state.unstaged
                 let subject = id == website ? "Link the pricing page from the nav" : "Polish the shopping list in dark mode"
                 state.commits.insert(Commit(hash: "9b3e7d1\(nextID)", shortHash: "9b3e7d1", subject: subject, body: "", author: "Claude",
@@ -678,14 +679,19 @@ public final class DemoServer {
                 state.unpushed = (state.unpushed ?? 0) + 1
                 said = "Committed as 9b3e7d1: \(subject). Nothing is pushed yet."
             }
-            if action != .commit {
+            if action == .pull {
+                let count = state.unpulled ?? 0
+                state.unpulled = 0
+                said = "Pulled \(count) commits into \(branch)."
+            }
+            if action == .push || action == .pullRequest {
                 state.upstream = "origin/\(branch)"
                 state.unpushed = 0
                 said = "Pushed \(branch) to origin."
             }
             git[id] = state
             output(.changes(projectID: id, snapshot: state))
-            if let index = projects.firstIndex(where: { $0.id == id }) {
+            if action != .pull, let index = projects.firstIndex(where: { $0.id == id }) {
                 projects[index].uncommittedAdditions = 0
                 projects[index].uncommittedDeletions = 0
                 if action == .pullRequest {

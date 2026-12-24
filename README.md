@@ -102,8 +102,10 @@ and **Open PR**. Each sends a message to the project's Claude tab (or opens
 one), and Claude does the git work, so the same buttons work whether a repo
 lives on GitHub, GitLab or somewhere else. Commit greys out when there's
 nothing to commit, Push when everything's pushed, and Open PR turns into a
-link once the branch has a pull request. The messages are yours to edit, and
-you can add your own, in Settings under Shortcuts.
+link once the branch has a pull request. A **Pull** button joins them whenever
+the remote has commits you don't. The messages are yours to edit, and
+you can add your own, in Settings under Shortcuts. The iPhone app has the same
+buttons under its Changes list, with the built-in messages.
 
 ## Automations
 
@@ -120,6 +122,12 @@ bench schedule --every monday --at 3:00 "Update the dependencies, run the tests,
 They live on the Automations page, under the Overview in the sidebar: make
 one with **New Automation**, pause it with its switch, and click it to see how
 each run went. Or just ask Claude to "do this every Monday morning".
+
+Each automation can have its own model and effort level, so a quick daily
+summary can run on something light while a weekly refactor gets the strongest
+model at high effort. Pick them under **Model** when you make or edit one, or
+pass `--model` and `--effort` to `bench schedule`. Left alone, a run uses
+whatever its agent starts new tabs on.
 
 If you only need one for a while, give it an end date. It runs through that
 day, then turns itself off and stays in the list, so you can turn it back on
@@ -245,6 +253,7 @@ bench page click "Add to list"        # click something on a local page (or type
 bench show fix/login                  # bring an agent or project to the front
 bench notify "Tests pass, PR is up"   # a notification on this Mac and your iPhone
 bench notify --phone "Deploy done"    # just the phone (or --mac for just the Mac)
+bench tailscale-port 8443             # HTTPS port for Tailscale Serve (--reset for 443)
 
 # Where things stand
 bench usage                           # how much of your Claude plan is used

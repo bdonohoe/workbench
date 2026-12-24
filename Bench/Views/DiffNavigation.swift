@@ -106,15 +106,21 @@ struct ChangeStepButtons: View {
 }
 
 extension GitSnapshot {
+    /// Generated files go last, as the list has them.
+    private func listed(_ files: [FileChange]) -> [FileChange] {
+        let (written, generated) = files.splitByGenerated
+        return written + generated
+    }
+
     /// The changed files in the order the changes list shows them, each
     /// path once, for stepping from file to file.
     func filesInOrder(section: ChangeSection?) -> [FileChange] {
         let all: [FileChange]
         switch section {
-        case .staged: all = staged
-        case .unstaged: all = unstaged
-        case .againstBase: all = againstBase
-        case nil: all = unstaged + staged + againstBase
+        case .staged: all = listed(staged)
+        case .unstaged: all = listed(unstaged)
+        case .againstBase: all = listed(againstBase)
+        case nil: all = listed(unstaged) + listed(staged) + listed(againstBase)
         }
         var seen: Set<String> = []
         return all.filter { seen.insert($0.path).inserted }

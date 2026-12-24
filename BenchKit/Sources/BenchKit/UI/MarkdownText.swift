@@ -192,7 +192,7 @@ public struct MarkdownText: View {
     }
 
     /// Links get their own color, so you can see what's clickable.
-    static func parseInline(_ line: String) -> AttributedString {
+    nonisolated static func parseInline(_ line: String) -> AttributedString {
         var text = (try? AttributedString(markdown: escapingLoneTildes(line), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(line)
         for run in text.runs where run.link != nil {
@@ -208,7 +208,7 @@ public struct MarkdownText: View {
     /// `<autolinks>`, web addresses and characters already escaped are left
     /// as they are, since a backslash there would show (and in an address,
     /// end up in the link).
-    static func escapingLoneTildes(_ line: String) -> String {
+    nonisolated static func escapingLoneTildes(_ line: String) -> String {
         guard line.contains("~") else { return line }
         let chars = Array(line)
         var result = ""
@@ -263,7 +263,7 @@ public struct MarkdownText: View {
 
     /// Whether the character at `index` is part of a web address written
     /// out bare (`https://example.com/~me`), which Markdown links as it is.
-    private static func isInWebAddress(_ chars: [Character], at index: Int) -> Bool {
+    nonisolated private static func isInWebAddress(_ chars: [Character], at index: Int) -> Bool {
         var start = index
         while start > 0, !chars[start - 1].isWhitespace { start -= 1 }
         let before = String(chars[start..<index]).lowercased()
@@ -285,7 +285,7 @@ public struct MarkdownText: View {
 
     /// The language on an opening fence: the first word after the backticks
     /// ("swift" from "```swift title=x"), or nil when there isn't one.
-    static func fenceLanguage(_ fence: String) -> String? {
+    nonisolated static func fenceLanguage(_ fence: String) -> String? {
         let info = fence.drop(while: { $0 == "`" }).trimmingCharacters(in: .whitespaces)
         guard let word = info.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," }).first else { return nil }
         // Pandoc writes it as "{.ts}".
@@ -293,7 +293,7 @@ public struct MarkdownText: View {
         return language.isEmpty ? nil : language
     }
 
-    public static func blocks(in text: String) -> [Block] {
+    nonisolated public static func blocks(in text: String) -> [Block] {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var code: [String]?
@@ -452,20 +452,20 @@ public struct MarkdownText: View {
         return found.isEmpty ? nil : found
     }
 
-    private static func checkbox(_ text: String) -> String {
+    nonisolated private static func checkbox(_ text: String) -> String {
         if text.hasPrefix("[ ] ") { return "☐ " + text.dropFirst(4) }
         if text.lowercased().hasPrefix("[x] ") { return "☑ " + text.dropFirst(4) }
         return text
     }
 
-    private static func isRule(_ line: String) -> Bool {
+    nonisolated private static func isRule(_ line: String) -> Bool {
         let bare = line.replacingOccurrences(of: " ", with: "")
         guard bare.count >= 3 else { return false }
         return bare.allSatisfy { $0 == "-" } || bare.allSatisfy { $0 == "*" } || bare.allSatisfy { $0 == "_" }
     }
 
     /// The "|---|:---:|" row under a table's header.
-    private static func isTableSeparator(_ line: String) -> Bool {
+    nonisolated private static func isTableSeparator(_ line: String) -> Bool {
         let inner = line.trimmingCharacters(in: CharacterSet(charactersIn: "|")).replacingOccurrences(of: " ", with: "")
         guard inner.contains("-") else { return false }
         return inner.allSatisfy { "-:|".contains($0) }
@@ -493,7 +493,7 @@ public struct MarkdownText: View {
     /// the cell, even inside code. Every other backslash stays, so code
     /// like `\n` or a path like C:\Users reads as written, and the cell's
     /// own Markdown handles any other escapes.
-    public static func tableCells(_ line: String) -> [String] {
+    nonisolated public static func tableCells(_ line: String) -> [String] {
         var cells: [String] = []
         var current = ""
         var inCode = false
@@ -663,12 +663,12 @@ private struct InlineMarkdown: View {
 
     var body: some View {
         if inheritsColor {
-            Text(marked(uncolored))
+            LinkSite.text(marked(uncolored))
         } else if styled.links.isEmpty && styled.code.isEmpty {
-            Text(marked(styled.text))
+            LinkSite.text(marked(styled.text))
         } else {
             let styled = styled
-            Text(marked(styled.text)).modifier(InlineTargets(links: styled.links, code: styled.code))
+            LinkSite.text(marked(styled.text)).modifier(InlineTargets(links: styled.drawnLinks, code: styled.drawnCode))
         }
     }
 
@@ -708,9 +708,27 @@ struct InlineStyle {
     var text: AttributedString
     var links: [Range<Int>] = []
     var code: [CodeSpan] = []
+    /// Where the links with a site's logo start.
+    private var icons: [Int] = []
+
+    /// The links and code where they're drawn: past the logos before them,
+    /// and with a link's own logo as part of it.
+    var drawnLinks: [Range<Int>] {
+        links.map { link in
+            let own = icons.contains(link.lowerBound) ? LinkSite.iconLength : 0
+            return (drawn(link.lowerBound) - own)..<drawn(link.upperBound - 1) + 1
+        }
+    }
+    var drawnCode: [CodeSpan] {
+        code.map { CodeSpan(range: drawn($0.range.lowerBound)..<drawn($0.range.upperBound - 1) + 1, text: $0.text) }
+    }
+    private func drawn(_ offset: Int) -> Int {
+        offset + icons.count { $0 <= offset } * LinkSite.iconLength
+    }
 
     init(_ parsed: AttributedString, codeFont: Font?, codeColor: Color) {
         text = parsed
+        icons = LinkSite.icons(in: parsed).map { parsed.utf16.distance(from: parsed.startIndex, to: $0.at) }
         for run in parsed.runs {
             let range = parsed.utf16Offsets(of: run.range)
             if run.link != nil {
@@ -730,13 +748,17 @@ struct InlineStyle {
 /// Mac shows the pointing hand over code and links.
 /// SwiftUI can't say where part of a Text is, so this reads its layout,
 /// including each piece of a span that wraps.
-private struct InlineTargets: ViewModifier {
+struct InlineTargets: ViewModifier {
     @Environment(\.companionPalette) private var palette
     @Environment(\.revealStepFile) private var revealFile
     /// The app's own link handling, for links that aren't code spans.
     @Environment(\.openURL) private var openElsewhere
     let links: [Range<Int>]
     let code: [CodeSpan]
+    #if os(macOS)
+    /// The pointer over the rest of the words.
+    var restingCursor = NSCursor.iBeam
+    #endif
 
     private struct Area: Equatable {
         /// The code span's index, or nil for a link.
@@ -805,7 +827,7 @@ private struct InlineTargets: ViewModifier {
                     let area = areas.first { $0.rect.insetBy(dx: -3, dy: 0).contains(point) }
                     hovered = area?.code
                     showsHand = area != nil
-                    (showsHand ? NSCursor.pointingHand : NSCursor.iBeam).set()
+                    (showsHand ? NSCursor.pointingHand : restingCursor).set()
                 case .ended:
                     // Nothing else puts the arrow back after the hand.
                     if showsHand { NSCursor.arrow.set() }
@@ -841,7 +863,7 @@ private struct InlineTargets: ViewModifier {
                 let rect = run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y)
                 if let index = code.firstIndex(where: { $0.range.contains(offset) }) {
                     found.append(Area(code: index, rect: rect))
-                } else if links.contains(where: { $0.contains(offset) }) {
+                } else if run[LinkMark.self] != nil || links.contains(where: { $0.contains(offset) }) {
                     found.append(Area(code: nil, rect: rect))
                 }
             }

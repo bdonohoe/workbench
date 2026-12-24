@@ -28,6 +28,14 @@ struct SessionKeeperTests {
         #expect(try Set(FileManager.default.contentsOfDirectory(atPath: folder.path)) == [mine, "keeper.log"])
     }
 
+    /// An agent another program killed starts again. One you quit, or one
+    /// that can't stay up, doesn't.
+    @Test func onlyAKilledAgentStartsAgain() {
+        #expect(TerminalSession.wasKilled(agentSignedOff: false, after: 600))
+        #expect(!TerminalSession.wasKilled(agentSignedOff: false, after: 2))
+        #expect(!TerminalSession.wasKilled(agentSignedOff: true, after: 600))
+    }
+
     /// A keeper from before you logged out and back in has to be replaced,
     /// but one that can't say which login it's from is left alone.
     @Test func onlyAKeeperFromAnotherLoginIsReplaced() {

@@ -39,8 +39,11 @@ nonisolated struct AgentDetails: Equatable, Sendable {
         var plainAction: String?
         var command: String?
     }
-    /// The start of its final message, once it stops.
+    /// The start of its final message in plain words, once it stops.
     var summary: String?
+    /// More of that message as it was written, Markdown and line breaks
+    /// kept, for places that draw it. nil when `summary` is a recap.
+    var closing: String?
     var stoppedAt: Date?
     /// The session's transcript, from whichever hook reported last.
     var transcriptPath: String?
@@ -101,7 +104,7 @@ final class AgentStateWatcher {
     private let onChange: ([UUID: AgentDetails], Set<UUID>) -> Void
     /// Final-message summaries by transcript path and stop time, so a
     /// transcript is only read once per finish.
-    private var summaryCache: [String: String] = [:]
+    private var summaryCache: [String: (start: String, closing: String)] = [:]
 
     /// What a hook file said, kept until the file changes. Every hook
     /// event used to read and parse every tab's files again on the main
@@ -287,11 +290,18 @@ final class AgentStateWatcher {
                     details.stoppedAt = modified
                     if let path = json["transcript_path"] as? String {
                         let key = "\(path)@\(modified?.timeIntervalSince1970 ?? 0)"
-                        if summaryCache[key] == nil { summaryCache[key] = Self.lastAssistantText(transcript: path) ?? "" }
+                        if summaryCache[key] == nil {
+                            let message = Self.lastAssistantMessage(transcript: path) ?? ""
+                            summaryCache[key] = (MarkdownPlain.line(message, limit: 220), Self.closing(of: message))
+                        }
                         // A recap of the whole turn when there is one, or
                         // else how Claude's final message starts.
-                        details.summary = Recaps.shared.recap(transcript: path, stoppedAt: modified)
-                            ?? summaryCache[key].flatMap { $0.isEmpty ? nil : $0 }
+                        if let recap = Recaps.shared.recap(transcript: path, stoppedAt: modified) {
+                            details.summary = recap
+                        } else if let said = summaryCache[key], !said.start.isEmpty {
+                            details.summary = said.start
+                            details.closing = said.closing
+                        }
                     }
                 default:
                     break
@@ -366,6 +376,13 @@ final class AgentStateWatcher {
         guard let text = lastAssistantMessage(transcript: path) else { return nil }
         let trimmed = oneLine(text)
         return trimmed.count > 220 ? String(trimmed.prefix(219)) + "…" : trimmed
+    }
+
+    /// The opening of a message with its Markdown whole: more than the few
+    /// lines anything shows, so what's drawn is cut by the view instead.
+    nonisolated static func closing(of message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count > 1200 ? String(trimmed.prefix(1199)) + "…" : trimmed
     }
 
     /// The agent's last message in a transcript, whole, for `bench read`.

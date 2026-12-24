@@ -387,6 +387,18 @@ final class AppStore {
     /// Help > Welcome to Bench.
     var showsWelcome = !UserDefaults.standard.bool(forKey: SetupCheck.seenKey)
         || ProcessInfo.processInfo.environment["BENCH_WELCOME_STEP"] != nil
+    /// True while the sheet asking for Summary or Detailed is due (see
+    /// `CodeChangesStyle.settle`).
+    private(set) var asksCodeChangesStyle = CodeChangesStyle.shouldAsk()
+
+    /// Closes that sheet with the answer.
+    func answerCodeChangesStyle(_ style: CodeChangesStyle) {
+        guard asksCodeChangesStyle else { return }
+        asksCodeChangesStyle = false
+        CodeChangesStyle.answer(style)
+        Analytics.capture(.codeChangesStyleChosen, ["style": style.rawValue])
+    }
+
     /// The project whose New Agent sheet is open.
     var newAgentParentID: UUID?
     /// The project window the New Agent sheet opens over, or nil for the
@@ -1013,10 +1025,28 @@ final class AppStore {
         /// The merged worktrees the line stands for. Empty when there's no line.
         var merged: [Project]
         var isFolded: Bool
+        /// The ones hidden because the project itself is folded.
+        var hidden: [Project] = []
+    }
+
+    /// Projects whose worktrees are folded away in the sidebar, by the
+    /// project's id: this Mac's, and other Macs' as they're listed here.
+    private(set) var foldedProjects: Set<UUID> = Set(
+        (UserDefaults.standard.stringArray(forKey: AppStore.foldedProjectsKey) ?? []).compactMap(UUID.init(uuidString:)))
+    nonisolated static let foldedProjectsKey = "foldedProjects"
+
+    func setFolded(_ projectID: UUID, _ isFolded: Bool) {
+        guard foldedProjects.contains(projectID) != isFolded else { return }
+        if isFolded { foldedProjects.insert(projectID) } else { foldedProjects.remove(projectID) }
+        UserDefaults.standard.set(foldedProjects.map(\.uuidString).sorted(), forKey: Self.foldedProjectsKey)
     }
 
     func sidebarWorktrees(of projectID: UUID) -> SidebarWorktrees {
         let all = worktrees(of: projectID)
+        if foldedProjects.contains(projectID) {
+            return SidebarWorktrees(listed: all.filter { isOnScreen($0.id) }, merged: [], isFolded: false,
+                                    hidden: all.filter { !isOnScreen($0.id) })
+        }
         let merged = all.filter { isMergedAndIdle($0.id) && !isOnScreen($0.id) }
         guard merged.count >= 2 else { return SidebarWorktrees(listed: all, merged: [], isFolded: false) }
         let others = all.filter { worktree in !merged.contains { $0.id == worktree.id } }
@@ -1131,6 +1161,7 @@ final class AppStore {
         pins.removeAll { $0.host == nil && $0.projectID == id }
         removeFromGroups(ActiveEntry(projectID: id).id)
         if parentID == nil { setNotifiesPhone(id, false) }
+        setFolded(id, false)
         lastUsed[id] = nil
         dismissed[id] = nil
         activeSince[id] = nil
@@ -1181,7 +1212,7 @@ final class AppStore {
     /// command gets its own shell tab so you can watch it run.
     @discardableResult
     func addWorktree(parent: Project, path: String, branch: String, base: String?, prompt: String?, setupCommand: String?,
-                     select: Bool = true, agent: AgentID? = nil) -> UUID {
+                     select: Bool = true, agent: AgentID? = nil, model: String? = nil, effort: EffortLevel? = nil) -> UUID {
         // A look through git can land while the new worktree is being
         // made, and would have listed it as someone else's.
         let resolvedPath = WorktreeList.resolved(path)
@@ -1194,6 +1225,8 @@ final class AppStore {
         worktree.branch = branch
         worktree.baseRef = base
         var claude = Self.claudeTab(prompt: prompt, agent: agent)
+        claude.launchModel = model
+        claude.launchEffort = effort
         let account = claudeAccountID(for: parent.id)
         claude.claudeAccountID = account
         let codexAccount = codexAccountID(for: parent.id)
@@ -1397,12 +1430,17 @@ final class AppStore {
 
     @discardableResult
     func addTab(_ kind: TabKind, to projectID: UUID, prompt: String? = nil, command: String? = nil, resuming sessionID: String? = nil, title: String? = nil,
-                account: UUID? = nil, agent: AgentID? = nil, fromPhone: Bool = false) -> TabRecord? {
+                account: UUID? = nil, agent: AgentID? = nil, model: String? = nil, effort: EffortLevel? = nil,
+                fromPhone: Bool = false, after neighbor: UUID? = nil) -> TabRecord? {
         startPages[projectID] = nil
         // A past session picks up with the agent it was with.
         let past = sessionID.flatMap { id in project(projectID).flatMap { SessionHistory.agent(ofSession: id, projectPath: $0.path) } }
         var tab = TabRecord(kind: kind, agent: agent ?? past, initialPrompt: prompt, command: command)
         tab.resumeSessionID = sessionID
+        if kind == .agent {
+            tab.launchModel = model
+            tab.launchEffort = effort
+        }
         if tab.isTerminal {
             // A past session resumes with the account it ran under.
             let owner = sessionID.flatMap { id in project(projectID).flatMap { SessionHistory.account(ofSession: id, projectPath: $0.path) } }
@@ -1412,9 +1450,16 @@ final class AppStore {
         }
         if kind == .agent { tab.showsChat = Self.newClaudeTabsShowChat ? true : nil }
         if let title { tab.title = title }
-        update(projectID) {
-            $0.tabs.append(tab)
-            $0.selectedTabID = tab.id
+        update(projectID) { project in
+            // Right after `neighbor` when asked, else at the end. A split
+            // pair stays together, so it goes after both halves.
+            let pair = neighbor.map { id in project.split(of: id).map { [$0.first, $0.second] } ?? [id] } ?? []
+            if let index = project.tabs.lastIndex(where: { pair.contains($0.id) }) {
+                project.tabs.insert(tab, at: index + 1)
+            } else {
+                project.tabs.append(tab)
+            }
+            project.selectedTabID = tab.id
         }
         noteUse(projectID)
         if kind == .agent {
@@ -1596,12 +1641,7 @@ final class AppStore {
     /// page of it that tab is on; any other address needs an exact match.
     func openPreview(_ url: URL, in projectID: UUID) {
         update(projectID) { project in
-            let isServer = url.host().map(BrowserAddress.isLocal) ?? false
-            let existing = project.tabs.first { tab in
-                guard tab.kind == .preview, let open = tab.pageURL ?? tab.previewURL else { return false }
-                return isServer ? open.port == url.port && open.host() == url.host() : open == url
-            }
-            if let existing {
+            if let existing = Self.previewTab(showing: url, in: project) {
                 project.selectedTabID = existing.id
                 return
             }
@@ -1611,6 +1651,44 @@ final class AppStore {
             project.selectedTabID = tab.id
         }
         selectedProjectID = projectID
+    }
+
+    /// Shows a page that a tab's agent made or asked for. It comes to the
+    /// front only when that tab is the one you're looking at. Otherwise
+    /// you're busy somewhere else, so it opens behind what's on screen,
+    /// right after the tab that asked, and waits there.
+    func openPreview(_ url: URL, in projectID: UUID, askedBy tabID: UUID?) {
+        guard let tabID, !isLooking(at: tabID) else {
+            openPreview(url, in: projectID)
+            return
+        }
+        update(projectID) { project in
+            guard Self.previewTab(showing: url, in: project) == nil else { return }
+            // After the tab, or after its pair so the pair stays together.
+            // A tab from another project has no place here: it goes last.
+            let anchor = project.split(of: tabID)?.second ?? tabID
+            let index = project.tabs.firstIndex { $0.id == anchor }.map { $0 + 1 } ?? project.tabs.endIndex
+            project.tabs.insert(TabRecord(previewURL: url), at: index)
+        }
+    }
+
+    /// The browser tab already on a page. A local server matches whatever
+    /// page of it the tab is on; any other address needs an exact match.
+    private static func previewTab(showing url: URL, in project: Project) -> TabRecord? {
+        let isServer = url.host().map(BrowserAddress.isLocal) ?? false
+        return project.tabs.first { tab in
+            guard tab.kind == .preview, let open = tab.pageURL ?? tab.previewURL else { return false }
+            return isServer ? open.port == url.port && open.host() == url.host() : open == url
+        }
+    }
+
+    /// True when a tab is what you see right now: its project is on
+    /// screen, and it's the current tab there or the other half of it.
+    func isLooking(at tabID: UUID) -> Bool {
+        guard let project = projects.first(where: { $0.tabs.contains { $0.id == tabID } }) else { return false }
+        let onScreen = isWindowed(project.id) || (selectedProjectID == project.id && !showsPage && selectedRemote == nil)
+        guard onScreen, startPages[project.id] == nil, let current = project.selectedTab?.id else { return false }
+        return current == tabID || project.partner(of: current) == tabID
     }
 
     /// A new browser tab: empty, ready for an address, or on a page a
@@ -1847,11 +1925,13 @@ final class AppStore {
     func clearPendingLaunch(tabID: UUID) {
         guard let project = projects.first(where: { $0.tabs.contains { $0.id == tabID } }),
               let tab = project.tabs.first(where: { $0.id == tabID }),
-              tab.initialPrompt != nil || tab.resumeSessionID != nil else { return }
+              tab.initialPrompt != nil || tab.resumeSessionID != nil || tab.launchModel != nil || tab.launchEffort != nil else { return }
         update(project.id) { project in
             guard let index = project.tabs.firstIndex(where: { $0.id == tabID }) else { return }
             project.tabs[index].initialPrompt = nil
             project.tabs[index].resumeSessionID = nil
+            project.tabs[index].launchModel = nil
+            project.tabs[index].launchEffort = nil
         }
     }
 
