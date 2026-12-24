@@ -128,7 +128,7 @@ public struct BenchCommand: Equatable, Sendable {
                      notes: ["Session ids come from `bench sessions`."],
                      valueOptions: ["project"]),
 
-        BenchCommand("schedule", "--every <when> [--at <time>] [--until <date>] [--name <name>] [--in-folder] [--skip-missed] [--usage-limit <percent>] [--with <agent>] <prompt>  |  list | run <name> | pause <name> | resume <name> [--until <date>] | remove <name>",
+        BenchCommand("schedule", "--every <when> [--at <time>] [--until <date>] [--name <name>] [--in-folder] [--skip-missed] [--usage-limit <percent>] [--with <agent>] [--model <model>] [--effort <level>] <prompt>  |  list | run <name> | pause <name> | resume <name> [--until <date>] | remove <name>",
                      summary: "Automations: have Workbench send a prompt to a new agent on a schedule, and see how the runs went.",
                      when: "the user asks for something to be done regularly, like every morning or every Monday, or asks about their automations",
                      notes: ["Make one only when the user asks for it. It keeps starting agents until it's paused or removed.",
@@ -136,6 +136,7 @@ public struct BenchCommand: Equatable, Sendable {
                              "`--at` is the time on this Mac's clock, like 7:00, 7:30pm or 18:00. For `--every hour` it's the minute, like :30.",
                              "`--until` is the last day it runs, like 2027-01-31. After that day it turns itself off but stays in the list. `resume` with `--until` starts it again with a new last day, or changes the last day of one that's running. `--until none` takes it away.",
                              "Each run is an agent on a new branch and worktree, the same as `bench agent`. `--in-folder` runs it in a new tab in the project's own folder instead, for jobs that only read and report.",
+                             "`--model` is the model each run starts on: one the agent lists, like opus or sonnet for Claude, or a model's full name. `--effort` is how hard it thinks: low, medium, high, xhigh or max. Without them a run uses whatever the agent starts new tabs on. Give them only when the user asks for a model or an effort.",
                              "The agent knows nothing of this conversation, so the prompt has to carry everything it needs each time.",
                              "With no prompt argument the prompt is read from standard input.",
                              "`--name` is what it's called in the list and in the other forms of this command. Without one it's named from the prompt.",
@@ -150,7 +151,7 @@ public struct BenchCommand: Equatable, Sendable {
                                 "bench schedule run \"Morning summary\"",
                                 "bench schedule pause \"Morning summary\"",
                                 "bench schedule resume \"Morning summary\" --until 2027-01-31"],
-                     valueOptions: ["every", "at", "until", "name", "with", "usage-limit", "project"], flags: ["in-folder", "skip-missed", "json"]),
+                     valueOptions: ["every", "at", "until", "name", "with", "model", "effort", "usage-limit", "project"], flags: ["in-folder", "skip-missed", "json"]),
 
         // Showing things
         BenchCommand("open", "<file> | <url> | --diff [<file>] | --review [<commit>]",
@@ -216,6 +217,13 @@ public struct BenchCommand: Equatable, Sendable {
                              "With no message argument the message is read from standard input."],
                      examples: ["bench notify \"Tests pass, PR is up\"", "bench notify --phone \"Deploy done\""],
                      valueOptions: ["title"], flags: ["mac", "phone", "iphone"], isHeadline: true),
+        BenchCommand("tailscale-port", "[<port> | --reset]",
+                     summary: "Show or set the HTTPS port Tailscale Serve listens on for the iPhone companion. 443 is the default.",
+                     when: "the user asks to use another port for Tailscale, or says 443 is already taken",
+                     notes: ["Every paired device should pair again after the port changes. Until then it can't connect over Tailscale, and its notifications don't say what happened.",
+                             "With no argument it prints the current port. The companion has to be on to change it."],
+                     examples: ["bench tailscale-port 8443", "bench tailscale-port --reset"],
+                     flags: ["reset"]),
 
         // Where things stand
         BenchCommand("usage", "[--json]",

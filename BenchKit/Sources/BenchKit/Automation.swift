@@ -241,6 +241,12 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
     public var projectID: UUID
     /// Which agent does the work. Nil for the one new tabs use.
     public var agent: AgentID?
+    /// The model its agent starts on, as the agent's own `--model` takes
+    /// it: one of its catalog's, like "opus", or a full name. Nil for
+    /// whichever model the agent starts on by itself.
+    public var model: String?
+    /// How hard it thinks. Nil for the effort the agent has saved.
+    public var effort: EffortLevel?
     public var schedule: AutomationSchedule
     public var place: Place
     /// The last day it runs. Once that day is over it's switched off, and
@@ -264,13 +270,15 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
     public var lastHandled: Date
 
     public init(id: UUID = UUID(), name: String, prompt: String, projectID: UUID, agent: AgentID? = nil,
-                schedule: AutomationSchedule, place: Place = .branch, lastDay: CalendarDay? = nil, isPaused: Bool = false, catchesUp: Bool = true,
+                model: String? = nil, effort: EffortLevel? = nil, schedule: AutomationSchedule, place: Place = .branch, lastDay: CalendarDay? = nil, isPaused: Bool = false, catchesUp: Bool = true,
                 usageLimit: Int? = Automation.standardUsageLimit, created: Date = .now) {
         self.id = id
         self.name = name
         self.prompt = prompt
         self.projectID = projectID
         self.agent = agent
+        self.model = model
+        self.effort = effort
         self.schedule = schedule
         self.place = place
         self.lastDay = lastDay
@@ -288,6 +296,9 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
         prompt = try c.decode(String.self, forKey: .prompt)
         projectID = try c.decode(UUID.self, forKey: .projectID)
         agent = try c.decodeIfPresent(AgentID.self, forKey: .agent)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        // A level a later version adds reads as the agent's own.
+        effort = (try c.decodeIfPresent(String.self, forKey: .effort)).flatMap(EffortLevel.init(rawValue:))
         schedule = try c.decode(AutomationSchedule.self, forKey: .schedule)
         place = try c.decodeIfPresent(Place.self, forKey: .place) ?? .branch
         lastDay = try c.decodeIfPresent(CalendarDay.self, forKey: .lastDay)
@@ -307,6 +318,8 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
         try c.encode(prompt, forKey: .prompt)
         try c.encode(projectID, forKey: .projectID)
         try c.encodeIfPresent(agent, forKey: .agent)
+        try c.encodeIfPresent(model, forKey: .model)
+        try c.encodeIfPresent(effort, forKey: .effort)
         try c.encode(schedule, forKey: .schedule)
         try c.encode(place, forKey: .place)
         try c.encodeIfPresent(lastDay, forKey: .lastDay)
@@ -320,7 +333,7 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, prompt, projectID, agent, schedule, place, lastDay, isPaused, pausedReason, catchesUp, usageLimit, created, lastHandled
+        case id, name, prompt, projectID, agent, model, effort, schedule, place, lastDay, isPaused, pausedReason, catchesUp, usageLimit, created, lastHandled
     }
 
     // MARK: Whether a due run should start
@@ -405,6 +418,19 @@ public struct Automation: Codable, Equatable, Identifiable, Sendable {
             (Workbench sent this on a schedule, as the automation “\(name)”. The user may not be at their Mac, \
             so don't stop to ask for anything you can decide yourself, and end with a short summary of what you did or found.)
             """
+    }
+
+    /// The model and effort it was given, for a line in a list: "Opus,
+    /// High", "Opus", "High effort". Nil when both are the agent's own.
+    /// `models` is its agent's, to put a name to the model.
+    public func modelSummary(models: [ModelChoice] = []) -> String? {
+        let name = model.map { alias in models.first { $0.alias == alias }?.name ?? alias }
+        switch (name, effort) {
+        case (let name?, let effort?): return "\(name), \(effort.name)"
+        case (let name?, nil): return name
+        case (nil, let effort?): return "\(effort.name) effort"
+        case (nil, nil): return nil
+        }
     }
 
     /// A name from the prompt's first words: "Update the dependencies".

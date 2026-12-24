@@ -59,6 +59,12 @@ struct TabRecord: Codable, Identifiable, Hashable {
     /// until Claude has started; after that, the tab's own session record
     /// takes over.
     var resumeSessionID: String?
+    /// The model and effort an agent tab starts on, when whatever opened
+    /// it asked for them, as an automation's run does. Saved until the
+    /// agent has started, like the prompt. After that the session keeps
+    /// its own, and you can change them there.
+    var launchModel: String?
+    var launchEffort: EffortLevel?
     /// A command a shell tab runs, like "bun run dev". Saved so the tab can
     /// be recognized later.
     var command: String?
@@ -155,7 +161,7 @@ struct TabRecord: Codable, Identifiable, Hashable {
     var symbol: String { provider?.symbol ?? kind.symbol }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, agent, title, diff, previewURL, pageURL, command, filePath, showsChat, initialPrompt, resumeSessionID, claudeAccountID, codexAccountID, review, customTitle
+        case id, kind, agent, title, diff, previewURL, pageURL, command, filePath, showsChat, initialPrompt, resumeSessionID, launchModel, launchEffort, claudeAccountID, codexAccountID, review, customTitle
     }
 
     /// How an agent tab's kind is saved when its agent isn't Claude. A
@@ -190,6 +196,8 @@ struct TabRecord: Codable, Identifiable, Hashable {
         showsChat = try values.decodeIfPresent(Bool.self, forKey: .showsChat)
         initialPrompt = try values.decodeIfPresent(String.self, forKey: .initialPrompt)
         resumeSessionID = try values.decodeIfPresent(String.self, forKey: .resumeSessionID)
+        launchModel = try values.decodeIfPresent(String.self, forKey: .launchModel)
+        launchEffort = (try values.decodeIfPresent(String.self, forKey: .launchEffort)).flatMap(EffortLevel.init(rawValue:))
         claudeAccountID = try values.decodeIfPresent(UUID.self, forKey: .claudeAccountID)
         codexAccountID = try values.decodeIfPresent(UUID.self, forKey: .codexAccountID)
         review = try values.decodeIfPresent(ReviewTarget.self, forKey: .review)
@@ -215,6 +223,8 @@ struct TabRecord: Codable, Identifiable, Hashable {
         try values.encodeIfPresent(showsChat, forKey: .showsChat)
         try values.encodeIfPresent(initialPrompt, forKey: .initialPrompt)
         try values.encodeIfPresent(resumeSessionID, forKey: .resumeSessionID)
+        try values.encodeIfPresent(launchModel, forKey: .launchModel)
+        try values.encodeIfPresent(launchEffort, forKey: .launchEffort)
         try values.encodeIfPresent(claudeAccountID, forKey: .claudeAccountID)
         try values.encodeIfPresent(codexAccountID, forKey: .codexAccountID)
         try values.encodeIfPresent(review, forKey: .review)

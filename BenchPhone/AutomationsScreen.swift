@@ -80,7 +80,7 @@ struct AutomationsScreen: View {
                     Text(automation.name)
                         .font(.system(.callout, design: .rounded, weight: .semibold))
                         .foregroundStyle(PhoneTheme.ink)
-                    Text("\(project) · \(automation.schedule.summary())")
+                    Text(([project, automation.schedule.summary()] + [modelSummary(of: automation)].compactMap { $0 }).joined(separator: " · "))
                         .font(.footnote)
                         .foregroundStyle(PhoneTheme.inkMuted)
                 }
@@ -128,6 +128,14 @@ struct AutomationsScreen: View {
         .padding(14)
         .background(PhoneTheme.surface, in: RoundedRectangle(cornerRadius: PhoneTheme.Radius.card, style: .continuous))
         .opacity(automation.isPaused ? 0.75 : 1)
+    }
+
+    /// "Opus, High" for an automation given a model or an effort, named
+    /// as its agent on the Mac names them.
+    private func modelSummary(of automation: Automation) -> String? {
+        let agents = client.snapshot?.agents ?? []
+        let agent = automation.agent.flatMap { id in agents.first { $0.id == id } } ?? agents.first
+        return automation.modelSummary(models: agent?.catalog?.models ?? [])
     }
 
     /// The switch. One that ended needs to know how long to run for now.

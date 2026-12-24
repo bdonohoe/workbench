@@ -143,6 +143,11 @@ struct AgentLaunch {
     /// The environment variable holding what the agent is told about
     /// `bench` (`BenchCommand.note`), for the same reason as the prompt.
     var noteVariable: String
+    /// The model to start on, as the agent's `--model` takes it, and how
+    /// hard to think. Nil leaves each to the agent, which starts on
+    /// whatever it has saved. An automation's run sets them.
+    var model: String?
+    var effort: EffortLevel?
 }
 
 /// The agents this copy of Workbench can run.

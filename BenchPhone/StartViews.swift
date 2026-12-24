@@ -426,7 +426,7 @@ struct NewAgentView: View {
             // say this is the branch.
             HStack(spacing: 12) {
                 optionLabel("Branch", symbol: "arrow.triangle.branch")
-                TextField("Branch", text: $branch, prompt: Text(ticketID == nil ? "Suggested from the task" : "Linear's branch").font(.subheadline))
+                TextField("Branch", text: $branch, prompt: Text(ticketID == nil ? "Auto" : "Linear's branch").font(.subheadline))
                     .font(.system(.subheadline, design: .monospaced))
                     .foregroundStyle(PhoneTheme.ink)
                     .multilineTextAlignment(.trailing)

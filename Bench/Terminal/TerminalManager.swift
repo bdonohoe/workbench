@@ -173,7 +173,8 @@ final class TerminalSession: TerminalSurfaceDelegate {
                 let claude = AgentSessions.launch(tabID: tab.id, folder: project.path, prompt: tab.initialPrompt,
                                                    resuming: tab.resumeSessionID, account: account,
                                                    agentAccount: codexAccount.id,
-                                                   provider: provider)
+                                                   provider: provider,
+                                                   model: tab.launchModel, effort: tab.launchEffort)
                 launch.environment = claude.environment
                 // The keeper types it in only when it starts the session,
                 // never into one a relay joins again.
@@ -334,7 +335,7 @@ final class TerminalSession: TerminalSurfaceDelegate {
     }
 
     /// The hooks said working or waiting, but the turn ended without them
-    /// hearing: you pressed Esc (the transcript notes it, no hook runs), or
+    /// hearing: you pressed Esc (older versions only note it in the transcript), or
     /// Claude left the terminal. Until the hooks say something new, the
     /// tab is done, so it stops asking you to allow or deny and the phone
     /// can send to it again.
@@ -464,15 +465,34 @@ final class TerminalSession: TerminalSurfaceDelegate {
     }
 
     /// A kept tab's relay ends with an error when its keeper goes away.
-    /// Start the tab again rather than leave it at "Process exited".
-    func terminalChildExited(_ view: TerminalSurfaceView) -> Bool {
-        guard isKept, let manager, SessionKeeper.currentInstance() != keeperInstance else { return false }
+    /// Start the tab again rather than leave it at "Process exited". The
+    /// same goes for an agent something else killed, like a `pkill` in
+    /// another tab that matched too much.
+    func terminalChildExited(_ view: TerminalSurfaceView, after seconds: TimeInterval) -> Bool {
+        guard let manager else { return false }
+        let lostKeeper = isKept && SessionKeeper.currentInstance() != keeperInstance
+        // Antigravity has no hook for quitting, so its record stays behind
+        // either way and says nothing.
+        let signedOff = agent?.id == .antigravity || !AgentSessions.isRunning(tabID: tabID)
+        guard lostKeeper || isAgent && Self.wasKilled(agentSignedOff: signedOff, after: seconds) else { return false }
         // Not from inside Ghostty's callback: this replaces the terminal.
-        DispatchQueue.main.async { [weak self] in
+        // After a kill, first give the keeper a moment to notice whether
+        // the session behind the relay ended too.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (lostKeeper ? 0 : 1)) { [weak self] in
             guard let self else { return }
-            _ = manager.restartIfKeeperLost(self)
+            _ = manager.restart(self)
         }
         return true
+    }
+
+    /// Whether an agent's terminal was ended by something outside it and
+    /// should start again. An agent that quits removes its session record
+    /// first, so one still there means it never got to. (Ghostty can't say:
+    /// on a Mac it reports exit code 0 for a killed program too.) One that
+    /// ended moments after it started might only do it again, so that one
+    /// is left to be seen.
+    nonisolated static func wasKilled(agentSignedOff: Bool, after seconds: TimeInterval) -> Bool {
+        !agentSignedOff && seconds >= 10
     }
 
     func terminalDidClose(_ view: TerminalSurfaceView) {
@@ -668,7 +688,8 @@ final class TerminalManager {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sessions.values.forEach { $0.markSeen() } }
         }
-        // Esc on Claude writes to the transcript but runs no hook, so while
+        // Esc on an older Claude Code (before its Interrupt hook) writes to
+        // the transcript but runs no hook, so while
         // a tab says working or waiting, look at its transcript's new lines
         // now and then. Only the bytes added since last time are read.
         let interruptCheck = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
@@ -884,16 +905,16 @@ final class TerminalManager {
         return (latest.tabID, summary)
     }
 
-    /// The latest finished turn in a project, seen or not: its tab, recap and when.
-    func lastFinish(for project: Project) -> (tabID: UUID, summary: String, at: Date)? {
+    /// The latest finished turn in a project, seen or not: its tab, recap
+    /// and when, and the reply's own Markdown when there's no recap.
+    func lastFinish(for project: Project) -> (tabID: UUID, summary: String, closing: String?, at: Date)? {
         project.tabs.compactMap { sessions[$0.id] }
-            .compactMap { session -> (UUID, String, Date)? in
+            .compactMap { session -> (tabID: UUID, summary: String, closing: String?, at: Date)? in
                 guard let details = session.details, let summary = details.summary, let at = details.stoppedAt,
                       at >= (details.promptAt ?? .distantPast) else { return nil }
-                return (session.tabID, summary, at)
+                return (session.tabID, summary, details.closing, at)
             }
-            .max { $0.2 < $1.2 }
-            .map { (tabID: $0.0, summary: $0.1, at: $0.2) }
+            .max { $0.at < $1.at }
     }
 
     /// One line per Claude tab, in tab order, for a project with several.
@@ -1427,6 +1448,9 @@ final class TerminalManager {
     /// is a click away.
     func companionReplyProblem(tabID: UUID, here: Bool = false) -> String? {
         guard let session = sessions[tabID], session.isAgent else { return "That isn't a \(words(tabID).name) tab." }
+        // The next key closes a terminal whose program has ended, and an
+        // agent that was killed never got to say it stopped.
+        if session.view.processExited { return "\(words(tabID).name) stopped in this tab. Close the tab, then open the chat again to pick it up." }
         guard session.remoteHost == nil else { return "This tab is logged in to \(session.remoteHost!). Messages can only be sent to \(words(tabID).name) on this Mac." }
         if let prompt = startupPrompt(tabID: tabID) {
             return "\(words(tabID).product) \(prompt.blocker). Answer that first."
@@ -1528,10 +1552,18 @@ final class TerminalManager {
     /// shell exit. Claude resumes its conversation. False if the keeper
     /// is still the same one, so the session really ended.
     func restartIfKeeperLost(_ session: TerminalSession) -> Bool {
-        guard SessionKeeper.currentInstance() != session.keeperInstance,
+        guard SessionKeeper.currentInstance() != session.keeperInstance else { return false }
+        return restart(session)
+    }
+
+    /// Starts a tab again in place, with its agent resuming the
+    /// conversation, or joining it if only its relay ended. False if the
+    /// tab is closed, or was started again already.
+    func restart(_ session: TerminalSession) -> Bool {
+        guard sessions[session.tabID] === session,
               let project = store?.project(session.projectID),
               let tab = project.tabs.first(where: { $0.id == session.tabID }) else { return false }
-        RestartRecovery.shared.noteStopped(tab.id)
+        if !session.isKept || !SessionKeeper.rejoin(tab.id) { RestartRecovery.shared.noteStopped(tab.id) }
         sessions[tab.id] = nil
         session.view.removeFromSuperview()
         session.view.close()

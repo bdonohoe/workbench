@@ -177,6 +177,7 @@ public enum BenchSymbol {
         "minus.circle": "minus-circle-line",
         "arrow.up.circle": "arrow-up-circle-line",
         "arrow.up.circle.fill": "arrow-up-circle-fill",
+        "arrow.down.circle": "arrow-down-circle-line",
         "arrow.down.circle.fill": "arrow-down-circle-fill",
     ]
 

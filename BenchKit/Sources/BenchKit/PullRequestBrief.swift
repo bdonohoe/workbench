@@ -219,16 +219,13 @@ public struct PullRequestBrief: Codable, Equatable, Sendable {
         return text
     }
 
-    /// Files whose diffs say nothing a reader needs: lockfiles and what
-    /// tools generate.
+    /// Files whose diffs say nothing a reader needs: what tools generate,
+    /// and Xcode's project and string files, which people do change but
+    /// which are mostly machinery to read.
     static func isNoise(_ path: String) -> Bool {
         let name = (path as NSString).lastPathComponent.lowercased()
-        let names: Set<String> = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "package.resolved", "podfile.lock",
-                                  "cargo.lock", "gemfile.lock", "composer.lock", "poetry.lock", "uv.lock", "go.sum",
-                                  "bun.lockb", "bun.lock", "project.pbxproj"]
-        if names.contains(name) { return true }
-        return [".min.js", ".min.css", ".map", ".snap", ".generated.swift", ".pb.swift", ".pb.go", ".xcstrings"]
-            .contains { name.hasSuffix($0) }
+        return GeneratedFiles.kind(of: path) != nil || name == "project.pbxproj"
+            || name.hasSuffix(".xcstrings") || name.hasSuffix(".map")
     }
 
     /// What the model is given, and which files were left out or cut short.

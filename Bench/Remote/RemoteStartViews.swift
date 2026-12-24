@@ -131,7 +131,7 @@ struct RemoteNewAgentSheet: View {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
                     Text("Branch").gridColumnAlignment(.trailing)
-                    TextField("Suggested from the task", text: $branch)
+                    TextField("Branch", text: $branch, prompt: Text("Auto"))
                         .textFieldStyle(.roundedBorder)
                         .font(.ui(size: 13, design: .monospaced))
                 }

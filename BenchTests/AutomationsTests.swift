@@ -329,6 +329,33 @@ struct AutomationDraftTests {
         #expect(draft.schedule == AutomationSchedule(every: .hour, minute: 30))
     }
 
+    @Test func aRunsModelAndEffortGoToItsAgentAsFlags() {
+        func typed(_ provider: any AgentProvider, model: String? = "opus", effort: EffortLevel? = .high) -> String {
+            let tab = UUID()
+            defer { AgentSessions.forget(tabID: tab) }
+            return AgentSessions.launch(tabID: tab, folder: "/tmp", prompt: "x", provider: provider, model: model, effort: effort).input
+        }
+        #expect(typed(Agents.claude).contains(" --model 'opus' --effort high "))
+        #expect(typed(Agents.codex).contains(#" -m 'opus' -c 'model_reasoning_effort="high"' "#))
+        #expect(typed(Agents.antigravity).contains(" --model 'opus' --effort high "))
+        // Only what was asked for: the rest is the agent's own.
+        #expect(typed(Agents.claude, model: nil).contains(" --effort high "))
+        #expect(!typed(Agents.claude, model: nil).contains("--model"))
+        for agent in Agents.all {
+            let plain = typed(agent, model: nil, effort: nil)
+            #expect(!plain.contains("--model") && !plain.contains(" -m ") && !plain.contains("effort"))
+        }
+    }
+
+    @Test func aTabKeepsItsModelUntilItsAgentStarts() throws {
+        var tab = TabRecord(kind: .agent, initialPrompt: "Sweep up")
+        tab.launchModel = "opus"
+        tab.launchEffort = .max
+        let back = try JSONDecoder().decode(TabRecord.self, from: JSONEncoder().encode(tab))
+        #expect(back.launchModel == "opus")
+        #expect(back.launchEffort == .max)
+    }
+
     @Test func editingStartsFromWhatWasSaved() {
         for schedule in [AutomationSchedule(every: .hour, minute: 15), AutomationSchedule(every: .day, hour: 9, minute: 30),
                          AutomationSchedule(every: .weekday, hour: 7), AutomationSchedule(every: .week(weekday: 2), hour: 3),
@@ -341,6 +368,21 @@ struct AutomationDraftTests {
             #expect(draft.agent == saved.agent)
             #expect(draft.resolvedName == "Sweep")
         }
+    }
+
+    @Test func theSheetKeepsItsModelAndDropsOneTheAgentDoesntHave() {
+        let saved = Automation(name: "Sweep", prompt: "Sweep up", projectID: UUID(), model: "opus", effort: .xhigh,
+                               schedule: AutomationSchedule(every: .day, hour: 7))
+        var draft = AutomationDraft(saved)
+        #expect(draft.automation.model == "opus")
+        #expect(draft.automation.effort == .xhigh)
+        // Still Claude: nothing changes.
+        draft.keepOnly(whatIsIn: .claude)
+        #expect(draft.model == "opus" && draft.effort == .xhigh)
+        // Another agent, with its own models and fewer effort levels.
+        draft.keepOnly(whatIsIn: AgentCatalog(models: [ModelChoice(alias: "gpt", name: "GPT")], efforts: [.low, .high], quickCommands: [], features: []))
+        #expect(draft.model == nil && draft.effort == nil)
+        #expect(draft.automation.model == nil && draft.automation.effort == nil)
     }
 
     @Test func anEndedOneTurnsBackOnOnlyWithANewEndDate() {

@@ -28,8 +28,11 @@ struct ProjectRail: View {
             ScrollView {
                 VStack(spacing: 4) {
                     ForEach(projects) { project in
-                        RailProjectButton(project: project, isSelected: isSelected(project))
-                        ForEach(store.worktrees(of: project.id)) { worktree in
+                        let hidden = store.sidebarWorktrees(of: project.id).hidden
+                        RailProjectButton(project: project, isSelected: isSelected(project), hidden: hidden)
+                        ForEach(store.worktrees(of: project.id).filter { worktree in
+                            !hidden.contains { $0.id == worktree.id }
+                        }) { worktree in
                             RailProjectButton(project: worktree, isSelected: isSelected(worktree))
                         }
                     }
@@ -70,11 +73,13 @@ private struct RailProjectButton: View {
     @Environment(ProjectIcons.self) private var icons
     let project: Project
     let isSelected: Bool
+    /// Worktrees folded away in the sidebar. Its mark speaks for them too.
+    var hidden: [Project] = []
     @State private var isHovering = false
     @State private var isPressed = false
 
     var body: some View {
-        let activity = terminals.activity(for: project)
+        let activity = TabActivity.mostNotable(([project] + hidden).map { terminals.activity(for: $0) }) ?? .idle
         let size: CGFloat = project.isWorktree ? 20 : 28
         ProjectIcon(project: project, image: icons.image(for: project), size: size)
             .frame(width: 38, height: project.isWorktree ? 28 : 38)

@@ -37,6 +37,9 @@ final class BenchCommandRunner {
     var automations: Automations?
     /// Looks at browser tabs for `bench page`.
     var pages: PageControl?
+    /// `bench tailscale-port`: moves Tailscale Serve to this port, or with
+    /// nil just says which one it's on. Returns what to tell the user.
+    var tailscalePort: ((UInt16?) async -> (ok: Bool, message: String))?
 
     init(store: AppStore, terminals: TerminalManager, snapshots: CompanionSnapshots) {
         self.store = store
@@ -106,6 +109,7 @@ final class BenchCommandRunner {
         case "ports": try ports(call)
         case "show": try show(call)
         case "notify": try notify(call)
+        case "tailscale-port": try await tailscalePort(call)
         case "usage": try usage(call)
         case "pr": try pullRequest(call)
         case "projects": projects(call)
@@ -889,7 +893,7 @@ final class BenchCommandRunner {
             } catch {
                 throw Self.fail("Couldn't write \(file.path): \(error.localizedDescription)")
             }
-            store.openPreview(file, in: project.id)
+            store.openPreview(file, in: project.id, askedBy: call.request.tabID)
             return """
                 Made \(LocalArtifacts.folder)/\(file.lastPathComponent) and opened it in a tab in \(label(project)).
                 Full path: \(file.path)
@@ -904,7 +908,7 @@ final class BenchCommandRunner {
                 throw call.usage("Say which one, by its name or path.")
             }
             let file = try artifactFile(named: name, in: folder, project: project, from: call.request.folder)
-            store.openPreview(file, in: project.id)
+            store.openPreview(file, in: project.id, askedBy: call.request.tabID)
             return "Opened \(file.lastPathComponent) in a tab in \(label(project))."
         }
     }
@@ -1045,6 +1049,22 @@ final class BenchCommandRunner {
             }
             agent = found
         }
+        // Named as the agent that will run it names them.
+        let catalog = (agent ?? Agents.standard).catalog
+        var model: String?
+        if let given = call.arguments.values["model"] {
+            guard let named = catalog.model(named: given).nilIfEmpty else { throw call.usage("Say which model with --model, like --model opus.") }
+            model = named
+        }
+        var effort: EffortLevel?
+        if let given = call.arguments.values["effort"] {
+            guard let level = catalog.effort(named: given) else {
+                let levels = catalog.efforts.map(\.rawValue).joined(separator: ", ")
+                throw call.usage(levels.isEmpty ? "\((agent ?? Agents.standard).name) has no effort setting, so leave out --effort."
+                                 : "“\(given)” isn't an effort level. Give --effort \(levels).")
+            }
+            effort = level
+        }
         let name = call.arguments.values["name"]?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? Automation.suggestedName(from: prompt)
         guard !automations.all.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw Self.fail("There's already an automation called “\(name)”. Give this one another --name, or remove that one first.")
@@ -1063,13 +1083,14 @@ final class BenchCommandRunner {
         if let lastDay, let first = schedule.next(after: .now), CalendarDay(first) > lastDay {
             throw call.usage("It would end before it ever ran: its first run would be \(Automations.when(first)). Give a later --until.")
         }
-        let automation = Automation(name: name, prompt: prompt, projectID: project.id, agent: agent?.id, schedule: schedule,
+        let automation = Automation(name: name, prompt: prompt, projectID: project.id, agent: agent?.id, model: model, effort: effort, schedule: schedule,
                                     place: call.arguments.has("in-folder") ? .folder : .branch, lastDay: lastDay,
                                     catchesUp: !call.arguments.has("skip-missed"), usageLimit: usageLimit)
         automations.add(automation)
         let next = automations.automation(automation.id)?.nextRun().map { " First run: \(Automations.when($0))." } ?? ""
         let place = automation.place == .folder ? "in a new tab in \(project.name)'s folder" : "on a new branch of \(project.name)"
-        return "Made the automation “\(name)”: \(schedule.summary().lowercasedFirst), \(place).\(next)\(Self.ending(lastDay))\n"
+        let runsOn = automation.modelSummary(models: catalog.models).map { " It runs on \($0)." } ?? ""
+        return "Made the automation “\(name)”: \(schedule.summary().lowercasedFirst), \(place).\(runsOn)\(next)\(Self.ending(lastDay))\n"
             + "`bench schedule list` shows how its runs went, and `bench schedule run \"\(name)\"` tries it now."
     }
 
@@ -1092,6 +1113,8 @@ final class BenchCommandRunner {
                                         "runsIn": automation.place == .folder ? "the project folder" : "a new branch",
                                         "paused": automation.isPaused]
             if let agent = automation.agent { entry["agent"] = agent.rawValue }
+            if let model = automation.model { entry["model"] = model }
+            if let effort = automation.effort { entry["effort"] = effort.rawValue }
             if let reason = automation.pausedReason { entry["pausedBecause"] = reason }
             if let lastDay = automation.lastDay { entry["until"] = lastDay.text }
             if automation.hasEnded() { entry["ended"] = true }
@@ -1115,6 +1138,10 @@ final class BenchCommandRunner {
             } else if let next = (entry["next"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) {
                 lines.append("  Next: \(Automations.when(next)).")
             }
+            if entry["model"] != nil || entry["effort"] != nil {
+                let parts = [entry["model"].map { "\($0)" }, entry["effort"].map { "\($0) effort" }].compactMap { $0 }
+                lines.append("  Runs on \(parts.joined(separator: ", ")).")
+            }
             if entry["ended"] == nil, let until = entry["until"] { lines.append("  Last day: \(until).") }
             if let last = entry["lastRun"] as? [String: Any] {
                 var line = "  Last run: \(last["state"] ?? "")"
@@ -1128,6 +1155,23 @@ final class BenchCommandRunner {
             }
             return lines.joined(separator: "\n")
         }.joined(separator: "\n")
+    }
+
+    private func tailscalePort(_ call: Call) async throws -> String {
+        guard let tailscalePort else { throw Self.fail("Workbench isn't ready yet.") }
+        var port: UInt16?
+        if let text = call.arguments.positional.first {
+            guard !call.arguments.has("reset") else { throw call.usage("Give a port or --reset, not both.") }
+            guard let value = Int(text).flatMap(Companion.validPort) else {
+                throw call.usage("The port has to be a number from 1 to 65535.")
+            }
+            port = value
+        } else if call.arguments.has("reset") {
+            port = TailscaleServeConfig.defaultPort
+        }
+        let result = await tailscalePort(port)
+        guard result.ok else { throw Self.fail(result.message) }
+        return result.message
     }
 
     // MARK: Where things stand

@@ -58,8 +58,8 @@ struct CompanionSnapshots {
                 hasHiddenWorktrees: project.isWorktree ? nil : project.hiddenWorktrees?.isEmpty == false,
                 notifiesPhone: store.notifiesPhone(project.id),
                 claudeAccountID: store.claudeAccountID(for: project.id),
-                uncommittedAdditions: uncommitted?.reduce(0) { $0 + $1.additions },
-                uncommittedDeletions: uncommitted?.reduce(0) { $0 + $1.deletions },
+                uncommittedAdditions: uncommitted?.headline.additions,
+                uncommittedDeletions: uncommitted?.headline.deletions,
                 ticket: project.linear.map { CompanionTicket(identifier: $0.identifier, url: $0.url) },
                 servers: ports.servers(for: project).map { CompanionDevServer(port: $0.port.port, tabTitle: $0.tabTitle) },
                 artifactTabs: artifacts.open(in: project))
@@ -151,6 +151,7 @@ struct CompanionSnapshots {
             command: details?.command,
             permissionMode: terminals.permissionMode(tabID: tab.id)?.rawValue,
             isStarting: terminals.isStartingClaude(tabID: tab.id))
+        snapshot.closing = details?.closing
         // Claude's sessions say nothing, as they always have, so phones
         // and Macs that predate other agents read them the same.
         if let agent = session.agent, agent.id != AgentID.standard {
@@ -264,7 +265,7 @@ struct CompanionSnapshots {
     static var agentOptions: [CompanionAgentOption] {
         let standard = Agents.standard
         return ([standard] + Agents.offered.filter { $0.id != standard.id })
-            .map { CompanionAgentOption(id: $0.id, name: $0.name, symbol: $0.symbol) }
+            .map { CompanionAgentOption(id: $0.id, name: $0.name, symbol: $0.symbol, catalog: $0.catalog) }
     }
 
     /// Opens an agent tab and starts it right away, since nobody is going
@@ -515,7 +516,7 @@ struct CompanionSnapshots {
         }
     }
 
-    private static func pullRequest(_ pr: PullRequestInfo) -> CompanionPullRequest {
+    static func pullRequest(_ pr: PullRequestInfo) -> CompanionPullRequest {
         let state: CompanionPullRequest.State = switch pr.state {
         case .open: .open
         case .draft: .draft

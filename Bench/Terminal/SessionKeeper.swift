@@ -101,6 +101,14 @@ enum SessionKeeper {
         runningAtLaunch.remove(tabID) != nil
     }
 
+    /// Has a tab whose relay was cut off join its session again when its
+    /// terminal starts over. False if the session itself has ended.
+    static func rejoin(_ tabID: UUID) -> Bool {
+        guard liveTabs()?.contains(tabID) == true else { return false }
+        runningAtLaunch.insert(tabID)
+        return true
+    }
+
     /// Ends sessions left running for tabs that no longer exist, like one
     /// closed just as Workbench crashed.
     static func endLeftovers(keeping tabIDs: Set<UUID>) {

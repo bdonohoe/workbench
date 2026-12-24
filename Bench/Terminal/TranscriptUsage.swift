@@ -80,8 +80,8 @@ nonisolated struct TranscriptInfo: Equatable, Sendable {
     /// The model's name, like "Opus 5.5", even before Claude's first reply
     /// when you've picked one with /model.
     var model: String?
-    /// The effort level set with /effort since the last model switch, like
-    /// "high", and when.
+    /// The effort level of the latest reply, or one set with /effort since,
+    /// like "high", and when. Cleared by a model switch.
     var effort: String?
     var effortAt: Date?
     var checklist: [ChecklistItem] = []

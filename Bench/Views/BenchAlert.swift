@@ -91,7 +91,7 @@ final class BenchAlert {
         let palette = theme.chatPalette
         let still = AlertMotion.isStill
         let content = AlertFace(title: messageText, message: informativeText, isCritical: alertStyle == .critical,
-                                accessory: accessoryView, buttons: buttons, choose: choose, marksLand: !still)
+                                accessory: accessoryView, buttons: buttons, choose: choose)
             .modifier(AlertStage())
             .environment(\.companionPalette, palette)
         let host = NSHostingView(rootView: content)
@@ -160,9 +160,9 @@ final class BenchAlert {
     }
 }
 
-/// How an alert comes and goes. It pops up from a little small and a
-/// little low, past its size and back; it leaves quicker than it came,
-/// shrinking and sinking as it fades.
+/// How an alert comes and goes. It settles into place from slightly small
+/// and slightly low, without a visible bounce, and leaves quicker than it
+/// came. It moves as one piece: nothing inside it has an entrance of its own.
 ///
 /// These are Core Animation's own animations on the alert's layer, which
 /// keep running while the app is busy: what was asked for often starts
@@ -181,13 +181,13 @@ private enum AlertMotion {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 1
-        fade.duration = 0.12
+        fade.duration = 0.16
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(fade, forKey: "fade")
         guard !still else { return }
-        let pop = CASpringAnimation(perceptualDuration: 0.32, bounce: 0.42)
+        let pop = CASpringAnimation(perceptualDuration: 0.3, bounce: 0.15)
         pop.keyPath = "transform"
-        pop.fromValue = transform(scale: 0.82, rise: -12, in: layer.bounds)
+        pop.fromValue = transform(scale: 0.94, rise: -8, in: layer.bounds)
         pop.toValue = CATransform3DIdentity
         pop.duration = pop.settlingDuration
         layer.add(pop, forKey: "move")
@@ -208,13 +208,13 @@ private enum AlertMotion {
         if !still {
             let sink = CABasicAnimation(keyPath: "transform")
             sink.fromValue = from
-            sink.toValue = transform(scale: 0.9, rise: -8, in: layer.bounds)
+            sink.toValue = transform(scale: 0.97, rise: -4, in: layer.bounds)
             moves.append(sink)
         }
         layer.removeAllAnimations()
         for (index, move) in moves.enumerated() {
-            move.duration = 0.15
-            move.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            move.duration = 0.13
+            move.timingFunction = CAMediaTimingFunction(name: .easeOut)
             // Held at the end: the window is taken away a moment later.
             move.fillMode = .forwards
             move.isRemovedOnCompletion = false
@@ -308,7 +308,8 @@ private final class AlertPanel: NSPanel {
             let composing = (firstResponder as? NSTextView)?.hasMarkedText() ?? false
             let period = event.charactersIgnoringModifiers == "." && event.modifierFlags.contains(.command)
             switch event.keyCode {
-            case 36, 76 where !composing:
+            // `where` covers only the pattern it follows, so each key has its own.
+            case 36 where !composing, 76 where !composing:
                 pressDefault?()
                 return
             case 53 where !composing:
@@ -334,11 +335,8 @@ private struct AlertFace: View {
     let accessory: NSView?
     let buttons: [BenchAlert.Button]
     let choose: (Int) -> Void
-    /// The mark at the top lands a beat after the alert does.
-    var marksLand = false
 
     @Environment(\.companionPalette) private var palette
-    @State private var markLanded = false
 
     static let shape = RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous)
     private static let width: CGFloat = 320
@@ -355,12 +353,7 @@ private struct AlertFace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             mark
-                .scaleEffect(marksLand && !markLanded ? 0.4 : 1)
-                .rotationEffect(.degrees(marksLand && !markLanded ? -18 : 0))
                 .padding(.bottom, 14)
-                .onAppear {
-                    withAnimation(.spring(duration: 0.45, bounce: 0.5).delay(0.06)) { markLanded = true }
-                }
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(palette.ink)

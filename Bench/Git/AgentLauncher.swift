@@ -13,7 +13,8 @@ enum AgentLauncher {
     /// puts the worktree on that pull request's branch, under `branch`.
     static func start(parent: Project, branch: String, base: String?, prompt: String?, files: [String], command: String?,
                       select: Bool = true, savesSetup: Bool = true, store: AppStore, terminals: TerminalManager,
-                      agent: AgentID? = nil, pictures: [Data] = [], pullRequest: Int? = nil,
+                      agent: AgentID? = nil, model: String? = nil, effort: EffortLevel? = nil,
+                      pictures: [Data] = [], pullRequest: Int? = nil,
                       prepare: ((URL) throws -> Void)? = nil) async throws -> UUID {
         let branch = branch.trimmingCharacters(in: .whitespaces)
         let command = command?.trimmingCharacters(in: .whitespaces).nilIfEmpty
@@ -32,7 +33,8 @@ enum AgentLauncher {
         if savesSetup { store.setWorktreeSetup(files: files, command: command, for: parent.id) }
         // Its tabs take the host's environment, so know it before they open.
         _ = await CodeHosts.host(for: folder)
-        let id = store.addWorktree(parent: parent, path: folder.path, branch: branch, base: base, prompt: prompt, setupCommand: command, select: select, agent: agent)
+        let id = store.addWorktree(parent: parent, path: folder.path, branch: branch, base: base, prompt: prompt, setupCommand: command, select: select, agent: agent,
+                                   model: model, effort: effort)
         if let worktree = store.project(id) {
             for tab in worktree.tabs { _ = terminals.session(for: tab, in: worktree) }
         }
