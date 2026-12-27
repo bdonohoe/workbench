@@ -39,6 +39,7 @@ struct RemoteProjectView: View {
                 tabRow
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .findableTab()
             }
             .canvasCard()
             .padding([.horizontal, .bottom], TerminalCard.margin)

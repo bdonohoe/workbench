@@ -10,8 +10,6 @@ struct MarkdownFileView: View {
     let folder: URL
     /// Opens a linked file that's on disk in a tab.
     let openFile: (URL) -> Void
-    /// Whether this tab has the keys, for ⌘F.
-    var isFocused = true
 
     /// About 75 characters of the 15pt body text, wider as ⌘+ grows it.
     static let column: CGFloat = 660
@@ -98,7 +96,9 @@ struct MarkdownFileView: View {
                     .onChange(of: finding) { _, open in if open { reveal(proxy) } }
             }
         }
-        .background { shortcuts }
+        .onFind([.find, .next, .previous]) { command in
+            if command == .find || !finding { open() } else { step(forward: command == .next) }
+        }
     }
 
     private var preview: some View {
@@ -207,22 +207,6 @@ struct MarkdownFileView: View {
         .accessibilityLabel(help)
     }
 
-    /// ⌘F opens the bar (or picks its text again), ⌘G goes to the next
-    /// match. Out of sight: the bar is the control.
-    private var shortcuts: some View {
-        ZStack {
-            Button("Find") { open() }
-                .keyboardShortcut("f")
-            Button("Find Next") { step(forward: true) }
-                .keyboardShortcut("g")
-                .disabled(!finding)
-        }
-        .disabled(!isFocused)
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
-    }
-
     private func open() {
         // Picks up what was last looked for, here or in another app.
         if query.isEmpty, let last = NSPasteboard(name: .find).string(forType: .string) {
@@ -266,10 +250,7 @@ struct MarkdownFileView: View {
     /// Shares the query with other find bars, as Mac apps do, so Source
     /// picks it up too.
     private func saveToFindPasteboard() {
-        guard !query.isEmpty else { return }
-        let board = NSPasteboard(name: .find)
-        board.clearContents()
-        board.setString(query, forType: .string)
+        FindTarget.search(for: query)
     }
 
     /// The file in pieces that draw one at a time.

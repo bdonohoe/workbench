@@ -20,8 +20,6 @@ struct FileView: View {
     @State private var content: FileContent?
     @State private var marks: [Int: ChangeMark] = [:]
     @State private var jump = ChangeJump()
-    /// Counts ⌘F presses while the text shows, to open its find bar.
-    @State private var findRequests = 0
     /// For a Markdown file, whether it shows as text rather than rendered.
     @AppStorage("markdownFilesShowSource") private var showsMarkdownSource = false
     /// The same for an SVG: its source rather than the drawing.
@@ -70,18 +68,6 @@ struct FileView: View {
     private var change: FileChange? {
         guard let snapshot = repos.monitor(for: project).snapshot else { return nil }
         return (snapshot.unstaged + snapshot.staged + snapshot.againstBase).first { $0.path == path }
-    }
-
-    /// ⌘F opens the text's find bar even before the text has been
-    /// clicked, which is when the menu's Find has nothing to send it to.
-    /// Out of sight: the bar it opens is the control.
-    private var findShortcut: some View {
-        Button("Find") { findRequests += 1 }
-            .keyboardShortcut("f")
-            .disabled(!isFocused)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -151,11 +137,10 @@ struct FileView: View {
             } else if showsRendered, rendersSVG, case .text(let text) = shown {
                 ImageFileView(data: Data(text.utf8), enlarges: true)
             } else if showsRendered, case .text(let text) = shown {
-                MarkdownFileView(text: text, folder: url.deletingLastPathComponent(), openFile: openLinked, isFocused: isFocused)
+                MarkdownFileView(text: text, folder: url.deletingLastPathComponent(), openFile: openLinked)
             } else {
                 FileContentView(content: shown, path: path, marks: isEdited ? [:] : marks, jump: jump, onRunOut: runOut,
-                                editor: FileEditor(edit: edit), findRequests: findRequests, elsewhere: elsewhere)
-                    .background { findShortcut }
+                                editor: FileEditor(edit: edit), elsewhere: elsewhere)
             }
         }
         .background(TerminalTheme.shared.canvas)
@@ -435,8 +420,6 @@ struct FileContentView: View {
     var onRunOut: (Bool) -> Void = { _ in }
     /// Set to let the text be edited.
     var editor: FileEditor?
-    /// Goes up by one for each request to open the find bar.
-    var findRequests = 0
     /// Set to offer a file that's too big another place to open.
     var elsewhere: FileElsewhere?
     @AppStorage("fileViewWraps") private var wraps = false
@@ -447,8 +430,7 @@ struct FileContentView: View {
             ProgressView().controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .text(let text):
-            CodeTextView(text: text, wraps: wraps, path: path, marks: marks, jump: jump, onRunOut: onRunOut, onEdit: editor?.edit,
-                         findRequests: findRequests)
+            CodeTextView(text: text, wraps: wraps, path: path, marks: marks, jump: jump, onRunOut: onRunOut, onEdit: editor?.edit)
         case .image(let data):
             ImageFileView(data: data)
         case .binary(let size):
@@ -507,14 +489,11 @@ struct CodeTextView: NSViewRepresentable {
     var onRunOut: (Bool) -> Void = { _ in }
     /// Called with the whole text after each edit. Nil is read only.
     var onEdit: ((String) -> Void)?
-    /// Goes up by one for each request to open the find bar.
-    var findRequests = 0
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         /// The text last sent off to be colored.
         var colored: String?
         var jump = 0
-        var findRequests = 0
         var onEdit: ((String) -> Void)?
         weak var container: CodeTextContainer?
         /// The coloring on its way, dropped when more is typed.
@@ -547,7 +526,7 @@ struct CodeTextView: NSViewRepresentable {
         view.setText(text)
         view.setWraps(wraps)
         context.coordinator.container = view
-        context.coordinator.findRequests = findRequests
+        view.findTarget = context.environment.findTarget
         return view
     }
 
@@ -570,10 +549,6 @@ struct CodeTextView: NSViewRepresentable {
                 let forward = jump.forward
                 DispatchQueue.main.async { onRunOut(forward) }
             }
-        }
-        if findRequests != context.coordinator.findRequests {
-            context.coordinator.findRequests = findRequests
-            DispatchQueue.main.async { view.showFindBar() }
         }
         guard let path, context.coordinator.colored != text else { return }
         // While typing, wait for a pause rather than coloring every key.
@@ -767,13 +742,48 @@ final class CodeTextContainer: NSView {
         }
     }
 
-    /// Gives the text the keys and opens its find bar, as the menu's Find
-    /// would if the text already had them.
-    func showFindBar() {
-        window?.makeFirstResponder(textView)
-        let action = NSMenuItem()
-        action.tag = NSTextFinder.Action.showFindInterface.rawValue
-        textView.performTextFinderAction(action)
+    /// The tab this is in, for Edit > Find.
+    weak var findTarget: FindTarget?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        attachFind()
+    }
+
+    /// Waits for the views to finish updating, since the menu follows this.
+    private func attachFind() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard window != nil else {
+                findTarget?.detach(self)
+                return
+            }
+            var commands: Set<FindCommand> = [.find, .next, .previous, .useSelection, .jumpToSelection]
+            if textView.isEditable { commands.insert(.replace) }
+            findTarget?.attach(self, commands: commands) { [weak self] in self?.find($0) }
+        }
+    }
+
+    private func find(_ command: FindCommand) {
+        switch command {
+        case .find:
+            window?.makeFirstResponder(textView)
+            perform(.showFindInterface)
+        case .replace:
+            window?.makeFirstResponder(textView)
+            perform(.showReplaceInterface)
+        case .next: perform(.nextMatch)
+        case .previous: perform(.previousMatch)
+        case .useSelection: perform(.setSearchString)
+        case .jumpToSelection: textView.centerSelectionInVisibleArea(nil)
+        }
+    }
+
+    private func perform(_ action: NSTextFinder.Action) {
+        // A text view reads which action it is from its sender's tag.
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        textView.performTextFinderAction(sender)
     }
 
     func setText(_ text: String) {
@@ -788,6 +798,7 @@ final class CodeTextContainer: NSView {
     func setEditable(_ editable: Bool) {
         guard textView.isEditable != editable else { return }
         textView.isEditable = editable
+        attachFind()
         textView.allowsUndo = editable
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false

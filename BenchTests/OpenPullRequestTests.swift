@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Bench
 
-/// ⇧⌘G and the ⌘K bar's "Open Pull Request" come from the same lookups in
+/// ⌥⌘G and the ⌘K bar's "Open Pull Request" come from the same lookups in
 /// AppActions, so they agree: the URL comes from the project on screen
 /// (or its Mac when it's on another one), and the command bar lists the
 /// action only when there's a pull request to open.
@@ -53,7 +53,7 @@ struct OpenPullRequestTests {
         let entry = try #require(actions.commandBarActions(pullRequests: pullRequests, macs: RemoteMacs())
             .first { $0.id == "open-pull-request" })
         #expect(entry.title == "Open Pull Request #11")
-        #expect(entry.shortcut == "⇧⌘G")
+        #expect(entry.shortcut == "⌥⌘G")
         #expect(entry.keywords == ["pr", "github", "browser", "review"])
     }
 
