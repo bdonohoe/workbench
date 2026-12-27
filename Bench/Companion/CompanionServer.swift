@@ -64,7 +64,8 @@ final class CompanionServer {
     @ObservationIgnored private var lastPages: [PageActivity] = []
     @ObservationIgnored let token: () -> String
     // Results are kept, and only go to clients that asked for them.
-    @ObservationIgnored let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true))
+    @ObservationIgnored let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true), format: { Agents.transcripts(for: $0).format },
+                                                                  shrink: { MarkdownImages.attach(&$0, transcript: $1); ImagePreviews.shared.shrinkNow(&$0) })
     @ObservationIgnored private var lastTheme: TerminalColors?
     @ObservationIgnored private var lastPlanUsage: PlanUsage?
     @ObservationIgnored private var lastChanges: [UUID: ChangesSnapshot] = [:]

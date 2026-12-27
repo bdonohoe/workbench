@@ -46,7 +46,7 @@ struct ProjectMenu: ToolbarContent {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if inspector == nil {
+                    if inspector == nil, !client.isHeadless {
                         NavigationLink(value: ChangesRoute(projectID: projectID)) {
                             Label("Changes", benchSymbol: "plus.forwardslash.minus")
                         }
