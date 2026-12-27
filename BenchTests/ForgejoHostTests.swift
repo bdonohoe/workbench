@@ -77,6 +77,75 @@ struct ForgejoHostTests {
         #expect(!ForgejoHost.isHead(of: json(merged), branch: "new-symbols", owner: "claude"))
     }
 
+    private func pull(_ number: Int, _ branch: String, into base: String = "main", state: String = "closed", owner: String = "Team") -> [String: Any] {
+        ["number": number, "state": state, "head": ["ref": branch, "repo": ["owner": ["login": owner]]], "base": ["ref": base]]
+    }
+
+    /// What `find` picks when the server has these answers, by path, and
+    /// what it asked for.
+    private func find(_ branch: String, base: String? = "origin/main", _ answers: [String: Any]) -> (number: Int?, asked: [String]) {
+        var asked: [String] = []
+        let found = ForgejoHost.find(branch: branch, owner: "Team", base: base, in: "Team/app") { path in
+            asked.append(path)
+            return answers.first { path.hasSuffix($0.key) }?.value
+        }
+        return (found?["number"] as? Int, asked)
+    }
+
+    @Test func findsAPullRequestIntoAnyBase() {
+        #expect(find("fix", ["head=fix": [pull(3, "fix", into: "develop", state: "open")]]).number == 3)
+        // Among open ones, the one into the project's base.
+        let both = [pull(4, "fix", into: "develop", state: "open"), pull(3, "fix", into: "release/1.0", state: "open")]
+        #expect(find("fix", base: "origin/release/1.0", ["head=fix": both]).number == 3)
+        #expect(find("fix", base: "release/1.0", ["head=fix": both]).number == 3)
+        #expect(find("fix", base: nil, ["head=fix": both]).number == 4)
+    }
+
+    @Test func aReusedBranchShowsItsOpenPullRequestThenItsNewest() {
+        #expect(find("dev", ["head=dev": [pull(10, "dev"), pull(20, "dev", state: "open"), pull(30, "dev")]]).number == 20)
+        #expect(find("dev", ["head=dev": [pull(109, "dev"), pull(111, "dev"), pull(110, "dev")]]).number == 111)
+        // Even when the older one was into the project's base.
+        #expect(find("dev", ["head=dev": [pull(10, "dev"), pull(20, "dev", into: "develop")]]).number == 20)
+        // Someone else's branch of the same name isn't this one.
+        #expect(find("dev", ["head=dev": [pull(40, "dev", state: "open", owner: "claude")]]).number == nil)
+        // A pull request the server couldn't read doesn't hide the others.
+        #expect(find("dev", ["head=dev": [NSNull(), pull(20, "dev")] as [Any]]).number == 20)
+    }
+
+    @Test func escapesABranchsName() {
+        let (number, asked) = find("fix/#12-50%", ["head=fix%2F%2312-50%25": [pull(12, "fix/#12-50%")]])
+        #expect(number == 12)
+        #expect(asked.count == 1)
+    }
+
+    @Test func findsAForksPullRequestByItsNumber() {
+        let fork = pull(12, "fix-crash", state: "open", owner: "alice")
+        #expect(find("pr-12", ["head=pr-12": [Any](), "pulls/12": fork]).number == 12)
+        // A branch really called that comes first.
+        #expect(find("pr-12", ["head=pr-12": [pull(30, "pr-12")], "pulls/12": fork]).number == 30)
+        #expect(find("pr-notes", ["head=pr-notes": [Any]()]).asked.count == 1)
+    }
+
+    /// Before Forgejo's list took a head branch, it gave every branch's.
+    @Test func olderServersAreAskedByBaseAndHead() {
+        let recent = ["head=old": [pull(90, "other")]] as [String: Any]
+        let answers = recent.merging(["pulls/release%2F1.0/Team:old": pull(5, "old", into: "release/1.0")]) { $1 }
+        #expect(find("old", base: "origin/release/1.0", answers).number == 5)
+        // Not when the list just has nothing, nor when it couldn't be read.
+        #expect(find("old", ["head=old": [Any]()]).asked.count == 1)
+        #expect(find("old", [:]).asked.count == 1)
+    }
+
+    @Test func knowsTheBaseBranchByItsWholeName() {
+        #expect(PullRequests.isBase("main", of: "origin/main"))
+        #expect(PullRequests.isBase("main", of: "main"))
+        #expect(PullRequests.isBase("release/1.0", of: "origin/release/1.0"))
+        #expect(PullRequests.isBase("release/1.0", of: "release/1.0"))
+        #expect(!PullRequests.isBase("1.0", of: "origin/release/1.0"))
+        #expect(!PullRequests.isBase("fix", of: "origin/main"))
+        #expect(!PullRequests.isBase("fix", of: nil))
+    }
+
     @Test func sumsUpTheChecks() {
         let combined = json(#"""
         {"state": "failure", "statuses": [

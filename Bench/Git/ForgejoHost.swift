@@ -95,16 +95,9 @@ nonisolated struct ForgejoHost: CodeHost {
     // MARK: Pull requests
 
     func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo? {
-        let found: [String: Any]?
-        if let base {
-            // Forgejo finds a pull request by its base and head branches.
-            guard case .success(let json) = api("repos/\(repo)/pulls/\(base)/\(headOwner):\(branch)") else { return nil }
-            found = json as? [String: Any]
-        } else {
-            // Without a base, look through the recently changed ones.
-            guard case .success(let json) = api("repos/\(repo)/pulls?state=all&sort=recentupdate&limit=50"),
-                  let list = json as? [[String: Any]] else { return nil }
-            found = list.first { Self.isHead(of: $0, branch: branch, owner: headOwner) }
+        let found = Self.find(branch: branch, owner: headOwner, base: base, in: repo) { path in
+            guard case .success(let json) = api(path) else { return nil }
+            return json
         }
         guard let found, var info = Self.pullRequestInfo(found) else { return nil }
         guard let commit = info.headCommit else { return info }
@@ -117,6 +110,61 @@ nonisolated struct ForgejoHost: CodeHost {
             info.checksUnread = true
         }
         return info
+    }
+
+    /// The pull request for `owner`'s `branch`, whatever it merges into.
+    /// `ask` reads an API path, or gives nil when it couldn't.
+    static func find(branch: String, owner: String, base: String?, in repo: String, ask: (String) -> Any?) -> [String: Any]? {
+        guard let answer = ask("repos/\(repo)/pulls?state=all&sort=recentupdate&limit=50&head=\(escaped(branch))") else { return nil }
+        let recent = entries(in: answer)
+        if let pull = pick(from: recent, branch: branch, owner: owner, base: base) { return pull }
+        // An older Forgejo ignores `head` and gives every branch's, so one
+        // that's changed since may be further back. Those can still find it
+        // by its base and head together.
+        if let base, recent.contains(where: { ($0["head"] as? [String: Any]).flatMap(headBranch) != branch }) {
+            for name in baseNames(base) {
+                if let pull = ask("repos/\(repo)/pulls/\(escaped(name))/\(escaped(owner)):\(escaped(branch))") as? [String: Any] { return pull }
+            }
+        }
+        // One from a fork is checked out as "pr-12" (`GitHubPullRequest.branch`),
+        // which is also what `fj pr checkout` calls any of them.
+        if branch.hasPrefix("pr-"), let number = Int(branch.dropFirst(3)), number > 0 {
+            return ask("repos/\(repo)/pulls/\(number)") as? [String: Any]
+        }
+        return nil
+    }
+
+    /// A branch's pull request among several, since a branch can be used
+    /// again: an open one, into `base` if there are several, or else the
+    /// newest.
+    static func pick(from pulls: [[String: Any]], branch: String, owner: String, base: String?) -> [String: Any]? {
+        let bases = base.map(baseNames) ?? []
+        func rank(_ pull: [String: Any]) -> (Int, Int, Int) {
+            let into = (pull["base"] as? [String: Any])?["ref"] as? String
+            let isOpen = pull["state"] as? String == "open"
+            return (isOpen ? 1 : 0, isOpen && into.map(bases.contains) == true ? 1 : 0, pull["number"] as? Int ?? 0)
+        }
+        return pulls.filter { isHead(of: $0, branch: branch, owner: owner) }.max { rank($0) < rank($1) }
+    }
+
+    /// The branch a ref like "origin/release/1.0" may name on the server:
+    /// without its remote, or as it is when it's a local branch.
+    static func baseNames(_ ref: String) -> [String] {
+        let parts = ref.split(separator: "/", maxSplits: 1)
+        return parts.count == 2 ? [String(parts[1]), ref] : [ref]
+    }
+
+    /// What's in a list of pull requests or issues. Forgejo puts a null
+    /// where it couldn't read one.
+    static func entries(in json: Any) -> [[String: Any]] {
+        (json as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    }
+
+    /// A name for one part of an API address, where a branch's "#", "%" or
+    /// "/" would mean something else.
+    static func escaped(_ name: String) -> String {
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return name.addingPercentEncoding(withAllowedCharacters: plain) ?? name
     }
 
     func pullRequest(_ number: Int, in root: URL) -> Result<GitHubPullRequest, GitHubProblem> {
@@ -212,8 +260,8 @@ nonisolated struct ForgejoHost: CodeHost {
                 if all.isEmpty { return .failure(problem) }
                 return .success(all)
             case .success(let json):
-                let items = json as? [[String: Any]] ?? []
-                all += items
+                let items = json as? [Any] ?? []
+                all += Self.entries(in: items)
                 if items.count < size { return .success(Array(all.prefix(limit))) }
                 page += 1
             }

@@ -32,8 +32,9 @@ nonisolated protocol CodeHost: Sendable {
     static func claim(_ remotes: [GitRemote], in root: URL) async -> Self?
 
     /// The pull request for a branch, open or not, and its checks. Nil
-    /// when there's none, or the host couldn't be asked. `base` is the
-    /// branch it would merge into, like "main", when that's known.
+    /// when there's none, or the host couldn't be asked. `base` is what
+    /// the branch is compared with, like "origin/main", when that's known.
+    /// The pull request may still be into another.
     func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo?
     /// One pull request by number, open or not.
     func pullRequest(_ number: Int, in root: URL) -> Result<GitHubPullRequest, GitHubProblem>

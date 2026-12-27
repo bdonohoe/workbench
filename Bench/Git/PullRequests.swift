@@ -87,7 +87,7 @@ final class PullRequests {
         var root: URL
         var name: String
         var branch: String
-        /// The branch its pull request would merge into, like "main".
+        /// What it's compared with, like "origin/main".
         var base: String?
         /// The repo's own project: a worktree's parent, or the project.
         var homeID: UUID
@@ -135,8 +135,7 @@ final class PullRequests {
     /// Call when a project's branch is known or changes.
     func track(_ project: Project, branch: String?, baseRef: String?) {
         // The base branch (like main) usually has no PR of its own.
-        let base = baseRef?.split(separator: "/").last.map(String.init)
-        guard let branch, branch != base else {
+        guard let branch, !Self.isBase(branch, of: baseRef) else {
             leaveBranch(project.id)
             entries[project.id] = nil
             // Writing nil over nil still tells every view that reads these
@@ -152,11 +151,18 @@ final class PullRequests {
         let switched = entries[project.id] != nil
         leaveBranch(project.id)
         mergeWhenReady[project.id] = nil
-        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch, base: base,
+        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch, base: baseRef,
                                     homeID: project.parentID ?? project.id, repoName: project.repoName,
                                     changed: switched ? .now : .distantPast)
         info[project.id] = nil
         fetch(project.id)
+    }
+
+    /// Whether a branch is the one a ref like "main", "origin/main" or
+    /// "origin/release/1.0" names.
+    nonisolated static func isBase(_ branch: String, of ref: String?) -> Bool {
+        guard let ref else { return false }
+        return ref == branch || ref.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) == branch
     }
 
     func forget(keeping ids: Set<UUID>) {
