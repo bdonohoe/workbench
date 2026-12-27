@@ -39,18 +39,38 @@ nonisolated struct ForgejoHost: CodeHost {
         let servers = await ForgejoServers.shared.signedIn()
         guard !servers.isEmpty else { return nil }
         var found: [(remote: GitRemote, server: String)] = []
-        for remote in ordered(remotes) where remote.host != "github.com" {
+        for remote in remotes where !isGitHub(remote) {
             if let server = await ForgejoServers.shared.server(for: remote, among: servers) {
                 found.append((remote, server))
             }
         }
-        guard let base = found.first else { return nil }
+        guard let base = base(of: remotes, on: found) else { return nil }
         let origin = found.first { $0.remote.name == "origin" && $0.server == base.server }
         if base.remote.host != base.server || base.remote.port != nil {
             await pin(base.remote.slug, server: base.server, in: root)
         }
         return ForgejoHost(server: base.server, repo: base.remote.slug,
                            headOwner: (origin ?? base).remote.owner, remote: base.remote.name)
+    }
+
+    /// The remote pull requests and issues are read from, given the ones on
+    /// a Forgejo server, or nil when the folder isn't Forgejo's. `origin`,
+    /// where branches are pushed, says whose it is: a GitHub repo with a
+    /// mirror on Forgejo is still GitHub's. Without an `origin`, the first
+    /// remote on either does.
+    static func base(of remotes: [GitRemote],
+                     on forgejo: [(remote: GitRemote, server: String)]) -> (remote: GitRemote, server: String)? {
+        let ordered = ordered(remotes)
+        func server(of remote: GitRemote) -> String? { forgejo.first { $0.remote == remote }?.server }
+        guard let decider = ordered.first(where: { $0.name == "origin" })
+                ?? ordered.first(where: { isGitHub($0) || server(of: $0) != nil }),
+              let server = server(of: decider) else { return nil }
+        // `upstream` on the same server comes before a fork's `origin`.
+        return ordered.lazy.compactMap { remote in forgejo.first { $0.remote == remote && $0.server == server } }.first
+    }
+
+    private static func isGitHub(_ remote: GitRemote) -> Bool {
+        remote.host == "github.com" || remote.host == "ssh.github.com"
     }
 
     /// `fj` takes the server from the remote's address, so it can't find a
@@ -87,11 +107,14 @@ nonisolated struct ForgejoHost: CodeHost {
             found = list.first { Self.isHead(of: $0, branch: branch, owner: headOwner) }
         }
         guard let found, var info = Self.pullRequestInfo(found) else { return nil }
-        if let checks = info.headCommit.flatMap(checks(of:)) {
+        guard let commit = info.headCommit else { return info }
+        if let checks = checks(of: commit) {
             info.checks = checks.state
             info.passedCount = checks.passed
             info.totalCount = checks.total
             info.failingNames = checks.failing
+        } else {
+            info.checksUnread = true
         }
         return info
     }
@@ -150,9 +173,26 @@ nonisolated struct ForgejoHost: CodeHost {
 
     /// A commit's checks, or nil when Forgejo couldn't say.
     private func checks(of sha: String) -> Checks? {
-        guard case .success(let json) = api("repos/\(repo)/commits/\(sha)/status"),
-              let combined = json as? [String: Any] else { return nil }
-        return Self.checks(combined)
+        Self.allStatuses { page in
+            guard case .success(let json) = api("repos/\(repo)/commits/\(sha)/status?limit=50&page=\(page)") else { return nil }
+            return json as? [String: Any]
+        }.map(Self.checks)
+    }
+
+    /// Every status in a commit's combined status, which comes a page at a
+    /// time. Its state and total cover only the page they came with, and a
+    /// server may give fewer a page than asked for, so only an empty page
+    /// is the end. Nil when any page couldn't be read: a check that's
+    /// missing could be the one that failed.
+    static func allStatuses(_ read: (_ page: Int) -> [String: Any]?) -> [[String: Any]]? {
+        var all: [[String: Any]] = []
+        for page in 1...100 {
+            guard let combined = read(page) else { return nil }
+            let statuses = combined["statuses"] as? [[String: Any]] ?? []
+            if statuses.isEmpty { return all }
+            all += statuses
+        }
+        return nil
     }
 
     private func api(_ path: String) -> Result<Any, GitHubProblem> {
@@ -225,12 +265,12 @@ nonisolated struct ForgejoHost: CodeHost {
         var failing: [String] = []
     }
 
-    /// The checks in a commit's combined status (`commits/{sha}/status`):
-    /// one per context, its latest.
-    static func checks(_ combined: [String: Any]) -> Checks {
+    /// The checks in the statuses of a commit's combined status
+    /// (`commits/{sha}/status`): one per context, its latest.
+    static func checks(_ statuses: [[String: Any]]) -> Checks {
         var result = Checks(state: .none)
         var pending = 0
-        for status in combined["statuses"] as? [[String: Any]] ?? [] {
+        for status in statuses {
             result.total += 1
             switch status["status"] as? String {
             case "success", "warning", "skipped": result.passed += 1
@@ -295,15 +335,29 @@ nonisolated struct ForgejoHost: CodeHost {
 }
 
 /// The Forgejo servers `fj` is signed in to, and which server each remote
-/// is on. Kept until `forget()`, except that no login at all is asked
-/// about again after a minute, so signing in takes without a relaunch.
+/// is on. Kept until `forget()`, except that no login at all, or a remote
+/// on none of them, is asked about again after a minute, so signing in or
+/// coming back online takes without a relaunch.
 actor ForgejoServers {
     static let shared = ForgejoServers()
 
+    /// Whether a server has the repo at a remote's address. Blocks.
+    private let hasRepo: @Sendable (_ server: String, _ remote: GitRemote) -> Bool
+    private let keepsMisses: TimeInterval
+
+    init(keepsMisses: TimeInterval = 60,
+         hasRepo: @escaping @Sendable (String, GitRemote) -> Bool = { ForgejoServers.serves($1, on: $0) }) {
+        self.keepsMisses = keepsMisses
+        self.hasRepo = hasRepo
+    }
+
     private var accounts: [ForgejoCLI.Account]?
     private var asked = Date.distantPast
-    /// By a remote's host and port: the server it's on, or nil for none.
-    private var byRemote: [String: String?] = [:]
+    /// By a remote's host and port: the server it's on.
+    private var byRemote: [String: String] = [:]
+    /// When a repo's address was last found on no server. By repo, not
+    /// host: one that's gone says nothing about the others there.
+    private var misses: [String: Date] = [:]
 
     /// The servers `fj` is signed in to.
     func signedIn() async -> [String] {
@@ -330,6 +384,7 @@ actor ForgejoServers {
     func forget() {
         accounts = nil
         byRemote = [:]
+        misses = [:]
     }
 
     /// The server a remote is on. Its own host when `fj` knows it. Over
@@ -340,18 +395,21 @@ actor ForgejoServers {
         if let server = servers.first(where: { $0.caseInsensitiveCompare(remote.host) == .orderedSame }) { return server }
         let key = remote.host + (remote.port.map { ":\($0)" } ?? "")
         if let known = byRemote[key] { return known }
-        let found = await Task.detached(priority: .utility) {
-            servers.first { server in
-                guard case .success(let json) = ForgejoCLI.api("repos/\(remote.path)", server: server),
-                      let repo = json as? [String: Any] else { return false }
-                return ["ssh_url", "clone_url"].contains { field in
-                    guard let address = repo[field] as? String, let theirs = GitRemote(name: "", address: address) else { return false }
-                    return theirs.host == remote.host && theirs.port == remote.port
-                }
-            }
-        }.value
-        byRemote[key] = found
+        let address = key + "/" + remote.path
+        if let missed = misses[address], Date().timeIntervalSince(missed) < keepsMisses { return nil }
+        let hasRepo = hasRepo
+        let found = await Task.detached(priority: .utility) { servers.first { hasRepo($0, remote) } }.value
+        if let found { byRemote[key] = found } else { misses[address] = Date() }
         return found
+    }
+
+    private static func serves(_ remote: GitRemote, on server: String) -> Bool {
+        guard case .success(let json) = ForgejoCLI.api("repos/\(remote.path)", server: server),
+              let repo = json as? [String: Any] else { return false }
+        return ["ssh_url", "clone_url"].contains { field in
+            guard let address = repo[field] as? String, let theirs = GitRemote(name: "", address: address) else { return false }
+            return theirs.host == remote.host && theirs.port == remote.port
+        }
     }
 }
 

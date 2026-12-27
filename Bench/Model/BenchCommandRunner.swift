@@ -791,10 +791,10 @@ final class BenchCommandRunner {
             return "Running “\(shortcut.name)” (\(shortcut.command)) in a new tab in \(label(project))."
         }
         guard let command = call.arguments.text() else { throw call.usage("Say what to run.") }
-        guard let tab = store.addTab(.shell, to: project.id, command: command), let updated = store.project(project.id) else {
+        guard let tab = store.addTab(.shell, to: project.id, command: command) else {
             throw Self.fail("Couldn't open a tab in \(label(project)).")
         }
-        _ = terminals.session(for: tab, in: updated)
+        terminals.start(tab.id, in: project.id)
         return "Running `\(command)` in a new tab in \(label(project)). `bench ports` shows what it listens on once it's up."
     }
 

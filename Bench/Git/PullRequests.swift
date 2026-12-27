@@ -15,12 +15,27 @@ nonisolated struct PullRequestInfo: Equatable, Sendable {
     var passedCount = 0
     var totalCount = 0
     var failingNames: [String] = []
+    /// True when the host gave the pull request but not its checks, so
+    /// `checks` isn't news.
+    var checksUnread = false
     /// The last commit on the PR's branch, as GitHub knows it.
     var headCommit: String?
     /// The commit the merge made on the base branch, which is what gets
     /// deployed.
     var mergeCommit: String?
     var mergedAt: Date?
+
+    /// With the checks last known for the same commit, when this time they
+    /// couldn't be read.
+    func keepingChecks(from old: PullRequestInfo?) -> PullRequestInfo {
+        guard checksUnread, let old, old.number == number, old.headCommit == headCommit else { return self }
+        var kept = self
+        kept.checks = old.checks
+        kept.passedCount = old.passedCount
+        kept.totalCount = old.totalCount
+        kept.failingNames = old.failingNames
+        return kept
+    }
 
     var summary: String {
         var text = "PR #\(number): \(title)"
@@ -216,6 +231,7 @@ final class PullRequests {
                 guard entries[id]?.branch == entry.branch else { return }
                 entries[id]?.checked = .now
                 let old = info[id]
+                let result = result?.keepingChecks(from: old)
                 // The first answer for a branch isn't a change.
                 if entry.checked != nil, old?.number != result?.number || old?.headCommit != result?.headCommit {
                     entries[id]?.changed = .now
@@ -244,6 +260,8 @@ final class PullRequests {
             mergeWhenReady[id] = nil
             return false
         }
+        // Nor is a pull request without its checks.
+        if pr.checksUnread { return false }
         switch pr.checks {
         case .pending:
             return false

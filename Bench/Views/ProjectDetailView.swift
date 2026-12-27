@@ -89,6 +89,8 @@ private struct TabContent: View {
     /// Whether a chat here is one of the kept ones (see KeptChats). Not in
     /// a split, where each side is clipped, ringed and dimmed by its pane.
     var keepsChat = true
+    /// The tab whose wait for its repo's host is over.
+    @State private var waitedFor: UUID?
 
     var body: some View {
         if tab.kind == .preview {
@@ -113,8 +115,17 @@ private struct TabContent: View {
         } else if let change = tab.diff {
             DiffView(project: project, monitor: monitors.monitor(for: project), change: change, tabID: tab.id, isFocused: isFocused)
                 .id("\(tab.id)\(change.id)")
-        } else {
+        } else if waitedFor == tab.id || terminals.existingSession(tab.id) != nil || CodeHosts.isSettled(project.url) {
             terminal
+        } else {
+            // A new terminal starts with what its repo's host needs, so
+            // that's worked out first. It usually takes no time to notice.
+            (TerminalTheme.shared.background.map(Color.init(nsColor:)) ?? .clear)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .task(id: tab.id) {
+                    await CodeHosts.settle(project.url)
+                    waitedFor = tab.id
+                }
         }
     }
 

@@ -73,15 +73,27 @@ nonisolated enum CodeHosts {
     static let others: [any CodeHost.Type] = [ForgejoHost.self]
     static let github = GitHubHost()
 
-    private static let hosts = OSAllocatedUnfairLock<[String: (host: any CodeHost, at: Date)]>(initialState: [:])
+    private struct Answers {
+        /// Goes up at `forget()`. An answer from an earlier round is still
+        /// used by code that can't wait, until the new one is in.
+        var round = 0
+        var hosts: [String: (host: any CodeHost, at: Date, round: Int)] = [:]
+
+        /// A folder's host, unless it's due to be asked about again.
+        func current(_ key: String) -> (any CodeHost)? {
+            guard let entry = hosts[key], entry.round == round,
+                  !(entry.host is GitHubHost) || Date().timeIntervalSince(entry.at) < 60 else { return nil }
+            return entry.host
+        }
+    }
+    private static let answers = OSAllocatedUnfairLock(initialState: Answers())
 
     /// The host for a folder: a repo's own checkout or one of its worktrees.
     static func host(for root: URL) async -> any CodeHost {
         guard !others.isEmpty else { return github }
-        if let entry = hosts.withLock({ $0[root.standardizedFileURL.path] }),
-           !(entry.host is GitHubHost) || Date().timeIntervalSince(entry.at) < 60 {
-            return entry.host
-        }
+        let key = root.standardizedFileURL.path
+        let (current, round) = answers.withLock { ($0.current(key), $0.round) }
+        if let current { return current }
         let listing = await GitClient(root: root).optionalString(["remote", "-v"]) ?? ""
         let remotes = GitRemote.all(in: listing)
         var found: any CodeHost = github
@@ -92,25 +104,64 @@ nonisolated enum CodeHosts {
             }
         }
         let host = found
-        hosts.withLock { $0[root.standardizedFileURL.path] = (host, Date()) }
+        answers.withLock { answers in
+            // An older round's answer doesn't replace a newer one's.
+            if let there = answers.hosts[key], there.round > round { return }
+            answers.hosts[key] = (host, Date(), round)
+        }
         return host
     }
 
+    /// Whether a folder's host is known and not due to be asked about
+    /// again, so a tab opened there now gets the right one.
+    static func isSettled(_ root: URL) -> Bool {
+        guard !others.isEmpty else { return true }
+        return answers.withLock { $0.current(root.standardizedFileURL.path) != nil }
+    }
+
+    /// Works a folder's host out before a tab opens there, since the tab
+    /// takes the host's environment and its agent is told about the host
+    /// only at the start. Gives up waiting after `limit`, so a server that
+    /// doesn't answer can't keep a terminal from opening.
+    static func settle(_ root: URL, within limit: Duration = .seconds(3)) async {
+        guard !isSettled(root) else { return }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let waiting = OSAllocatedUnfairLock(initialState: true)
+            let finish: @Sendable () -> Void = {
+                let first = waiting.withLock { waiting in
+                    defer { waiting = false }
+                    return waiting
+                }
+                if first { done.resume() }
+            }
+            Task.detached {
+                _ = await host(for: root)
+                finish()
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                finish()
+            }
+        }
+    }
+
     /// Works every folder's host out again, and asks the hosts' tools
-    /// again who's signed in: after a sign-in, or from Try Again.
+    /// again who's signed in: after a sign-in, or from Try Again. Until
+    /// then `known` still gives the last answer.
     static func forget() async {
-        hosts.withLock { $0 = [:] }
         ForgejoCLI.forget()
         await ForgejoServers.shared.forget()
+        // Last, so nothing worked out from the old logins counts as new.
+        answers.withLock { $0.round += 1 }
     }
 
     /// The host for a folder, if it's been worked out already: for code
     /// that can't wait, like a prompt sent from a button. Workbench asks
-    /// as soon as it reads a folder's pull request, so by the time there's
-    /// a button to press it's known.
+    /// before it opens a tab in a folder and as it reads its pull request,
+    /// so by the time there's a button to press it's known.
     static func known(_ root: URL) -> (any CodeHost)? {
         guard !others.isEmpty else { return github }
-        return hosts.withLock { $0[root.standardizedFileURL.path]?.host }
+        return answers.withLock { $0.hosts[root.standardizedFileURL.path]?.host }
     }
 
     /// The name of a folder's host, for words like "Open on GitHub".

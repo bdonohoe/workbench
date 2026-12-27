@@ -1,5 +1,6 @@
 import BenchKit
 import Foundation
+import os
 import Testing
 @testable import Bench
 
@@ -82,12 +83,30 @@ struct ForgejoHostTests {
           {"context": "ci / build", "status": "success"}, {"context": "ci / lint", "status": "warning"},
           {"context": "ci / ios", "status": "failure"}, {"context": "ci / deploy", "status": "pending"}]}
         """#)
-        let checks = ForgejoHost.checks(combined)
-        #expect(checks == .init(state: .failing, passed: 2, total: 4, failing: ["ci / ios"]))
+        func checks(_ combined: [String: Any]) -> ForgejoHost.Checks {
+            ForgejoHost.checks(combined["statuses"] as? [[String: Any]] ?? [])
+        }
+        #expect(checks(combined) == .init(state: .failing, passed: 2, total: 4, failing: ["ci / ios"]))
 
         let running = json(#"{"statuses": [{"context": "a", "status": "success"}, {"context": "b", "status": "pending"}]}"#)
-        #expect(ForgejoHost.checks(running).state == .pending)
-        #expect(ForgejoHost.checks(json(#"{"statuses": []}"#)).state == .none)
+        #expect(checks(running).state == .pending)
+        #expect(checks(json(#"{"statuses": []}"#)).state == .none)
+    }
+
+    /// Each page's state and total are its own, and a server may cap a
+    /// page below what was asked for.
+    @Test func readsEveryPageOfChecks() throws {
+        let pages = [
+            json(#"{"state": "success", "total_count": 2, "statuses": [{"context": "a", "status": "success"}, {"context": "b", "status": "success"}]}"#),
+            json(#"{"state": "failure", "total_count": 1, "statuses": [{"context": "c", "status": "failure"}]}"#),
+            json(#"{"state": "", "total_count": 0, "statuses": null}"#),
+        ]
+        let all = try #require(ForgejoHost.allStatuses { pages[$0 - 1] })
+        #expect(ForgejoHost.checks(all) == .init(state: .failing, passed: 2, total: 3, failing: ["c"]))
+        // A page that can't be read leaves nothing to go by.
+        #expect(ForgejoHost.allStatuses { $0 == 1 ? pages[0] : nil } == nil)
+        // Nor does a server that never runs out.
+        #expect(ForgejoHost.allStatuses { _ in pages[0] } == nil)
     }
 
     @Test func readsAnIssue() throws {
@@ -110,6 +129,69 @@ struct ForgejoHostTests {
         upstream\tssh://git@ssh.example.org:2222/Team/app.git (fetch)
         """)
         #expect(ForgejoHost.ordered(remotes).map(\.name) == ["upstream", "origin", "backup"])
+    }
+
+    /// The remote chosen from a listing, when git.example.org is the
+    /// Forgejo server.
+    private func base(_ listing: String) -> String? {
+        let remotes = GitRemote.all(in: listing)
+        let forgejo = remotes.filter { $0.host == "git.example.org" }.map { (remote: $0, server: $0.host) }
+        return ForgejoHost.base(of: remotes, on: forgejo)?.remote.name
+    }
+
+    @Test func originSaysWhoseTheRepoIs() {
+        let mirror = "backup\thttps://git.example.org/me/app.git (fetch)\n"
+        #expect(base(mirror + "origin\tgit@github.com:me/app.git (fetch)") == nil)
+        #expect(base(mirror + "origin\tssh://git@ssh.github.com:443/me/app.git (fetch)") == nil)
+        // Pushed to Forgejo, though it began on GitHub.
+        #expect(base("origin\thttps://git.example.org/me/app.git (fetch)\nupstream\thttps://github.com/them/app.git (fetch)") == "origin")
+        // A fork on the same server reads from what it's a fork of.
+        #expect(base("origin\thttps://git.example.org/me/app.git (fetch)\nupstream\thttps://git.example.org/Team/app.git (fetch)") == "upstream")
+    }
+
+    @Test func withoutAnOriginTheFirstHostedRemoteDecides() {
+        #expect(base("forge\thttps://git.example.org/me/app.git (fetch)\nhub\thttps://github.com/me/app.git (fetch)") == "forge")
+        #expect(base("upstream\thttps://github.com/me/app.git (fetch)\nforge\thttps://git.example.org/me/app.git (fetch)") == nil)
+        #expect(base("nas\thttps://nas.example.org/me/app.git (fetch)\nforge\thttps://git.example.org/me/app.git (fetch)") == "forge")
+        #expect(base("") == nil)
+    }
+
+    private let overSSH = GitRemote(name: "origin", host: "ssh.example.org", port: 2222, path: "Team/app")
+
+    @Test func asksAgainAfterAFailedLookup() async {
+        let online = OSAllocatedUnfairLock(initialState: false)
+        let servers = ForgejoServers(keepsMisses: 0) { _, _ in online.withLock { $0 } }
+        #expect(await servers.server(for: overSSH, among: ["git.example.org"]) == nil)
+        online.withLock { $0 = true }
+        #expect(await servers.server(for: overSSH, among: ["git.example.org"]) == "git.example.org")
+    }
+
+    @Test func aMissingRepoDoesntHideTheOthersOnItsHost() async {
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let servers = ForgejoServers { _, remote in
+            asked.withLock { $0 += 1 }
+            return remote.path == "Team/app"
+        }
+        let gone = GitRemote(name: "origin", host: "ssh.example.org", port: 2222, path: "Team/gone")
+        #expect(await servers.server(for: gone, among: ["git.example.org"]) == nil)
+        // Not asked about again right away.
+        #expect(await servers.server(for: gone, among: ["git.example.org"]) == nil)
+        #expect(asked.withLock { $0 } == 1)
+        #expect(await servers.server(for: overSSH, among: ["git.example.org"]) == "git.example.org")
+    }
+
+    /// Code that can't wait keeps the last answer while hosts are worked
+    /// out again, but a tab about to open waits for the new one.
+    @Test func forgettingKeepsTheLastAnswerUntilTheNext() async {
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        #expect(!CodeHosts.isSettled(folder))
+        await CodeHosts.settle(folder, within: .seconds(60))
+        #expect(CodeHosts.known(folder) != nil)
+        await CodeHosts.forget()
+        #expect(!CodeHosts.isSettled(folder))
+        #expect(CodeHosts.known(folder) != nil)
+        await CodeHosts.settle(folder, within: .seconds(60))
+        #expect(CodeHosts.isSettled(folder))
     }
 
     @Test func readsTheSignedInServers() {

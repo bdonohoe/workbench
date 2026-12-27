@@ -275,9 +275,8 @@ struct CompanionSnapshots {
                       resuming sessionID: String? = nil, title: String? = nil) -> UUID? {
         let chosen = agent.flatMap { id in Agents.offered.first { $0.id == id }?.id }
         guard let tab = store.addTab(.agent, to: projectID, prompt: prompt?.nilIfEmpty, resuming: sessionID, title: title,
-                                     agent: chosen, fromPhone: true),
-              let project = store.project(projectID) else { return nil }
-        _ = terminals.session(for: tab, in: project)
+                                     agent: chosen, fromPhone: true) else { return nil }
+        terminals.start(tab.id, in: projectID)
         return tab.id
     }
 
@@ -325,9 +324,8 @@ struct CompanionSnapshots {
     func runShortcut(projectID: UUID, shortcutID: String) -> Bool {
         guard let project = store.project(projectID), let found = shortcut(shortcutID, in: project) else { return false }
         if found.reuses, !runningTabs(found.command, in: project).isEmpty { return false }
-        guard let tab = store.addTab(.shell, to: projectID, command: found.command),
-              let updated = store.project(projectID) else { return false }
-        _ = terminals.session(for: tab, in: updated)
+        guard let tab = store.addTab(.shell, to: projectID, command: found.command) else { return false }
+        terminals.start(tab.id, in: projectID)
         return true
     }
 

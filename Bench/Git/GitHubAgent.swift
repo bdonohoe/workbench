@@ -37,7 +37,7 @@ enum GitHubAgent {
             guard let tab = store.addTab(.agent, to: existing, prompt: prompt, agent: agent) else {
                 throw Worktrees.Failure(message: "Couldn't open a tab for pull request #\(pull.number).")
             }
-            if let project = store.project(existing) { _ = terminals.session(for: tab, in: project) }
+            terminals.start(tab.id, in: existing)
             if select { store.selectedProjectID = existing }
             id = existing
         } else {

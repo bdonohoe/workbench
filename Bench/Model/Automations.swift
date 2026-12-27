@@ -359,7 +359,7 @@ enum AutomationRunner {
                 throw Automations.Problem(message: "Couldn't open a tab in \(project.name).")
             }
             if let front { store.selectTab(front, in: project.id) }
-            if let now = store.project(project.id) { _ = terminals.session(for: tab, in: now) }
+            terminals.start(tab.id, in: project.id)
             return Automations.Started(projectID: project.id, tabID: tab.id, branch: nil)
         }
     }
