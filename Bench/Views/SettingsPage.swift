@@ -1744,6 +1744,13 @@ private struct CompanionSettings: View {
                             more: "Your iPhone can open a dev server you or an agent started in a Workbench tab, to try a site on a real phone. It works over your home network and Tailscale, not the relay. Only servers running in Workbench's tabs can be opened, never anything else on this Mac.",
                             isOn: $companion.allowsPreviews)
             }
+            SettingsGroup(title: "SSH") {
+                SettingsRow("Use a paired Mac's SSH agent",
+                            detail: "While another Mac is connected and forwarding its agent, git and ssh here sign with its keys.",
+                            more: "Like ssh -A: the keys stay on the other Mac, and whatever approves their use there still asks. Turn on Forward SSH Agent for this Mac on the other one too, in its menu of Macs. Tabs opened from now on, and Workbench's own git, find the agent through SSH_AUTH_SOCK. When no Mac is forwarding one, they get this Mac's own agent as before. An IdentityAgent in this Mac's ssh config is used instead of either.",
+                            isOn: Binding(get: { SSHAgentProxy.shared.isEnabled && SSHAgentProxy.shared.isRunning },
+                                          set: { SSHAgentProxy.shared.setEnabled($0) }))
+            }
             SettingsGroup(title: "Status") {
                 SettingsRow(title: "Server") {
                     Text(companion.server.isRunning ? "Running" : (companion.server.lastError ?? "Starting…"))

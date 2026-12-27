@@ -115,6 +115,7 @@ final class Companion {
         server = CompanionServer(snapshots: snapshots, token: { current })
         tokenReader = { current = $0 }
         server.allowsPreviews = allowsPreviews
+        server.sshAgentProxy = .shared
         let server = server
         // The relay reads the token from a place it can reach off the main
         // actor, kept in step with the one above.

@@ -14,4 +14,10 @@ struct RemoteShellCommandTests {
         #expect(RemoteMacs.shellCommand(host: "mini.tail1234.ts.net/bench", path: "/Users/me/Down\"loads")
             == #"ssh -t 'mini.tail1234.ts.net' 'cd "/Users/me/Down\"loads" && exec "$SHELL" -l'"#)
     }
+
+    /// With Forward SSH Agent on for that Mac, the login takes the agent along.
+    @Test func forwardsTheAgentWhenAsked() {
+        #expect(RemoteMacs.shellCommand(host: "mini.tail1234.ts.net", path: "/Users/me/Code", forwardsAgent: true)
+            == #"ssh -A -t 'mini.tail1234.ts.net' 'cd "/Users/me/Code" && exec "$SHELL" -l'"#)
+    }
 }

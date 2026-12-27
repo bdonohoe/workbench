@@ -18,7 +18,10 @@ public final class CompanionClient {
     public private(set) var status: Status = .disconnected {
         didSet {
             // Preview streams live and die with the connection.
-            if oldValue == .connected, status != .connected { onTunnelsReset?() }
+            if oldValue == .connected, status != .connected {
+                onTunnelsReset?()
+                onSSHAgentReset?()
+            }
             if oldValue == .connected, status != .connected { dropFileParts() }
         }
     }
@@ -864,8 +867,23 @@ public final class CompanionClient {
     /// Sends a tunnel frame. `done` runs once it's written, or at once
     /// when there's no connection to write it on.
     public func sendTunnel(_ frame: TunnelFrame, done: @escaping @MainActor () -> Void) {
+        sendFrame(.tunnel(frame), done: done)
+    }
+
+    /// Frames of the SSH agent streams the Mac opened, for a client that
+    /// lends its agent (see SSHAgentForwarding).
+    @ObservationIgnored public var onSSHAgent: ((TunnelFrame) -> Void)?
+    /// Every agent stream is over: the connection dropped or was replaced.
+    @ObservationIgnored public var onSSHAgentReset: (() -> Void)?
+
+    /// Sends an SSH agent frame, as `sendTunnel` sends a preview's.
+    public func sendSSHAgent(_ frame: TunnelFrame, done: @escaping @MainActor () -> Void) {
+        sendFrame(.sshAgent(frame), done: done)
+    }
+
+    private func sendFrame(_ message: ClientMessage, done: @escaping @MainActor () -> Void) {
         guard demo == nil, status == .connected, let task,
-              let data = try? CompanionCoding.encoder.encode(ClientMessage.tunnel(frame)) else {
+              let data = try? CompanionCoding.encoder.encode(message) else {
             Task { @MainActor in done() }
             return
         }
@@ -1172,6 +1190,7 @@ public final class CompanionClient {
             if !asked.isEmpty { send(.features(asked.sorted())) }
             // A welcome means a new socket: streams on the old one are gone.
             onTunnelsReset?()
+            onSSHAgentReset?()
             dropFileParts()
             status = .connected
             attempts = 0
@@ -1292,6 +1311,8 @@ public final class CompanionClient {
             onFileSaved?(projectID, path, problem)
         case .tunnel(let frame):
             onTunnel?(frame)
+        case .sshAgent(let frame):
+            onSSHAgent?(frame)
         case .problem(let text):
             lastProblem = text
         case .theme(let colors):

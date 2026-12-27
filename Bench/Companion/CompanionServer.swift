@@ -115,6 +115,9 @@ final class CompanionServer {
         var keepsAlive: Bool { features.contains(CompanionFeature.keepalive) }
         /// Its preview streams, once it opens one.
         var previews: PreviewTunnels?
+        /// Its SSH agent, when it's a Mac that lends one, and since when.
+        var sshAgent: BorrowedSSHAgent?
+        var lendingSince = Date.distantPast
         /// Transcript frames in flight, in order. Making previews of a
         /// frame's pictures takes a moment, and a frame with none mustn't
         /// overtake one with some.
@@ -190,6 +193,21 @@ final class CompanionServer {
         Self.offered + (allowsPreviews && client.relay == nil ? [CompanionFeature.previews] : [])
     }
 
+    /// The socket this Mac's tabs reach a borrowed SSH agent through. Set
+    /// by the companion.
+    var sshAgentProxy: SSHAgentProxy? {
+        didSet {
+            oldValue?.lender = nil
+            sshAgentProxy?.lender = { [weak self] in self?.sshAgentLender() }
+        }
+    }
+
+    /// The paired Mac whose agent a new ssh connection uses: of those
+    /// lending one, whichever started last.
+    private func sshAgentLender() -> BorrowedSSHAgent? {
+        clients.values.filter { $0.isAuthorized && $0.sshAgent != nil }.max { $0.lendingSince < $1.lendingSince }?.sshAgent
+    }
+
     /// Whether paired devices may open this Mac's dev servers (Settings >
     /// iPhone). Turning it off ends the streams that are open.
     var allowsPreviews = true {
@@ -220,7 +238,7 @@ final class CompanionServer {
                            CompanionFeature.branchControls, CompanionFeature.agentLifecycle, CompanionFeature.shortcuts, CompanionFeature.dashboard,
                            CompanionFeature.codeReview, CompanionFeature.keepalive, CompanionFeature.offlineQueue, CompanionFeature.automations, CompanionFeature.pages,
                            CompanionFeature.localNetwork, CompanionFeature.sideQuestions, CompanionFeature.editFiles, CompanionFeature.addProject,
-                           CompanionFeature.relay, CompanionFeature.fileParts]
+                           CompanionFeature.relay, CompanionFeature.fileParts, CompanionFeature.sshAgent]
 
     /// The port this server listens on: the app's, unless a test picks
     /// a free one of its own.
@@ -472,6 +490,8 @@ final class CompanionServer {
         guard clients.removeValue(forKey: ObjectIdentifier(client)) != nil else { return }
         client.previews?.reset()
         client.previews = nil
+        client.sshAgent?.reset()
+        client.sshAgent = nil
         client.close()
         for monitor in client.watchingFiles.values { monitor.release() }
         client.watchingFiles = [:]
@@ -596,6 +616,17 @@ final class CompanionServer {
         case .features(let wanted):
             guard client.isAuthorized else { return }
             client.features = Set(wanted).intersection(offered(to: client))
+            // A Mac that lends its SSH agent. It's only used while this
+            // Mac is set to borrow one (see `SSHAgentProxy`).
+            client.sshAgent?.reset()
+            client.sshAgent = nil
+            if client.features.contains(CompanionFeature.sshAgent) {
+                client.sshAgent = BorrowedSSHAgent { [weak self, weak client] frame in
+                    guard let self, let client else { return }
+                    self.send(.sshAgent(frame), to: client)
+                }
+                client.lendingSince = .now
+            }
             if client.features.contains(CompanionFeature.relay) {
                 send(.relay(relayEndpoint?()), to: client)
             }
@@ -914,6 +945,9 @@ final class CompanionServer {
                     })
             }
             client.previews?.receive(frame)
+        case .sshAgent(let frame):
+            guard client.isAuthorized else { return }
+            client.sshAgent?.receive(frame)
         case .removeProject(let id):
             guard client.isAuthorized, snapshots.store.project(id)?.isWorktree == false else { return }
             snapshots.store.removeProject(id)
