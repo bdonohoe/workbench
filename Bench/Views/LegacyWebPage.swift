@@ -26,7 +26,8 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
     @ObservationIgnored private let openInNewTab: (URL) -> Void
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     /// The navigation `untilLoaded` is waiting on.
-    @ObservationIgnored private var waiting: (navigation: WKNavigation, done: CheckedContinuation<Void, Error>)?
+    @ObservationIgnored private var waiting: (navigation: WKNavigation, id: Int, done: CheckedContinuation<Void, Error>)?
+    @ObservationIgnored private var waits = 0
 
     init(configuration: WKWebViewConfiguration = WKWebViewConfiguration(), openInNewTab: @escaping (URL) -> Void) {
         self.openInNewTab = openInNewTab
@@ -94,11 +95,20 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
     }
 
     /// Waits for a navigation to finish. Throws if it fails, and a
-    /// cancellation if another load replaces it.
+    /// cancellation if another load replaces it or the task is cancelled.
     private func untilLoaded(_ navigation: WKNavigation?) async throws {
         finishWaiting(throwing: URLError(.cancelled))
         guard let navigation else { return }
-        try await withCheckedThrowingContinuation { waiting = (navigation, $0) }
+        waits += 1
+        let id = waits
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting = (navigation, id, $0) }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                // Only this wait: a newer load isn't this task's to end.
+                if self?.waiting?.id == id { self?.finishWaiting(throwing: CancellationError()) }
+            }
+        }
     }
 
     /// Ends the wait for `navigation`, or for whichever is waiting.
@@ -118,12 +128,21 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
     func picture(of rect: CGRect?, width: CGFloat) async throws -> Data {
         let configuration = WKPDFConfiguration()
         if let rect { configuration.rect = rect }
-        guard let pdf = NSPDFImageRep(data: try await webView.pdf(configuration: configuration)), pdf.bounds.width > 0 else { throw PictureFailed() }
+        let pdf = try await webView.pdf(configuration: configuration)
+        // Drawing a long page takes a while, so not on the main thread.
+        return try await Task.detached { try Self.png(ofPDF: pdf, width: width) }.value
+    }
+
+    /// The most pixels a picture is drawn with: 64 MB of bitmap.
+    private nonisolated static let mostPixels: CGFloat = 16_000_000
+
+    private nonisolated static func png(ofPDF data: Data, width: CGFloat) throws -> Data {
+        guard let pdf = NSPDFImageRep(data: data), pdf.bounds.width > 0 else { throw PictureFailed() }
         // WebKit splits anything taller than 14,400 points into PDF pages.
         let pageWidth = pdf.bounds.width
         let heights = (0..<pdf.pageCount).map { pdf.currentPage = $0; return pdf.bounds.height }
         let height = heights.reduce(0, +)
-        let scale = min(2 * width / pageWidth, 28_800 / height)
+        let scale = min(2 * width / pageWidth, 28_800 / height, (mostPixels / (pageWidth * height)).squareRoot())
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pageWidth * scale), pixelsHigh: Int(height * scale),
                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { throw PictureFailed() }
@@ -183,8 +202,16 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
         finishWaiting(navigation, throwing: error)
     }
 
-    struct PictureFailed: LocalizedError {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finishWaiting(throwing: PageQuit())
+    }
+
+    nonisolated struct PictureFailed: LocalizedError {
         var errorDescription: String? { "Workbench couldn't take a picture of the page." }
+    }
+
+    nonisolated struct PageQuit: LocalizedError {
+        var errorDescription: String? { "The page stopped working while it was loading." }
     }
 }
 

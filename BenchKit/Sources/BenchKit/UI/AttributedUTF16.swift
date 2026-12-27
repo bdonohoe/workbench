@@ -5,34 +5,45 @@ import Foundation
 // 26; before, they're counted through the text.
 
 extension AttributedString {
-    /// Where `index` is, in UTF-16 offsets from the start.
-    func utf16Offset(of index: Index) -> Int {
-        utf16Offsets(of: startIndex..<index).upperBound
-    }
-
-    /// Where `range` is, in UTF-16 offsets from the start.
-    func utf16Offsets(of range: Range<Index>) -> Range<Int> {
-        if #available(macOS 26, iOS 26, *) {
-            let start = utf16.distance(from: startIndex, to: range.lowerBound)
-            return start..<(start + utf16.distance(from: range.lowerBound, to: range.upperBound))
+    /// Where each of `ranges` is, in UTF-16 offsets from the start. One
+    /// pass through the text when they're in order, as runs are.
+    func utf16Offsets(of ranges: some Sequence<Range<Index>>) -> [Range<Int>] {
+        func count(_ from: Index, _ to: Index) -> Int {
+            if #available(macOS 26, iOS 26, *) { return utf16.distance(from: from, to: to) }
+            return String(self[from..<to].characters).utf16.count
         }
-        let start = String(self[startIndex..<range.lowerBound].characters).utf16.count
-        return start..<(start + String(self[range].characters).utf16.count)
-    }
-
-    /// The text at `range`, given in UTF-16 offsets from the start. Nil
-    /// when it doesn't fall on whole characters' scalars.
-    func indices(ofUTF16 range: NSRange) -> Range<Index>? {
-        if #available(macOS 26, iOS 26, *) {
-            let start = utf16.index(startIndex, offsetBy: range.location)
-            let end = utf16.index(start, offsetBy: range.length)
+        var at = startIndex, offset = 0
+        return ranges.map { range in
+            if range.lowerBound < at { (at, offset) = (startIndex, 0) }
+            let start = offset + count(at, range.lowerBound)
+            let end = start + count(range.lowerBound, range.upperBound)
+            (at, offset) = (range.upperBound, end)
             return start..<end
         }
-        let string = String(characters)
-        guard let within = Range(range, in: string) else { return nil }
-        let scalars = string.unicodeScalars
-        let start = unicodeScalars.index(startIndex, offsetBy: scalars.distance(from: scalars.startIndex, to: within.lowerBound))
-        let end = unicodeScalars.index(start, offsetBy: scalars.distance(from: within.lowerBound, to: within.upperBound))
-        return start..<end
+    }
+
+    /// The text at `range`, given in unicode scalars from the start.
+    func indices(ofScalars range: Range<Int>) -> Range<Index> {
+        let start = unicodeScalars.index(startIndex, offsetBy: range.lowerBound)
+        return start..<unicodeScalars.index(start, offsetBy: range.count)
+    }
+}
+
+extension String {
+    /// `ranges` of UTF-16 offsets, counted in unicode scalars instead,
+    /// which an AttributedString can find before macOS 26. Nil for one
+    /// that splits a scalar. One pass when they're in order.
+    func scalarOffsets(ofUTF16 ranges: [NSRange]) -> [Range<Int>?] {
+        var at = startIndex, utf16At = 0, scalarAt = 0
+        return ranges.map { range in
+            if range.location < utf16At { (at, utf16At, scalarAt) = (startIndex, 0, 0) }
+            guard let lower = utf16.index(at, offsetBy: range.location - utf16At, limitedBy: endIndex),
+                  let upper = utf16.index(lower, offsetBy: range.length, limitedBy: endIndex),
+                  lower.samePosition(in: unicodeScalars) != nil, upper.samePosition(in: unicodeScalars) != nil else { return nil }
+            let start = scalarAt + unicodeScalars.distance(from: at, to: lower)
+            let end = start + unicodeScalars.distance(from: lower, to: upper)
+            (at, utf16At, scalarAt) = (upper, range.location + range.length, end)
+            return start..<end
+        }
     }
 }

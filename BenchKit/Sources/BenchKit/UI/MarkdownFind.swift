@@ -111,10 +111,12 @@ public struct MarkdownFind: Equatable, Sendable {
     /// `text` with its matches marked. Returns how many it marked.
     @discardableResult
     func highlight(_ text: inout AttributedString) -> Int {
-        let found = ranges(in: String(text.characters))
-        for (index, range) in found.enumerated() {
-            guard let found = text.indices(ofUTF16: range) else { continue }
-            let (start, end) = (found.lowerBound, found.upperBound)
+        let plain = String(text.characters)
+        let found = ranges(in: plain)
+        for (index, scalars) in plain.scalarOffsets(ofUTF16: found).enumerated() {
+            guard let scalars else { continue }
+            let range = text.indices(ofScalars: scalars)
+            let (start, end) = (range.lowerBound, range.upperBound)
             if index == current {
                 text[start..<end].backgroundColor = Self.currentFill
                 text[start..<end].foregroundColor = Self.currentInk

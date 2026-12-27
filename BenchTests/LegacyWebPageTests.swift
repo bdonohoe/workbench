@@ -31,4 +31,20 @@ struct LegacyWebPageTests {
             #expect((color.redComponent > color.blueComponent) == red)
         }
     }
+
+    /// The picture never arrives, so the page never finishes loading.
+    @Test func aCancelledLoadStopsWaiting() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(Stall(), forURLScheme: "stall")
+        let page = LegacyWebPage(configuration: configuration) { _ in }
+        let load = Task { try await page.load(html: "<img src='stall://x'>", baseURL: nil) }
+        try await Task.sleep(for: .milliseconds(300))
+        load.cancel()
+        await #expect(throws: CancellationError.self) { try await load.value }
+    }
+}
+
+private final class Stall: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 }
