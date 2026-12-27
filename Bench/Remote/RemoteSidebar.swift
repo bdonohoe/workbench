@@ -226,7 +226,8 @@ struct RemoteProjectList: View {
     /// agrees, so rows don't snap back for a second.
     @State private var pendingOrder: [UUID]?
     @State private var showsAddProject = false
-    private var shownItems = ShownSidebarItems()
+    // A let: with Xcode 26.3, a private var makes the memberwise init private.
+    private let shownItems = ShownSidebarItems()
 
     private var client: CompanionClient? { macs.client(for: host) }
     /// Whether that Mac can add a folder as a project for us.

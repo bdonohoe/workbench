@@ -656,7 +656,9 @@ final class AntigravitySubagentReader: SubagentReading, @unchecked Sendable {
             return nil
         }
         partial = Data(chunk[chunk.index(after: lastNewline)...])
-        return (chunk[..<lastNewline].split(separator: UInt8(ascii: "\n")).map(Data.init), didReset)
+        // Typed, or the macOS 15 target finds two splits and two inits.
+        let lines: [Data] = chunk[..<lastNewline].split(separator: UInt8(ascii: "\n"))
+        return (lines.map { Data($0) }, didReset)
     }
 }
 

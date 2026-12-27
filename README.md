@@ -30,7 +30,8 @@ make build     # builds Workbench.app into build/
 make run       # builds and launches
 ```
 
-Requires Xcode 27 and xcodegen (`brew install xcodegen`).
+Requires Xcode 26 or later and xcodegen (`brew install xcodegen`). The
+iPhone app needs Xcode 27.
 
 To sign with your own Apple developer team, copy
 `Config/Local.xcconfig.example` to `Config/Local.xcconfig` and fill it in.
