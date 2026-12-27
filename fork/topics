@@ -5,4 +5,5 @@ xcode-26
 macos-15
 edge-to-edge
 feat/forgejo-hosting-support
+feat/workbench-agent-forwarding
 fork-tools
