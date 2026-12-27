@@ -25,13 +25,13 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
 
     @ObservationIgnored private let openInNewTab: (URL) -> Void
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
-    /// The page last asked for by `load`, and who to tell if it fails.
     /// The navigation `untilLoaded` is waiting on.
     @ObservationIgnored private var waiting: (navigation: WKNavigation, done: CheckedContinuation<Void, Error>)?
 
     init(configuration: WKWebViewConfiguration = WKWebViewConfiguration(), openInNewTab: @escaping (URL) -> Void) {
         self.openInNewTab = openInNewTab
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        // A page loaded before its tab is on screen needs a size to lay out in.
+        webView = WKWebView(frame: CGRect(origin: .zero, size: PageControl.offscreenSize), configuration: configuration)
         super.init()
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -113,129 +113,40 @@ final class LegacyWebPage: NSObject, WKNavigationDelegate, TabPage {
         try await webView.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: contentWorld ?? .page)
     }
 
-    /// A PNG, at 2x. Drawn from a PDF: a snapshot leaves out whatever is
-    /// scrolled out of view.
+    /// A PNG, at 2x unless that's too tall to draw. Drawn from a PDF: a
+    /// snapshot leaves out whatever is scrolled out of view.
     func picture(of rect: CGRect?, width: CGFloat) async throws -> Data {
         let configuration = WKPDFConfiguration()
         if let rect { configuration.rect = rect }
         guard let pdf = NSPDFImageRep(data: try await webView.pdf(configuration: configuration)), pdf.bounds.width > 0 else { throw PictureFailed() }
-        let scale = 2 * width / pdf.bounds.width
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pdf.bounds.width * scale), pixelsHigh: Int(pdf.bounds.height * scale),
+        // WebKit splits anything taller than 14,400 points into PDF pages.
+        let pageWidth = pdf.bounds.width
+        let heights = (0..<pdf.pageCount).map { pdf.currentPage = $0; return pdf.bounds.height }
+        let height = heights.reduce(0, +)
+        let scale = min(2 * width / pageWidth, 28_800 / height)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(pageWidth * scale), pixelsHigh: Int(height * scale),
                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { throw PictureFailed() }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        pdf.draw(in: NSRect(x: 0, y: 0, width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
+        var top = CGFloat(bitmap.pixelsHigh)
+        for (page, height) in heights.enumerated() {
+            pdf.currentPage = page
+            top -= height * scale
+            pdf.draw(in: NSRect(x: 0, y: top, width: CGFloat(bitmap.pixelsWide), height: height * scale))
+        }
         NSGraphicsContext.restoreGraphicsState()
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw PictureFailed() }
         return png
     }
 
-    /// Where Find on Page stands: how many places the text appears, and
-    /// which of them is the one shown (counting from 0).
-    struct FindResult: Equatable {
-        var count = 0
-        var index = -1
+    /// Selects the next (or previous) place the text appears and scrolls
+    /// to it, wrapping at the ends. False when it isn't on the page.
+    func find(_ text: String, backwards: Bool) async -> Bool {
+        let configuration = WKFindConfiguration()
+        configuration.backwards = backwards
+        return (try? await webView.find(text, configuration: configuration).matchFound) ?? false
     }
-
-    /// Marks every place the text appears on the page and scrolls to the
-    /// next (or previous) one, wrapping at the ends. An empty text clears
-    /// the marks.
-    ///
-    /// The page does this itself, with a script: WebKit's own find only
-    /// selects the match, and a selection doesn't show while the keys are
-    /// in the find bar and not the page.
-    func find(_ text: String, backwards: Bool = false) async -> FindResult {
-        await withCheckedContinuation { done in
-            webView.callAsyncJavaScript(Self.findScript, arguments: ["text": text, "backwards": backwards],
-                                        in: nil, in: Self.findWorld) { result in
-                var found = FindResult()
-                if case .success(let value) = result, let answer = value as? [String: Any] {
-                    found.count = answer["count"] as? Int ?? 0
-                    found.index = answer["index"] as? Int ?? -1
-                }
-                done.resume(returning: found)
-            }
-        }
-    }
-
-    func clearFind() {
-        webView.callAsyncJavaScript(Self.findScript, arguments: ["text": "", "backwards": false],
-                                    in: nil, in: Self.findWorld, completionHandler: nil)
-    }
-
-    /// The find script's own corner of the page, so its bookkeeping and
-    /// the page's scripts can't see each other.
-    private static let findWorld = WKContentWorld.world(name: "WorkbenchFind")
-
-    /// Finds `text` in the page's text and paints the matches with CSS
-    /// highlights, which change nothing in the page itself. It keeps the
-    /// matches between calls, so the same text again steps to the next.
-    /// A match has to sit inside one run of text: one that crosses a
-    /// change of style (half of it bold, say) isn't found.
-    private static let findScript = """
-        const state = window.__workbenchFind || (window.__workbenchFind = { text: null, ranges: [], index: -1 });
-        const none = { count: 0, index: -1 };
-        if (!window.CSS || !CSS.highlights || !document.body) { return none; }
-        const clear = () => {
-            CSS.highlights.delete('workbench-find');
-            CSS.highlights.delete('workbench-find-current');
-        };
-        if (!text) {
-            clear();
-            state.text = null; state.ranges = []; state.index = -1;
-            return none;
-        }
-        if (!state.sheet) {
-            state.sheet = new CSSStyleSheet();
-            state.sheet.replaceSync(
-                '::highlight(workbench-find) { background-color: rgba(255, 214, 10, 0.45); }' +
-                '::highlight(workbench-find-current) { background-color: rgb(255, 149, 0); color: black; }');
-            document.adoptedStyleSheets = [...document.adoptedStyleSheets, state.sheet];
-        }
-        const stale = state.ranges.some(range => !range.startContainer.isConnected);
-        if (text !== state.text || stale) {
-            const needle = text.toLowerCase();
-            const ranges = [];
-            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-                acceptNode(node) {
-                    const parent = node.parentElement;
-                    if (!parent || parent.closest('script, style, noscript, template')) { return NodeFilter.FILTER_REJECT; }
-                    return NodeFilter.FILTER_ACCEPT;
-                }
-            });
-            for (let node = walker.nextNode(); node && ranges.length < 2000; node = walker.nextNode()) {
-                const hay = node.data.toLowerCase();
-                // Lowercasing changes a few characters' length; skip those.
-                if (hay.length !== node.data.length) { continue; }
-                for (let at = hay.indexOf(needle); at !== -1 && ranges.length < 2000; at = hay.indexOf(needle, at + needle.length)) {
-                    const range = new Range();
-                    range.setStart(node, at);
-                    range.setEnd(node, at + needle.length);
-                    // Text that isn't drawn has no boxes.
-                    if (range.getClientRects().length) { ranges.push(range); }
-                }
-            }
-            state.text = text; state.ranges = ranges; state.index = -1;
-        }
-        const count = state.ranges.length;
-        if (!count) { clear(); return none; }
-        if (state.index < 0) {
-            state.index = backwards ? count - 1 : 0;
-        } else {
-            state.index = (state.index + (backwards ? -1 : 1) + count) % count;
-        }
-        const current = state.ranges[state.index];
-        CSS.highlights.set('workbench-find', new Highlight(...state.ranges));
-        const mark = new Highlight(current);
-        mark.priority = 1;
-        CSS.highlights.set('workbench-find-current', mark);
-        const box = current.getBoundingClientRect();
-        if (box.top < 0 || box.bottom > window.innerHeight || box.left < 0 || box.right > window.innerWidth) {
-            current.startContainer.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' });
-        }
-        return { count: count, index: state.index };
-        """
 
     // MARK: WKNavigationDelegate
 
@@ -327,14 +238,10 @@ struct LegacyWebView: NSViewRepresentable {
 /// A tab's page before macOS 26, with its find bar: Return for the next
 /// match, Shift-Return for the one before, Escape to close.
 struct LegacyPageView: View {
-    @Environment(PreviewPages.self) private var previews
     let page: LegacyWebPage
-    let tabID: UUID
     @Binding var finding: Bool
     @State private var findText = ""
-    /// What the last search found. Nil until one is made, and again
-    /// when the text changes.
-    @State private var findResult: LegacyWebPage.FindResult?
+    @State private var notFound = false
     @FocusState private var findFocused: Bool
 
     var body: some View {
@@ -345,59 +252,32 @@ struct LegacyPageView: View {
             }
             LegacyWebView(page: page)
         }
-        .onChange(of: finding) { _, finding in
-            if finding { findFocused = true }
-        }
-        .onChange(of: previews.findRequest) { _, request in
-            guard let request, request.tab == tabID else { return }
-            // Next and Previous with nothing to look for open the bar.
-            if request.step == .show || !finding || findText.isEmpty {
-                finding = true
-                findFocused = true
-            } else {
-                find(backwards: request.step == .previous)
-            }
-        }
     }
 
     private var findBar: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass")
-                .font(.ui(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
             TextField("Find on page", text: $findText)
                 .textFieldStyle(.plain)
                 .font(.ui(size: 12))
                 .focused($findFocused)
                 .onSubmit { find(backwards: NSEvent.modifierFlags.contains(.shift)) }
                 .onExitCommand(perform: stopFinding)
-                .onChange(of: findText) { findResult = nil }
-            if let findResult {
-                Text(findResult.count == 0 ? "Not found" : "\(findResult.index + 1) of \(findResult.count)")
+                .onChange(of: findText) { notFound = false }
+            if notFound {
+                Text("Not found")
                     .font(.ui(size: 11))
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            button("chevron.up", help: "Previous match (⇧↩)") { find(backwards: true) }
-            button("chevron.down", help: "Next match (↩)") { find(backwards: false) }
+            Button("Previous") { find(backwards: true) }
+                .disabled(findText.isEmpty)
+            Button("Next") { find(backwards: false) }
+                .disabled(findText.isEmpty)
             Button("Done", action: stopFinding)
-                .controlSize(.small)
         }
+        .controlSize(.small)
         .padding(.horizontal, 10)
         .frame(height: 30)
         .onAppear { findFocused = true }
-    }
-
-    private func button(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(benchSymbol: symbol)
-                .font(.ui(size: 12, weight: .medium))
-                .frame(width: 24, height: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .disabled(findText.isEmpty)
-        .help(help)
     }
 
     private func find(backwards: Bool) {
@@ -405,31 +285,15 @@ struct LegacyPageView: View {
         guard !text.isEmpty else { return }
         Task {
             let found = await page.find(text, backwards: backwards)
-            if text == findText, finding { findResult = found }
+            if text == findText { notFound = !found }
         }
     }
 
     private func stopFinding() {
         finding = false
-        findResult = nil
-        page.clearFind()
+        notFound = false
         // The keys go back to the page, as they do when Safari's bar closes.
         page.webView.window?.makeFirstResponder(page.webView)
-    }
-}
-
-extension PreviewPages {
-    /// A Find command from the menu, for a tab's page (see FindCommands).
-    /// The count makes each one new, as for the address.
-    struct FindRequest: Equatable {
-        enum Step { case show, next, previous }
-        var tab: UUID
-        var step: Step
-        var count: Int
-    }
-
-    func find(_ step: FindRequest.Step, in tabID: UUID) {
-        findRequest = FindRequest(tab: tabID, step: step, count: (findRequest?.count ?? 0) + 1)
     }
 }
 

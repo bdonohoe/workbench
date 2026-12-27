@@ -27,9 +27,6 @@ final class PreviewPages {
     /// asked when that isn't settled.
     let permissions = PagePermissions()
     private(set) var addressFocus: AddressFocus?
-    /// The last Find command from the menu, before macOS 26 (see
-    /// `LegacyPageView`).
-    var findRequest: FindRequest?
     /// Opens a page a link asked for in a tab of its own, after the tab
     /// the link was in. Set at launch.
     @ObservationIgnored var openInNewTab: ((URL, UUID) -> Void)?
@@ -332,7 +329,7 @@ struct PreviewView: View {
                 }
             } else {
                 HeldWebView(tabID: tabID) {
-                    LegacyPageView(page: page as! LegacyWebPage, tabID: tabID, finding: $finding)
+                    LegacyPageView(page: page as! LegacyWebPage, finding: $finding)
                 }
             }
         }
