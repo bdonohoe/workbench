@@ -856,8 +856,8 @@ struct PullRequestBriefView: View {
             .lineLimit(1)
             Spacer(minLength: 8)
             if pullRequest != nil, !isWriting {
-                Button { write() } label: { Image(benchSymbol: "arrow.clockwise") }
-                    .buttonStyle(.borderless)
+                Button { write() } label: { BenchIcon("arrow.clockwise") }
+                    .buttonStyle(.borderlessIcon)
                     .help("Write this again")
                     .accessibilityLabel("Write this again")
             }

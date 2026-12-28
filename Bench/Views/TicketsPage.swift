@@ -116,12 +116,13 @@ struct TicketsPage: View {
                     Button {
                         Task { await model.load(from: store) }
                     } label: {
-                        Image(benchSymbol: "arrow.clockwise")
+                        BenchIcon("arrow.clockwise")
                             .font(.ui(size: 12, weight: .medium))
                             .frame(width: 26, height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.pressable)
+                    .playsIcons()
                     .foregroundStyle(.secondary)
                     .help("Ask Linear again")
                     .accessibilityLabel("Refresh")

@@ -27,7 +27,7 @@ struct DictationMicButton: View {
                         .fill(palette.accent.opacity(isMine ? 0.2 : 0))
                         .scaleEffect(isMine ? 0.85 + CGFloat(dictation.level) * 0.3 : 0.6)
                         .animation(.easeOut(duration: 0.1), value: dictation.level)
-                    Image(benchSymbol: isMine ? "mic.fill" : "mic")
+                    BenchIcon(isMine ? "mic.fill" : "mic")
                         .font(.ui(size: 13))
                         .foregroundStyle(isMine ? palette.accent : palette.inkMuted)
                 }
@@ -38,6 +38,7 @@ struct DictationMicButton: View {
             .animation(Theme.Motion.state, value: dictation.phase == .finishing)
         }
         .buttonStyle(.pressable)
+        .playsIcons()
         .disabled(!isEnabled || (dictation.isBusy && !isMine) || (isMine && dictation.phase == .finishing))
         .help(isMine ? "Finish dictating" : "Dictate: hold \(dictation.key.glyph) and talk, or click here to start and again to finish")
         .accessibilityLabel(isMine ? "Finish dictating" : "Dictate")

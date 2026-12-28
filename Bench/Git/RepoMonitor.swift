@@ -15,6 +15,10 @@ final class RepoMonitor {
     private(set) var revision = 0
     @ObservationIgnored private(set) var isRefreshing = false
     @ObservationIgnored private(set) var lastRefresh: Date?
+    /// While `fetch` asks the remote what's new.
+    private(set) var isFetching = false
+    /// Why the last `fetch` didn't work, in git's words.
+    private(set) var fetchProblem: String?
     /// Local and remote branches, most recently committed first, for the base picker.
     private(set) var branches: [String] = []
 
@@ -91,6 +95,25 @@ final class RepoMonitor {
                 self.revision += 1
             }
             self.lastRefresh = .now
+        }
+    }
+
+    /// The refresh button: asks the remote what's new, then looks at the
+    /// repo again. One at a time, and it shows for long enough to be seen.
+    func fetch() {
+        guard !isFetching else { return }
+        isFetching = true
+        let client = client
+        Task { [weak self] in
+            async let shown: Void? = try? Task.sleep(for: .milliseconds(600))
+            var problem: String?
+            do { _ = try await client.fetch() } catch { problem = "\(error)" }
+            self?.refresh()
+            self?.loadBranches()
+            while let refreshing = self?.refreshTask { await refreshing.value }
+            _ = await shown
+            self?.fetchProblem = problem
+            self?.isFetching = false
         }
     }
 
