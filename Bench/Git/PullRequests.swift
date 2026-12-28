@@ -15,12 +15,29 @@ nonisolated struct PullRequestInfo: Equatable, Sendable {
     var passedCount = 0
     var totalCount = 0
     var failingNames: [String] = []
+    /// True when the host gave the pull request but not its checks, so
+    /// `checks` isn't news.
+    var checksUnread = false
+    /// The branch it merges into, without a remote: "main".
+    var base: String?
     /// The last commit on the PR's branch, as GitHub knows it.
     var headCommit: String?
     /// The commit the merge made on the base branch, which is what gets
     /// deployed.
     var mergeCommit: String?
     var mergedAt: Date?
+
+    /// With the checks last known for the same commit, when this time they
+    /// couldn't be read.
+    func keepingChecks(from old: PullRequestInfo?) -> PullRequestInfo {
+        guard checksUnread, let old, old.number == number, old.headCommit == headCommit else { return self }
+        var kept = self
+        kept.checks = old.checks
+        kept.passedCount = old.passedCount
+        kept.totalCount = old.totalCount
+        kept.failingNames = old.failingNames
+        return kept
+    }
 
     var summary: String {
         var text = "PR #\(number): \(title)"
@@ -40,8 +57,8 @@ nonisolated struct PullRequestInfo: Equatable, Sendable {
     }
 }
 
-/// Asks the GitHub CLI (`gh`) about each project's branch. Projects that
-/// aren't on GitHub, or a Mac without `gh`, simply show nothing.
+/// Asks each project's host (`CodeHost`) about its branch. Projects that
+/// aren't on a host, or a Mac without the host's tool, simply show nothing.
 @Observable
 final class PullRequests {
     private(set) var info: [UUID: PullRequestInfo] = [:]
@@ -63,14 +80,17 @@ final class PullRequests {
     /// with the project's id and the prompt to send Claude.
     @ObservationIgnored var onReadyToMerge: ((UUID, String) -> Void)?
     /// Called once a PR is seen merged, with the repo's own project (a
-    /// worktree's parent) and its name. `justNow` is true when it was
-    /// open a moment ago, and false for a merge found already done at launch.
-    @ObservationIgnored var onMerged: ((UUID, String, PullRequestInfo, _ justNow: Bool) -> Void)?
+    /// worktree's parent) and its name, and the host it's on. `justNow` is
+    /// true when it was open a moment ago, and false for a merge found
+    /// already done at launch.
+    @ObservationIgnored var onMerged: ((UUID, String, PullRequestInfo, _ justNow: Bool, any CodeHost) -> Void)?
 
     private struct Entry {
         var root: URL
         var name: String
         var branch: String
+        /// What it's compared with, like "origin/main".
+        var base: String?
         /// The repo's own project: a worktree's parent, or the project.
         var homeID: UUID
         var repoName: String
@@ -88,8 +108,6 @@ final class PullRequests {
     /// of branches used to start one per branch, all together.
     private static let maxInFlight = 3
     @ObservationIgnored private var timer: Timer?
-
-    nonisolated static var ghPath: String? { GitHubCLI.path }
 
     init() {
         timer = Timer.repeating(every: 15) { [weak self] _ in
@@ -119,7 +137,7 @@ final class PullRequests {
     /// Call when a project's branch is known or changes.
     func track(_ project: Project, branch: String?, baseRef: String?) {
         // The base branch (like main) usually has no PR of its own.
-        guard let branch, branch != baseRef?.split(separator: "/").last.map(String.init) else {
+        guard let branch, !Self.isBase(branch, of: baseRef) else {
             leaveBranch(project.id)
             entries[project.id] = nil
             // Writing nil over nil still tells every view that reads these
@@ -135,11 +153,18 @@ final class PullRequests {
         let switched = entries[project.id] != nil
         leaveBranch(project.id)
         mergeWhenReady[project.id] = nil
-        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch,
+        entries[project.id] = Entry(root: project.url, name: project.name, branch: branch, base: baseRef,
                                     homeID: project.parentID ?? project.id, repoName: project.repoName,
                                     changed: switched ? .now : .distantPast)
         info[project.id] = nil
         fetch(project.id)
+    }
+
+    /// Whether a branch is the one a ref like "main", "origin/main" or
+    /// "origin/release/1.0" names.
+    nonisolated static func isBase(_ branch: String, of ref: String?) -> Bool {
+        guard let ref else { return false }
+        return ref == branch || ref.split(separator: "/", maxSplits: 1).dropFirst().first.map(String.init) == branch
     }
 
     func forget(keeping ids: Set<UUID>) {
@@ -153,20 +178,20 @@ final class PullRequests {
     /// Merging often switches the project back to main before the next
     /// check, so look once more at a branch whose PR was still open.
     private func leaveBranch(_ id: UUID) {
-        guard let entry = entries[id], let pr = info[id], pr.state == .open || pr.state == .draft,
-              let gh = Self.ghPath else { return }
+        guard let entry = entries[id], let pr = info[id], pr.state == .open || pr.state == .draft else { return }
         Task.detached(priority: .utility) {
-            guard let result = Self.load(gh: gh, root: entry.root, branch: entry.branch) else { return }
-            await MainActor.run { [weak self] in self?.noticeMerge(entry, old: pr, new: result) }
+            let host = await CodeHosts.host(for: entry.root)
+            guard host.isInstalled, let result = host.pullRequest(forBranch: entry.branch, base: entry.base, in: entry.root) else { return }
+            await MainActor.run { [weak self] in self?.noticeMerge(entry, old: pr, new: result, host: host) }
         }
     }
 
-    private func noticeMerge(_ entry: Entry, old: PullRequestInfo?, new: PullRequestInfo) {
+    private func noticeMerge(_ entry: Entry, old: PullRequestInfo?, new: PullRequestInfo, host: any CodeHost) {
         guard new.state == .merged, old?.state != .merged else { return }
         // On launch every merged branch shows up as new. Only recent merges
         // can still be deploying.
         if old == nil, new.mergedAt.map({ Date.now.timeIntervalSince($0) > 30 * 60 }) ?? true { return }
-        onMerged?(entry.homeID, entry.repoName, new, old != nil)
+        onMerged?(entry.homeID, entry.repoName, new, old != nil, host)
     }
 
     /// Re-checks every minute, or every 15 seconds while checks are running
@@ -195,7 +220,7 @@ final class PullRequests {
     }
 
     private func fetch(_ id: UUID) {
-        guard let entry = entries[id], !inFlight.contains(id), let gh = Self.ghPath else { return }
+        guard let entry = entries[id], !inFlight.contains(id) else { return }
         guard inFlight.count < Self.maxInFlight else {
             if !queued.contains(id) { queued.append(id) }
             return
@@ -203,7 +228,9 @@ final class PullRequests {
         queued.removeAll { $0 == id }
         inFlight.insert(id)
         Task.detached(priority: .utility) {
-            let result = Self.load(gh: gh, root: entry.root, branch: entry.branch)
+            let host = await CodeHosts.host(for: entry.root)
+            // No tool for the host, no answer: the same as no pull request.
+            let result = host.isInstalled ? host.pullRequest(forBranch: entry.branch, base: entry.base, in: entry.root) : nil
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 inFlight.remove(id)
@@ -212,12 +239,13 @@ final class PullRequests {
                 guard entries[id]?.branch == entry.branch else { return }
                 entries[id]?.checked = .now
                 let old = info[id]
+                let result = result?.keepingChecks(from: old)
                 // The first answer for a branch isn't a change.
                 if entry.checked != nil, old?.number != result?.number || old?.headCommit != result?.headCommit {
                     entries[id]?.changed = .now
                 }
                 if old != result { info[id] = result }
-                if let result { noticeMerge(entry, old: old, new: result) }
+                if let result { noticeMerge(entry, old: old, new: result, host: host) }
                 let wasWaiting = mergeWhenReady[id] != nil
                 settleMerge(id, result)
                 if let old, let result, old.number == result.number, old.checks == .pending,
@@ -240,6 +268,8 @@ final class PullRequests {
             mergeWhenReady[id] = nil
             return false
         }
+        // Nor is a pull request without its checks.
+        if pr.checksUnread { return false }
         switch pr.checks {
         case .pending:
             return false
@@ -253,23 +283,7 @@ final class PullRequests {
         }
     }
 
-    private nonisolated static func load(gh: String, root: URL, branch: String) -> PullRequestInfo? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: gh)
-        process.arguments = ["pr", "view", branch, "--json", "number,title,url,state,isDraft,statusCheckRollup,headRefOid,mergeCommit,mergedAt"]
-        process.currentDirectoryURL = root
-        process.environment = Tools.environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        // Exits non-zero when there's no PR, no GitHub remote, or no login.
-        guard process.terminationStatus == 0 else { return nil }
-        return parse(data)
-    }
-
+    /// What `gh pr view --json` says about a branch's pull request.
     nonisolated static func parse(_ data: Data) -> PullRequestInfo? {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let number = json["number"] as? Int,
@@ -281,6 +295,7 @@ final class PullRequests {
         default: state = (json["isDraft"] as? Bool ?? false) ? .draft : .open
         }
         var result = PullRequestInfo(number: number, title: json["title"] as? String ?? "", url: url, state: state, checks: .none)
+        result.base = json["baseRefName"] as? String
         result.headCommit = json["headRefOid"] as? String
         result.mergeCommit = (json["mergeCommit"] as? [String: Any])?["oid"] as? String
         result.mergedAt = (json["mergedAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }

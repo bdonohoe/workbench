@@ -337,7 +337,7 @@ struct PullRequestBriefView: View {
             Text(Self.counts(files: saved.files, commits: saved.commits))
             Spacer(minLength: 8)
             if let url = pullRequest?.url {
-                Button("Open on GitHub") { NSWorkspace.shared.open(url) }
+                Button("Open on \(CodeHosts.name(for: project.url))") { NSWorkspace.shared.open(url) }
                     .buttonStyle(.link)
             }
         }
@@ -847,7 +847,7 @@ struct PullRequestBriefView: View {
                 }
                 if let sendProblem {
                     Text(sendProblem).foregroundStyle(Theme.Status.failed)
-                } else if let pr = pullRequest, let state = Self.state(pr) {
+                } else if let pr = pullRequest, let state = Self.state(pr, host: CodeHosts.name(for: project.url)) {
                     Text(state)
                 }
             }
@@ -887,11 +887,11 @@ struct PullRequestBriefView: View {
     }
 
     /// "Merged", or nil for a pull request that's open and ready.
-    static func state(_ pr: PullRequestInfo) -> String? {
+    static func state(_ pr: PullRequestInfo, host: String = "GitHub") -> String? {
         switch pr.state {
         case .merged: "Merged."
         case .closed: "Closed without merging."
-        case .draft: "A draft: mark it ready on GitHub to merge it."
+        case .draft: "A draft: mark it ready on \(host) to merge it."
         case .open: nil
         }
     }

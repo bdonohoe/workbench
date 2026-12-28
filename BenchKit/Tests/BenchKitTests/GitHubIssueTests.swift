@@ -31,7 +31,7 @@ private let listJSON = Data(#"""
 
 @Test func aBugGetsAFixPromptAndBranch() {
     let issue = GitHubIssue.parseList(listJSON)[0]
-    #expect(issue.prompt == """
+    #expect(issue.prompt(.github) == """
     Fix issue #412: Sidebar flickers on wake
     https://github.com/o/r/issues/412
 
@@ -42,7 +42,7 @@ private let listJSON = Data(#"""
 
 @Test func anythingElseIsWorkedOn() {
     let issue = GitHubIssue.parseList(listJSON)[1]
-    #expect(issue.prompt.hasPrefix("Work on issue #409: Add a dark mode toggle\n"))
+    #expect(issue.prompt(.github).hasPrefix("Work on issue #409: Add a dark mode toggle\n"))
     #expect(issue.branch == "feat/409-add-dark-mode-toggle")
 }
 

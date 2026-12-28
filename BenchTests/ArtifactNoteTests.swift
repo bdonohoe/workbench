@@ -6,9 +6,9 @@ import Testing
 struct ArtifactNoteTests {
     @Test func onlyAgentsWithoutTheirOwnArtifactsGetTheParagraph() {
         for provider in Agents.all {
-            let note = AgentSessions.benchNote(for: provider)
+            let note = AgentSessions.benchNote(for: provider, folder: "/nonexistent")
             #expect(note.contains("bench artifact new") == !provider.publishesArtifacts, "\(provider.name)")
         }
-        #expect(AgentSessions.benchNote(for: Agents.standard) == BenchCommand.note)
+        #expect(AgentSessions.benchNote(for: Agents.standard, folder: "/nonexistent") == BenchCommand.note)
     }
 }

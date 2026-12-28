@@ -139,9 +139,11 @@ public struct GitHubPullRequest: Equatable, Identifiable, Sendable {
     /// The pull request number in "231", "#231" or a pull request's web address.
     public static func number(from text: String) -> Int? {
         var text = text.trimmingCharacters(in: .whitespaces)
-        if let url = URL(string: text), url.scheme != nil, let index = url.pathComponents.firstIndex(of: "pull"),
-           index + 1 < url.pathComponents.count {
-            text = url.pathComponents[index + 1]
+        // "/pull/231" on GitHub, "/pulls/231" on Forgejo, and maybe more after.
+        if let url = URL(string: text), url.scheme != nil,
+           let (_, number) = zip(url.pathComponents, url.pathComponents.dropFirst())
+               .first(where: { ["pull", "pulls"].contains($0) && $1.allSatisfy(\.isNumber) }) {
+            text = number
         }
         if text.hasPrefix("#") { text.removeFirst() }
         guard !text.isEmpty, text.allSatisfy(\.isNumber), let number = Int(text), number > 0 else { return nil }
@@ -178,39 +180,40 @@ public struct GitHubPullRequest: Equatable, Identifiable, Sendable {
 
     /// The first prompt for an agent started on this pull request. Like an
     /// issue's, it points at the pull request rather than quoting it.
-    public func prompt(for job: Job) -> String {
+    /// `host` says which tool reads it.
+    public func prompt(for job: Job, host: HostCommands) -> String {
         let heading = "pull request #\(number): \(title)\n\(url.absoluteString)"
         switch job {
         case .review:
             return """
             Review \(heading)
 
-            You're on its branch. Read it with `gh pr view \(number) --comments` and `gh pr diff \(number)`, and read the code around what changed. Look for bugs, missing cases and anything that's hard to follow, then tell me what you found, most important first. Don't change any files, and don't post anything to GitHub unless I ask.
+            You're on its branch. Read it with `\(host.pullRequestView(number))` and `\(host.pullRequestDiff(number))`, and read the code around what changed. Look for bugs, missing cases and anything that's hard to follow, then tell me what you found, most important first. Don't change any files, and don't post anything to \(host.name) unless I ask.
             """
         case .comments:
             return """
             Address the review comments on \(heading)
 
-            You're on its branch. Read the reviews with `gh pr view \(number) --comments` and the comments left on lines with `gh api repos/{owner}/{repo}/pulls/\(number)/comments`. Make the changes they ask for, and tell me about any you disagree with instead of making them. Don't reply on GitHub unless I ask.
+            You're on its branch. Read the reviews with `\(host.pullRequestView(number))` and the comments left on lines with \(host.lineComments(number)). Make the changes they ask for, and tell me about any you disagree with instead of making them. Don't reply on \(host.name) unless I ask.
             """
         case .checks:
             let failing = failingChecks.isEmpty ? "" : " (\(failingChecks.joined(separator: ", ")))"
             return """
             Fix the failing checks on \(heading)
 
-            You're on its branch. See what failed\(failing) with `gh pr checks \(number)`, and read a failed run's output with `gh run view <run id> --log-failed`. Find the cause, fix it, and run the same thing here if you can before you say it's done.
+            You're on its branch. See what failed\(failing) with `\(host.pullRequestChecks(number))`, and read a failed run's output with `\(host.failedRunLog)`. Find the cause, fix it, and run the same thing here if you can before you say it's done.
             """
         }
     }
 
     /// The first prompt for an agent given its own job on this pull
     /// request, in the words of whoever started it.
-    public func prompt(saying task: String) -> String {
+    public func prompt(saying task: String, host: HostCommands) -> String {
         """
         Work on pull request #\(number): \(title)
         \(url.absoluteString)
 
-        You're on its branch. Read it with `gh pr view \(number) --comments` before you start.
+        You're on its branch. Read it with `\(host.pullRequestView(number))` before you start.
 
         \(task.trimmingCharacters(in: .whitespacesAndNewlines))
         """

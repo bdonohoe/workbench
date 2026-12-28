@@ -55,8 +55,12 @@ struct ClaudeAction: Codable, Identifiable, Hashable {
 
     /// What the Merge button sends instead while a pull request's checks
     /// are failing.
-    static func fixChecksPrompt(pullRequest: Int, failing: [String]) -> String {
-        ChangesAction.fixChecks.filledPrompt(branch: nil, base: nil, pullRequest: pullRequest, failing: failing)
+    static func fixChecksPrompt(pullRequest: Int, failing: [String], host: HostCommands) -> String {
+        let names = failing.isEmpty ? "" : " (failing: \(failing.joined(separator: ", ")))"
+        return """
+        The checks on pull request #\(pullRequest) failed\(names). Look at why, using \(host.pullRequestChecks(pullRequest)) \
+        and \(host.failedRunLog), then fix the problem, commit, and push. Don't merge.
+        """
     }
 
     /// Symbols offered in the editor.

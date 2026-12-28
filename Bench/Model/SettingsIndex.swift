@@ -92,6 +92,7 @@ enum SettingsIndex {
 
         // Integrations
         .init(page: .integrations, title: "GitHub", keywords: "gh cli issues pull requests prs review connect sign in"),
+        .init(page: .integrations, title: "Forgejo", keywords: "fj cli forgejo gitea issues pull requests prs token sign in"),
         .init(page: .integrations, title: "Linear", keywords: "api key tickets issues connect"),
 
         // Shortcuts
@@ -122,7 +123,7 @@ enum SettingsIndex {
         .init(page: .setup, title: "Check for updates automatically", keywords: "update"),
         .init(page: .setup, title: "Install updates when this Mac is idle", keywords: "update restart"),
         .init(page: .setup, title: "Check now", keywords: "check for updates"),
-        .init(page: .setup, title: "What Workbench Uses", keywords: "tools git gh github install setup check"),
+        .init(page: .setup, title: "What Workbench Uses", keywords: "tools git gh github fj forgejo install setup check"),
         .init(page: .setup, title: "Full Disk Access", keywords: "permission 1password op privacy security"),
     ]
 

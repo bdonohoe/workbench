@@ -373,7 +373,8 @@ public struct ChangesActionRun: Sendable, Hashable {
         guard let text else { return nil }
         for word in text.split(whereSeparator: { $0.isWhitespace || "()[]<>\"'`".contains($0) }) {
             let link = word.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?*"))
-            guard link.hasPrefix("https://"), link.contains("/pull/") || link.contains("/merge_requests/") || link.contains("/pull-requests/"),
+            guard link.hasPrefix("https://"), link.contains("/pull/") || link.contains("/merge_requests/")
+                    || link.firstRange(of: /\/pulls\/[0-9]/) != nil || link.contains("/pull-requests/"),
                   let url = URL(string: link) else { continue }
             return url
         }

@@ -243,13 +243,8 @@ final class PullRequestBriefs {
         case nil:
             return nil
         case .issue(let number, let title):
-            struct Issue: Decodable {
-                var title: String
-                var body: String?
-            }
-            if let data = try? GitHubCLI.run(["issue", "view", "\(number)", "--json", "title,body"], in: root).get(),
-               let issue = try? JSONDecoder().decode(Issue.self, from: data) {
-                return .init(label: "#\(number)", title: issue.title, body: issue.body ?? "")
+            if let issue = await CodeHosts.host(for: root).issueText(number, in: root) {
+                return .init(label: "#\(number)", title: issue.title, body: issue.body)
             }
             return title.map { .init(label: "#\(number)", title: $0) }
         case .ticket(let identifier, let title):
@@ -265,7 +260,7 @@ final class PullRequestBriefs {
                                             source requestSource: RequestSource?,
                                             earlier: [PullRequestBrief.Concern]) async -> Result<Saved, Failure> {
         guard let head = pr.headCommit else {
-            return .failure(Failure(message: "GitHub hasn't said which commit this pull request ends on yet. Try again in a moment."))
+            return .failure(Failure(message: "\(CodeHosts.name(for: root)) hasn't said which commit this pull request ends on yet. Try again in a moment."))
         }
         guard let source = await source(root: root, head: head, baseRef: baseRef) else {
             return .failure(Failure(message: "This pull request has commits that aren't on this Mac yet. Pull the branch, then try again."))

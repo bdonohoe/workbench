@@ -425,7 +425,7 @@ struct PullRequestReviewView: View {
                     Text(sendProblem).foregroundStyle(Theme.Status.failed)
                 } else if let sent {
                     Text(sent)
-                } else if !canFix, let pr = pullRequest, let state = PullRequestBriefView.state(pr) {
+                } else if !canFix, let pr = pullRequest, let state = PullRequestBriefView.state(pr, host: CodeHosts.name(for: project.url)) {
                     Text(state)
                 }
             }

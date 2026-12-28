@@ -84,6 +84,8 @@ private struct TabContent: View {
     /// Whether a chat here is one of the kept ones (see KeptChats). Not in
     /// a split, where each side is clipped, ringed and dimmed by its pane.
     var keepsChat = true
+    /// The tab whose wait for its repo's host is over.
+    @State private var waitedFor: UUID?
 
     var body: some View {
         if tab.kind == .preview {
@@ -108,8 +110,16 @@ private struct TabContent: View {
         } else if let change = tab.diff {
             DiffView(project: project, monitor: monitors.monitor(for: project), change: change, tabID: tab.id, isFocused: isFocused)
                 .id("\(tab.id)\(change.id)")
-        } else {
+        } else if waitedFor == tab.id || terminals.existingSession(tab.id) != nil || CodeHosts.isSettled(project.url) {
             terminal
+        } else {
+            // A new terminal starts with what its repo's host needs, so
+            // that's worked out first. It usually takes no time to notice.
+            (TerminalTheme.shared.background.map(Color.init(nsColor:)) ?? .clear)
+                .task(id: tab.id) {
+                    await CodeHosts.settle(project.url)
+                    waitedFor = tab.id
+                }
         }
     }
 
@@ -350,12 +360,12 @@ private struct LocalProjectStart: View {
                       help: "New Agent on a Branch: its own branch and worktree") {
                     store.startNewAgent(from: project.id)
                 },
-            ] + (repos.isOnGitHub(home.url) ? [
-                .init(title: "GitHub", symbol: "arrow.triangle.pull",
-                      help: "GitHub: this repo's open issues and pull requests, to start agents on") {
+            ] + (repos.info(for: home.url).map { info in [
+                .init(title: info.hostName, symbol: "arrow.triangle.pull",
+                      help: "\(info.hostName): this repo's open issues and pull requests, to start agents on") {
                     store.openGitHub(in: project.id)
                 },
-            ] : []) + (LinearAccount.shared.isConnected ? [
+            ] } ?? []) + (LinearAccount.shared.isConnected ? [
                 .init(title: "Linear", symbol: "ticket",
                       help: "Linear: your teams' tickets as a board, to change and start agents on") {
                     store.openLinear(in: project.id)
@@ -894,6 +904,13 @@ private struct TabButton: View {
 
     @Environment(AppStore.self) private var store
 
+    /// The tab's name. The issues and pull requests page is named for the
+    /// repo's host, which may not be GitHub, unless you renamed it.
+    private var title: String {
+        guard tab.kind == .github, tab.customTitle == nil, let project = store.project(projectID) else { return tab.displayTitle }
+        return CodeHosts.name(for: project.url)
+    }
+
     /// For a Claude tab on a different account than the project's new tabs
     /// use: that account, so the tab can say so.
     private var otherAccount: ClaudeProfile? {
@@ -921,7 +938,7 @@ private struct TabButton: View {
             return "Preview: the next file you click replaces it. Right-click to keep it open."
         }
         if let host = session?.remoteHost { return "Logged in to \(host)" }
-        return session?.terminalTitle ?? tab.diff?.path ?? tab.filePath ?? tab.displayTitle
+        return session?.terminalTitle ?? tab.diff?.path ?? tab.filePath ?? title
     }
 
     private var rename: TabChipRename? {
@@ -939,7 +956,7 @@ private struct TabButton: View {
             tint: tint,
             // Just what the tab is ("Claude", a file name). The terminal
             // title, with what Claude is working on, is in the tooltip.
-            title: tab.displayTitle,
+            title: title,
             isSelected: isSelected,
             showsClose: showsClose,
             help: help,

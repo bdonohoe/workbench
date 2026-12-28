@@ -196,6 +196,11 @@ final class TerminalSession: TerminalSurfaceDelegate {
         if let folder = codexAccount.folder, tab.isTerminal {
             launch.environment["CODEX_HOME"] = folder
         }
+        // What the repo's host tool needs to find it, like `fj`'s server.
+        // Worked out before the tab opens (`CodeHosts.settle`).
+        for (key, value) in CodeHosts.known(project.url)?.environment ?? [:] {
+            launch.environment[key] = value
+        }
         // Lets PortScanner tell which tab a server was started from.
         launch.environment[PortScanner.environmentKey] = tab.id.uuidString
         // The `bench` tool, so the shell (and Claude) can add projects.
@@ -776,6 +781,26 @@ final class TerminalManager {
         sessions[tab.id] = session
         if markedUnreadTabs.contains(tab.id) { session.markUnread() }
         return session
+    }
+
+    /// Starts a tab nobody is about to open, once its repo's host is known
+    /// (`CodeHosts.settle`): right away when it is already.
+    func start(_ tabID: UUID, in projectID: UUID) {
+        guard sessions[tabID] == nil, let project = store?.project(projectID) else { return }
+        guard CodeHosts.isSettled(project.url) else {
+            Task { [weak self] in
+                await CodeHosts.settle(project.url)
+                self?.startNow(tabID, in: projectID)
+            }
+            return
+        }
+        startNow(tabID, in: projectID)
+    }
+
+    /// Unless the tab was closed while it waited.
+    private func startNow(_ tabID: UUID, in projectID: UUID) {
+        guard let project = store?.project(projectID), let tab = project.tabs.first(where: { $0.id == tabID }) else { return }
+        _ = session(for: tab, in: project)
     }
 
     // MARK: Mark as Unread
@@ -1725,9 +1750,7 @@ final class TerminalManager {
                 }
                 delay += 0.4
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                    guard let self, let project = self.store?.project(project.id),
-                          let tab = project.tabs.first(where: { $0.id == tab.id }) else { return }
-                    _ = self.session(for: tab, in: project)
+                    self?.start(tab.id, in: project.id)
                 }
             }
         }
