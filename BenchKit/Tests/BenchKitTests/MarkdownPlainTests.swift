@@ -34,5 +34,7 @@ struct MarkdownPlainTests {
         let read = try JSONDecoder().decode(CompanionSession.self, from: JSONEncoder().encode(session))
         #expect(read.closing == session.closing)
         #expect(ChangesActionRun.pullRequestURL(in: read.closing)?.absoluteString == "https://github.com/a/b/pull/12")
+        #expect(ChangesActionRun.pullRequestURL(in: "It's up: https://git.example.org/a/b/pulls/12.")?.absoluteString == "https://git.example.org/a/b/pulls/12")
+        #expect(ChangesActionRun.pullRequestURL(in: "See https://git.example.org/a/b/pulls") == nil)
     }
 }

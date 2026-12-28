@@ -139,9 +139,11 @@ public struct GitHubPullRequest: Equatable, Identifiable, Sendable {
     /// The pull request number in "231", "#231" or a pull request's web address.
     public static func number(from text: String) -> Int? {
         var text = text.trimmingCharacters(in: .whitespaces)
-        if let url = URL(string: text), url.scheme != nil, let index = url.pathComponents.firstIndex(of: "pull"),
-           index + 1 < url.pathComponents.count {
-            text = url.pathComponents[index + 1]
+        // "/pull/231" on GitHub, "/pulls/231" on Forgejo, and maybe more after.
+        if let url = URL(string: text), url.scheme != nil,
+           let (_, number) = zip(url.pathComponents, url.pathComponents.dropFirst())
+               .first(where: { ["pull", "pulls"].contains($0) && $1.allSatisfy(\.isNumber) }) {
+            text = number
         }
         if text.hasPrefix("#") { text.removeFirst() }
         guard !text.isEmpty, text.allSatisfy(\.isNumber), let number = Int(text), number > 0 else { return nil }

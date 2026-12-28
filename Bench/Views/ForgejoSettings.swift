@@ -53,7 +53,16 @@ struct ForgejoSettings: View {
 
     @ViewBuilder private func row(for login: ForgejoAccount.Login) -> some View {
         let who = login.user.map { "Connected to \(login.server) as \($0)" } ?? "Connected to \(login.server)"
-        if login.canWrite == false {
+        if login.access == .refused {
+            SettingsRow(title: "Signed out of \(login.server)",
+                        detail: "The server doesn't accept fj's token any more. Sign in again with a new one.",
+                        more: "The token was revoked or has expired. Make one that can write to repositories and issues on \(login.server), since agents open and merge pull requests with it.") {
+                HStack(spacing: 8) {
+                    copy("fj auth login --host \(login.server)")
+                    recheck
+                }
+            }
+        } else if login.access == .read {
             SettingsRow(title: who,
                         detail: "Its token can only read, so agents can't open or merge pull requests.",
                         more: "Make a token that can write to repositories and issues on \(login.server), then sign in again with it.") {

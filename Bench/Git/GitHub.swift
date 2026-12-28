@@ -161,8 +161,10 @@ final class GitHubRepos {
     }
 
     private(set) var info: [URL: Info] = [:]
-    /// Folders looked at already, on GitHub or not.
-    private var looked: Set<URL> = []
+    #if DEBUG
+    /// Folders a test has answered for.
+    private var forced: Set<URL> = []
+    #endif
 
     func info(for root: URL) -> Info? { info[root.standardizedFileURL] }
 
@@ -170,10 +172,14 @@ final class GitHubRepos {
     /// reads: GitHub, or one like Forgejo.
     func isHosted(_ root: URL) -> Bool { info(for: root) != nil }
 
-    /// Reads the folder's remotes, once. `again` reads them afresh.
+    /// Reads the folder's remotes, until it's known to be on a host: one
+    /// that isn't may be after a sign-in. `again` reads them afresh.
     func look(at root: URL, again: Bool = false) async {
         let key = root.standardizedFileURL
-        guard again || looked.insert(key).inserted else { return }
+        #if DEBUG
+        if forced.contains(key), !again { return }
+        #endif
+        guard again || info[key] == nil else { return }
         if let forgejo = await CodeHosts.host(for: root) as? ForgejoHost, let repo = GitHubRepoName(slug: forgejo.repo) {
             info[key] = Info(repo: repo, choices: [repo], server: forgejo.server, hostName: forgejo.name)
             return
@@ -182,7 +188,7 @@ final class GitHubRepos {
         var choices: [GitHubRepoName] = []
         for found in GitHubRepoName.remotes(in: listing) where !choices.contains(found.repo) { choices.append(found.repo) }
         guard let first = choices.first else {
-            info[key] = nil
+            if info[key] != nil { info[key] = nil }
             return
         }
         var repo = first
@@ -210,7 +216,7 @@ final class GitHubRepos {
 
     #if DEBUG
     func setForTesting(_ value: Info?, for root: URL) {
-        looked.insert(root.standardizedFileURL)
+        forced.insert(root.standardizedFileURL)
         info[root.standardizedFileURL] = value
     }
     #endif

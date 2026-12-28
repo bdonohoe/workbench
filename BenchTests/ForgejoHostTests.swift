@@ -275,6 +275,98 @@ struct ForgejoHostTests {
         #expect(ForgejoCLI.accounts(inAuthList: "You are not signed in to any Forgejo hosts. Run `fj auth login`.") == [])
     }
 
+    @Test func readsServersWithoutADotAndTheListForAnAccount() {
+        let table = """
+           HOST          USER  AUTH  PROTOCOL
+        *  forge         me    pat   https
+           nas:3000      me    pat   https
+        """
+        #expect(ForgejoCLI.accounts(inAuthList: table).map(\.server) == ["forge", "nas:3000"])
+        // What fj prints instead when FJ_ACCOUNT is set.
+        let named = "git.example.org: 0 profile(s); default: legacy\nnas:3000: 2 profile(s); default: me\n"
+        #expect(ForgejoCLI.accounts(inAuthList: named).map(\.server) == ["git.example.org", "nas:3000"])
+    }
+
+    @Test func tellsARevokedTokenFromAReadOnlyOne() {
+        #expect(ForgejoCLI.access(.success(())) == .write)
+        #expect(ForgejoCLI.access(.failure(ForgejoCLI.problem(status: 1, stderr: "HTTP 404 Not Found"))) == .write)
+        #expect(ForgejoCLI.access(.failure(ForgejoCLI.problem(status: 1, stderr: "HTTP 403 Forbidden"))) == .read)
+        #expect(ForgejoCLI.access(.failure(ForgejoCLI.problem(status: 1, stderr: "HTTP 401 Unauthorized"))) == .refused)
+        #expect(ForgejoCLI.access(.failure(ForgejoCLI.problem(status: 1, stderr: "error: sending HTTP request"))) == .unknown)
+
+        let login = ForgejoAccount.Login(server: "git.example.org", user: "me", access: .refused)
+        let row = SetupCheck.forgejoRow(for: .connected(version: "1", [login]))
+        guard case .skipped(let said) = row?.0 else { Issue.record("a revoked token looks fine"); return }
+        #expect(said.contains("no longer accepts"))
+    }
+
+    @Test func takesEachReviewersLastWord() {
+        func review(_ login: String, _ state: String, dismissed: Bool = false) -> [String: Any] {
+            ["user": ["login": login], "state": state, "dismissed": dismissed]
+        }
+        #expect(ForgejoHost.review([]) == .none)
+        #expect(ForgejoHost.review([review("a", "COMMENT"), review("b", "REQUEST_REVIEW")]) == .none)
+        #expect(ForgejoHost.review([review("a", "REQUEST_CHANGES"), review("a", "APPROVED"), review("a", "COMMENT")]) == .approved)
+        #expect(ForgejoHost.review([review("a", "APPROVED"), review("b", "REQUEST_CHANGES")]) == .changesRequested)
+        #expect(ForgejoHost.review([review("a", "REQUEST_CHANGES", dismissed: true)]) == .none)
+    }
+
+    /// In a fork's clone, a branch may be the main repo's or another fork's.
+    @Test func goesByWhereABranchIsPushed() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("owners-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = GitClient(root: root)
+        func config(_ key: String, _ value: String) async throws { _ = try await git.run(["config", key, value]) }
+        func owners(_ branch: String) -> [String] { ForgejoHost.owners(ofBranch: branch, in: root, orElse: "me") }
+        _ = try await git.run(["init", "-q"])
+        _ = try await git.run(["remote", "add", "origin", "https://git.example.org/me/app.git"])
+        _ = try await git.run(["remote", "add", "upstream", "ssh://git@ssh.example.org:2222/Team/app.git"])
+        #expect(owners("mine") == ["me"])
+
+        try await config("branch.theirs.remote", "upstream")
+        try await config("branch.theirs.merge", "refs/heads/theirs")
+        #expect(owners("theirs") == ["Team", "me"])
+        // Started from upstream's main, which it isn't pushed to.
+        try await config("branch.fix.remote", "upstream")
+        try await config("branch.fix.merge", "refs/heads/main")
+        #expect(owners("fix") == ["me"])
+        // A fork with no remote of its own.
+        try await config("branch.pr-12.pushRemote", "https://git.example.org/alice/app.git")
+        #expect(owners("pr-12") == ["alice", "me"])
+        // Pushing to the fork unless told otherwise doesn't make it theirs.
+        try await config("remote.pushDefault", "origin")
+        #expect(owners("theirs") == ["Team", "me"])
+        #expect(owners("mine") == ["me"])
+    }
+
+    @Test func aCheckedOutPullRequestFollowsItsBranch() throws {
+        var pull = json(merged)
+        let own = try #require(ForgejoHost.source(of: pull, in: "Team/app", remote: "upstream", overSSH: true))
+        #expect(own == ("upstream", "new-symbols"))
+
+        pull["head"] = ["ref": "fix-crash", "repo": ["full_name": "alice/app", "ssh_url": "ssh://git@ssh.example.org:2222/alice/app.git",
+                                                    "clone_url": "https://git.example.org/alice/app.git"]]
+        #expect(ForgejoHost.source(of: pull, in: "Team/app", remote: "origin", overSSH: true)! == ("ssh://git@ssh.example.org:2222/alice/app.git", "fix-crash"))
+        #expect(ForgejoHost.source(of: pull, in: "Team/app", remote: "origin", overSSH: false)! == ("https://git.example.org/alice/app.git", "fix-crash"))
+        #expect(ForgejoHost.source(of: json(fromGoneFork), in: "Team/app", remote: "origin", overSSH: true) == nil)
+    }
+
+    /// The New Tab page asks again, so a sign-in since shows its button.
+    @MainActor @Test func looksAgainAtAFolderOnNoHost() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("look-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = GitClient(root: root)
+        _ = try await git.run(["init", "-q"])
+        let repos = GitHubRepos()
+        await repos.look(at: root)
+        #expect(!repos.isHosted(root))
+        _ = try await git.run(["remote", "add", "origin", "https://github.com/me/app.git"])
+        await repos.look(at: root)
+        #expect(repos.isHosted(root))
+    }
+
     @Test func saysWhyFjFailed() {
         #expect(ForgejoCLI.problem(status: 4, stderr: "error: not authenticated") == .signedOut)
         #expect(ForgejoCLI.problem(status: 1, stderr: "HTTP 401 Unauthorized\n{}") == .signedOut)

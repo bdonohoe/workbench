@@ -58,6 +58,9 @@ private let listJSON = Data(#"""
     #expect(GitHubPullRequest.number(from: " #231 ") == 231)
     #expect(GitHubPullRequest.number(from: "https://github.com/o/r/pull/231") == 231)
     #expect(GitHubPullRequest.number(from: "https://github.com/o/r/pull/231/files") == 231)
+    #expect(GitHubPullRequest.number(from: "https://git.example.org/o/r/pulls/231") == 231)
+    #expect(GitHubPullRequest.number(from: "https://git.example.org/o/pulls/pulls/231/files") == 231)
+    #expect(GitHubPullRequest.number(from: "https://git.example.org/o/r/pulls") == nil)
     #expect(GitHubPullRequest.number(from: "https://github.com/o/r/issues/231") == nil)
     #expect(GitHubPullRequest.number(from: "feat/window-size") == nil)
 }

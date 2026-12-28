@@ -95,9 +95,12 @@ nonisolated struct ForgejoHost: CodeHost {
     // MARK: Pull requests
 
     func pullRequest(forBranch branch: String, base: String?, in root: URL) -> PullRequestInfo? {
-        let found = Self.find(branch: branch, owner: headOwner, base: base, in: repo) { path in
-            guard case .success(let json) = api(path) else { return nil }
-            return json
+        var found: [String: Any]?
+        for owner in Self.owners(ofBranch: branch, in: root, orElse: headOwner) where found == nil {
+            found = Self.find(branch: branch, owner: owner, base: base, in: repo) { path in
+                guard case .success(let json) = api(path) else { return nil }
+                return json
+            }
         }
         guard let found, var info = Self.pullRequestInfo(found) else { return nil }
         guard let commit = info.headCommit else { return info }
@@ -110,6 +113,30 @@ nonisolated struct ForgejoHost: CodeHost {
             info.checksUnread = true
         }
         return info
+    }
+
+    /// Whose a branch may be, likeliest first: the owner of the repo it's
+    /// pushed to, then `origin`'s. In a fork's clone, a branch checked out
+    /// from the main repo isn't the fork's.
+    static func owners(ofBranch branch: String, in root: URL, orElse usual: String) -> [String] {
+        func config(_ key: String) -> String? { git(["config", "--get", key], in: root) }
+        // One made from upstream's main follows that, but isn't pushed there.
+        let followsItsOwn = config("branch.\(branch).merge") == "refs/heads/\(branch)"
+        guard let remote = config("branch.\(branch).pushRemote") ?? (followsItsOwn ? config("branch.\(branch).remote") : nil)
+                ?? config("remote.pushDefault") else { return [usual] }
+        // A remote's name, or an address when there's no remote for it.
+        let address = git(["remote", "get-url", "--push", remote], in: root) ?? remote
+        guard let owner = GitRemote(name: "", address: address)?.owner, owner.caseInsensitiveCompare(usual) != .orderedSame else { return [usual] }
+        return [owner, usual]
+    }
+
+    /// What git printed, or nil when it failed or said nothing. Blocks.
+    @discardableResult
+    private static func git(_ arguments: [String], in root: URL) -> String? {
+        guard let git = Tools.git else { return nil }
+        let said = Tools.run(git, ["-C", root.path] + arguments, environment: Tools.environment)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return said?.isEmpty == false ? said : nil
     }
 
     /// The pull request for `owner`'s `branch`, whatever it merges into.
@@ -169,29 +196,98 @@ nonisolated struct ForgejoHost: CodeHost {
 
     func pullRequest(_ number: Int, in root: URL) -> Result<GitHubPullRequest, GitHubProblem> {
         api("repos/\(repo)/pulls/\(number)").flatMap { json in
-            guard let dict = json as? [String: Any], var pull = Self.pullRequest(dict) else {
+            guard let dict = json as? [String: Any], let pull = detailed(dict) else {
                 return .failure(.other("Forgejo has no pull request #\(number) here."))
-            }
-            if let checks = ((dict["head"] as? [String: Any])?["sha"] as? String).flatMap(checks(of:)) {
-                switch checks.state {
-                case .none: pull.checks = .none
-                case .pending: pull.checks = .pending
-                case .passing: pull.checks = .passing
-                case .failing: pull.checks = .failing
-                }
-                pull.failingChecks = checks.failing
             }
             return .success(pull)
         }
     }
 
+    /// A pull request with its checks and reviews, which Forgejo keeps
+    /// apart from it. Left out when they can't be read.
+    private func detailed(_ json: [String: Any]) -> GitHubPullRequest? {
+        guard var pull = Self.pullRequest(json) else { return nil }
+        if let checks = ((json["head"] as? [String: Any])?["sha"] as? String).flatMap(checks(of:)) {
+            switch checks.state {
+            case .none: pull.checks = .none
+            case .pending: pull.checks = .pending
+            case .passing: pull.checks = .passing
+            case .failing: pull.checks = .failing
+            }
+            pull.failingChecks = checks.failing
+        }
+        if case .success(let reviews) = pages("repos/\(repo)/pulls/\(pull.number)/reviews?", limit: 500) {
+            pull.review = Self.review(reviews)
+        }
+        return pull
+    }
+
+    /// Where a pull request's reviews leave it, going by each reviewer's
+    /// last word. Forgejo lists them oldest first.
+    static func review(_ reviews: [[String: Any]]) -> GitHubPullRequest.Review {
+        var last: [String: String] = [:]
+        for review in reviews where review["dismissed"] as? Bool != true {
+            guard let state = review["state"] as? String, state == "APPROVED" || state == "REQUEST_CHANGES",
+                  let login = (review["user"] as? [String: Any])?["login"] as? String else { continue }
+            last[login] = state
+        }
+        return last.values.contains("REQUEST_CHANGES") ? .changesRequested : last.isEmpty ? .none : .approved
+    }
+
+    /// How many pull requests in a list get their checks and reviews, the
+    /// most recently changed ones, as each takes a few calls of its own.
+    private static let detailLimit = 30
+
     func openPullRequests(limit: Int, in root: URL) -> Result<[GitHubPullRequest], GitHubProblem> {
-        pages("repos/\(repo)/pulls?state=open&sort=recentupdate", limit: limit).map { $0.compactMap(Self.pullRequest) }
+        pages("repos/\(repo)/pulls?state=open&sort=recentupdate", limit: limit).map { found in
+            Self.concurrently(found.indices) { index in
+                index < Self.detailLimit ? detailed(found[index]) : Self.pullRequest(found[index])
+            }.compactMap { $0 }
+        }
+    }
+
+    /// Runs a blocking call for each index, a few at once, and gives the
+    /// answers in order.
+    private static func concurrently<T: Sendable>(_ indices: Range<Int>, atOnce: Int = 8, _ call: (Int) -> T) -> [T] {
+        let answers = OSAllocatedUnfairLock(initialState: [Int: T]())
+        let next = OSAllocatedUnfairLock(initialState: indices.lowerBound)
+        DispatchQueue.concurrentPerform(iterations: min(atOnce, indices.count)) { _ in
+            while true {
+                let index = next.withLock { next in
+                    defer { next += 1 }
+                    return next
+                }
+                guard index < indices.upperBound else { return }
+                let answer = call(index)
+                answers.withLock { $0[index] = answer }
+            }
+        }
+        let all = answers.withLock { $0 }
+        return indices.compactMap { all[$0] }
     }
 
     func checkOut(pullRequest number: Int, as branch: String, in folder: URL) -> Result<Void, GitHubProblem> {
         ForgejoCLI.run(["pr", "checkout", "\(number)", "--branch", branch, "--remote", remote,
-                        "--host", server, "-R", repo], in: folder).map { _ in () }
+                        "--host", server, "-R", repo], in: folder).map { _ in
+            // `fj` leaves the branch following nothing, so a push would
+            // make a new branch and not reach the pull request.
+            guard case .success(let json) = api("repos/\(repo)/pulls/\(number)"), let pull = json as? [String: Any],
+                  let source = Self.source(of: pull, in: repo, remote: remote,
+                                           overSSH: Self.git(["remote", "get-url", remote], in: folder)?.hasPrefix("http") != true) else { return }
+            Self.git(["config", "branch.\(branch).remote", source.remote], in: folder)
+            Self.git(["config", "branch.\(branch).merge", "refs/heads/\(source.branch)"], in: folder)
+            if source.remote == remote { Self.git(["fetch", "--quiet", remote, source.branch], in: folder) }
+        }
+    }
+
+    /// Where a pull request's branch lives: the remote for the repo it's
+    /// on, or a fork's address, and its name there. Nil once it's deleted.
+    static func source(of pull: [String: Any], in repo: String, remote: String, overSSH: Bool) -> (remote: String, branch: String)? {
+        guard let head = pull["head"] as? [String: Any], let branch = head["ref"] as? String, !branch.hasPrefix("refs/"),
+              let from = head["repo"] as? [String: Any] else { return nil }
+        let base = ((pull["base"] as? [String: Any])?["repo"] as? [String: Any])?["full_name"] as? String ?? repo
+        if (from["full_name"] as? String)?.caseInsensitiveCompare(base) == .orderedSame { return (remote, branch) }
+        return (from[overSSH ? "ssh_url" : "clone_url"] as? String).map { ($0, branch) }
     }
 
     // MARK: Issues
@@ -505,15 +601,20 @@ nonisolated enum ForgejoCLI {
     /// them: Workbench only reads, but agents open and merge pull requests.
     /// Asks to open a pull request on a repo that can't exist, which a
     /// server turns down for a read-only token before it looks for the
-    /// repo. Nil when it couldn't tell.
-    static func canWrite(on server: String) -> Bool? {
+    /// repo.
+    static func access(on server: String) -> ForgejoAccount.Access {
         let probe = run(["api", "-X", "POST", "/repos/workbench-write-check/none/pulls", "--input", "-", "--host", server],
                         in: nil, input: Data("{}".utf8))
+        return access(probe.map { _ in () })
+    }
+
+    static func access(_ probe: Result<Void, GitHubProblem>) -> ForgejoAccount.Access {
         switch probe {
-        case .success: return true
-        case .failure(.other(let said)) where said.contains("couldn't find"): return true
-        case .failure(.other(let said)) where said.hasPrefix("HTTP 403"): return false
-        default: return nil
+        case .success: .write
+        case .failure(.other(let said)) where said.contains("couldn't find"): .write
+        case .failure(.other(let said)) where said.hasPrefix("HTTP 403"): .read
+        case .failure(.signedOut): .refused
+        case .failure: .unknown
         }
     }
 
@@ -583,11 +684,22 @@ nonisolated enum ForgejoCLI {
     ///
     ///        HOST               USER     AUTH  PROTOCOL
     ///     *  git.example.org    me       pat   https
+    ///
+    /// With FJ_ACCOUNT set, it's a line for each server and no header:
+    ///
+    ///     git.example.org: 0 profile(s); default: legacy
     static func accounts(inAuthList text: String) -> [Account] {
-        text.split(whereSeparator: \.isNewline).compactMap { line in
+        var isInTable = false
+        return text.split(whereSeparator: \.isNewline).compactMap { line in
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).filter { $0 != "*" }.map(String.init)
-            guard let host = fields.first, host != "HOST", host.contains(".") else { return nil }
-            return Account(server: host, user: fields.count > 1 ? fields[1] : nil)
+            guard let host = fields.first else { return nil }
+            if host == "HOST" {
+                isInTable = true
+                return nil
+            }
+            if isInTable { return Account(server: host, user: fields.count > 1 ? fields[1] : nil) }
+            guard host.hasSuffix(":"), fields.count > 2, fields[2].hasPrefix("profile(s)") else { return nil }
+            return Account(server: String(host.dropLast()), user: nil)
         }
     }
 }

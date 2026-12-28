@@ -161,8 +161,13 @@ final class SetupCheck {
         case .signedOut(let version):
             return (.skipped("Version \(version). Not signed in."), .note("Run fj auth login in a terminal tab."))
         case .connected(_, let logins):
+            let refused = logins.filter { $0.access == .refused }.map(\.server)
+            if let first = refused.first {
+                return (.skipped("\(refused.joined(separator: " and ")) no longer accepts fj's token."),
+                        .note("Run fj auth login --host \(first) with a new one."))
+            }
             let named = logins.map { login in login.user.map { "\(login.server) as \($0)" } ?? login.server }
-            let readOnly = logins.filter { $0.canWrite == false }.map(\.server)
+            let readOnly = logins.filter { $0.access == .read }.map(\.server)
             if let first = readOnly.first {
                 return (.skipped("Signed in to \(named.joined(separator: ", ")), but the token for \(readOnly.joined(separator: " and ")) can only read."),
                         .note("Agents need one that can write to repositories and issues. Run fj auth login --host \(first)."))

@@ -11,9 +11,19 @@ final class ForgejoAccount {
     struct Login: Equatable, Sendable {
         var server: String
         var user: String?
-        /// Whether the token can open and merge pull requests, which agents
-        /// do. Nil when the server couldn't say.
-        var canWrite: Bool?
+        var access: Access
+    }
+
+    /// What a server lets the token do.
+    nonisolated enum Access: Equatable, Sendable {
+        /// Open and merge pull requests, which agents do.
+        case write
+        /// Only read.
+        case read
+        /// Nothing: it was revoked, or has expired.
+        case refused
+        /// The server couldn't say.
+        case unknown
     }
 
     enum State: Equatable, Sendable {
@@ -43,13 +53,14 @@ final class ForgejoAccount {
     nonisolated static func read() -> State {
         #if DEBUG
         // BENCH_FJ_STATE shows a state without changing fj's setup, for
-        // testing: missing, other, signedOut, or readOnly.
+        // testing: missing, other, signedOut, readOnly, or refused.
         if let forced = ProcessInfo.processInfo.environment["BENCH_FJ_STATE"] {
             switch forced {
             case "missing": return .noCLI
             case "other": return .otherCLI
             case "signedOut": return .signedOut(version: "0.8.4")
-            case "readOnly": return .connected(version: "0.8.4", [Login(server: "git.example.org", user: "me", canWrite: false)])
+            case "readOnly": return .connected(version: "0.8.4", [Login(server: "git.example.org", user: "me", access: .read)])
+            case "refused": return .connected(version: "0.8.4", [Login(server: "git.example.org", user: "me", access: .refused)])
             default: break
             }
         }
@@ -62,7 +73,7 @@ final class ForgejoAccount {
             let accounts = ForgejoCLI.accounts(inAuthList: listed)
             guard !accounts.isEmpty else { return .signedOut(version: version) }
             return .connected(version: version, accounts.map { account in
-                Login(server: account.server, user: account.user, canWrite: ForgejoCLI.canWrite(on: account.server))
+                Login(server: account.server, user: account.user, access: ForgejoCLI.access(on: account.server))
             })
         }
     }
