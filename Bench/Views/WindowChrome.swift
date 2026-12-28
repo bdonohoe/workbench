@@ -9,7 +9,7 @@ enum WindowChrome {
     /// The band across the top of the window.
     static let bandHeight: CGFloat = 40
     /// The row inside the band that controls sit in, at its bottom, so a
-    /// tab can run straight into the card below.
+    /// tab's underline meets the line under the band.
     static let rowHeight: CGFloat = 30
     /// Room for the close, minimize and zoom buttons at the window's left.
     /// AppKit's buttons span 9 to 69pt; they move right to `trafficLightsInset`
@@ -51,10 +51,11 @@ extension View {
 /// One column's part of the top band: its controls in a row at the band's
 /// bottom, and the empty space acting like a title bar.
 struct WindowBand<Content: View>: View {
+    var spacing: CGFloat = 4
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: spacing) {
             content
         }
         .frame(height: WindowChrome.rowHeight)
@@ -172,7 +173,7 @@ struct PlainMainBand: View {
 /// Lines the close, minimize and zoom buttons up with the band's row, and
 /// keeps them there: AppKit puts them back whenever it lays out the title
 /// bar, after a resize or leaving full screen. `shift` moves them right:
-/// with the sidebar collapsed to its icons they sit on the card's tab row,
+/// with the sidebar collapsed to its icons they sit on the project's tab row,
 /// past the icons, since the rail is too thin for them.
 struct TrafficLightsPlacement: NSViewRepresentable {
     var shift: CGFloat = 0
@@ -273,5 +274,83 @@ struct TrafficLightsPlacement: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+/// Draws the lines between the window's columns in the same color as the
+/// lines under their bands. The split views' own are darker (black in dark
+/// mode), and their color can't be set, so these cover them.
+struct ColumnDividers: NSViewRepresentable {
+    func makeNSView(context: Context) -> FinderView { FinderView() }
+    func updateNSView(_ view: FinderView, context: Context) { view.coverSoon() }
+
+    final class FinderView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard window != nil else { return }
+            // The right panel's split view comes and goes with the project,
+            // and lays itself out when it does.
+            center.addObserver(self, selector: #selector(columnsResized), name: NSSplitView.didResizeSubviewsNotification, object: nil)
+            coverSoon()
+        }
+
+        @objc private func columnsResized(_ note: Notification) {
+            guard let split = note.object as? NSSplitView, split.window === window else { return }
+            Self.cover(split)
+        }
+
+        func coverSoon() {
+            DispatchQueue.main.async { [weak self] in
+                guard let content = self?.window?.contentView else { return }
+                Self.coverAll(in: content)
+            }
+        }
+
+        private static func coverAll(in view: NSView) {
+            if let split = view as? NSSplitView { cover(split) }
+            view.subviews.forEach(coverAll)
+        }
+
+        private static func cover(_ split: NSSplitView) {
+            // Where every subview is a column, a line would become one too.
+            guard split.isVertical, split.dividerStyle == .thin, !split.arrangesAllSubviews,
+                  split.arrangedSubviews.count == 2 else { return }
+            let columns = split.arrangedSubviews
+            let line: LineView
+            if let current = split.subviews.lazy.compactMap({ $0 as? LineView }).first {
+                line = current
+            } else {
+                line = LineView(rootView: DividerLine())
+                line.translatesAutoresizingMaskIntoConstraints = false
+                line.wantsLayer = true
+                // AppKit keeps its own dividers in front of anything added here.
+                line.layer?.zPosition = 1
+                split.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.leadingAnchor.constraint(equalTo: columns[0].trailingAnchor),
+                    line.widthAnchor.constraint(equalToConstant: split.dividerThickness),
+                    line.topAnchor.constraint(equalTo: split.topAnchor),
+                    line.bottomAnchor.constraint(equalTo: split.bottomAnchor),
+                ])
+            }
+            let hidden = columns.contains(where: split.isSubviewCollapsed)
+            if line.isHidden != hidden { line.isHidden = hidden }
+        }
+    }
+
+    private struct DividerLine: View {
+        var body: some View {
+            TerminalTheme.shared.canvas
+                .overlay(Color(nsColor: .separatorColor))
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Lets the mouse through to the divider under it.
+    private final class LineView: NSHostingView<DividerLine> {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
