@@ -438,9 +438,9 @@ private struct OverviewCard: View {
                 .font(.ui(size: 12))
                 .onSubmit(sendReply)
             Button(action: sendReply) {
-                Image(benchSymbol: "paperplane.fill")
+                BenchIcon("paperplane.fill")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderlessIcon)
             .disabled(reply.trimmingCharacters(in: .whitespaces).isEmpty)
             .help("Send to \(agentName) (Return)")
         }
@@ -584,7 +584,7 @@ struct SidebarPageRow: View {
     var body: some View {
         let selected = isSelected
         HStack(spacing: 10) {
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: 14, weight: .medium))
                 .frame(width: 28, height: 28)
             Text(item.title)
@@ -648,6 +648,7 @@ struct SidebarPageRow: View {
         // here as it fades out there.
         .animation(.easeOut(duration: 0.15), value: selected)
         .contentShape(Rectangle())
+        .playsIcons(hovering: isHovering, pressed: isPressed)
         .onTapGesture(perform: action)
         .onPressing { isPressed = $0 }
         .onHover { isHovering = $0 }

@@ -118,10 +118,11 @@ public struct QuestionCard: View {
             Button {
                 readsPlan = true
             } label: {
-                Label("Read the Plan", benchSymbol: "list.bullet.clipboard")
+                Label("Read the Plan", movingSymbol: "list.bullet.clipboard")
                     .font(style.compactActions ? style.action.weight(.semibold) : .subheadline.weight(.semibold))
             }
             .buttonStyle(.pressable)
+            .playsIcons()
             .foregroundStyle(palette.accent)
         }
     }
@@ -420,13 +421,6 @@ public struct CompactingBanner: View {
             }
         }
         #endif
-    }
-}
-
-extension CompanionSession {
-    /// What it's doing, in a few words, with compacting called out.
-    public var actionText: String? {
-        isCompacting ? "Compacting the conversation" : action
     }
 }
 

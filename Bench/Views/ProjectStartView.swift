@@ -145,7 +145,7 @@ struct ProjectStartView<Icon: View>: View {
     private var startButton: some View {
         Button(action: start) {
             HStack(spacing: 8) {
-                Image(benchSymbol: agentSymbol)
+                BenchIcon(agentSymbol)
                     .font(.ui(size: 13, weight: .semibold))
                 Text("Start \(agentName)")
                     .font(.ui(size: 14, weight: .semibold))
@@ -192,7 +192,7 @@ struct ProjectStartView<Icon: View>: View {
     /// shortcut on the right edge, where every tile keeps it.
     private func tile(_ action: Action) -> some View {
         HStack(spacing: 8) {
-            Image(benchSymbol: action.symbol)
+            BenchIcon(action.symbol)
                 .font(.ui(size: 11, weight: .semibold))
                 .foregroundStyle(action.tint ?? palette.ink.opacity(0.85))
                 .frame(width: 16)

@@ -35,7 +35,8 @@ struct RemoteChangesPanel: View {
                         // This Mac's buttons, sent to an agent on that one.
                         actions: actions.all,
                         pullRequest: project?.pullRequest.map(PullRequestInfo.init),
-                        summary: summary
+                        summary: summary,
+                        place: projectID
                     ) { file in
                         Button("Show Changes") { macs.openDiff(host: host, projectID: projectID, change: file) }
                         if file.kind != .deleted {
@@ -65,9 +66,9 @@ struct RemoteChangesPanel: View {
     private var summary: ChangesSummary? {
         guard changesStyle == .summary else { return nil }
         return ChangesSummary(projectID: projectID,
-                              recap: ChangesSummary.recap(from: project?.sessions ?? []),
+                              recap: ChangesRecap.latest(in: project?.sessions ?? []),
                               isWorking: project.map { [.working, .remoteWorking].contains($0.activity) } ?? false,
-                              pages: ChangesSummary.recent(client?.artifacts[projectID] ?? []),
+                              pages: (client?.artifacts[projectID] ?? []).toTry(),
                               opensInTabs: false)
     }
 

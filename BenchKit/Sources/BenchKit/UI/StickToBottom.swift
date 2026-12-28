@@ -184,7 +184,7 @@ struct StickToBottom<Key: Equatable>: ViewModifier {
                             withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
                             #endif
                         } label: {
-                            Image(benchSymbol: "arrow.down")
+                            BenchIcon("arrow.down")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(palette.ink)
                                 .frame(width: 32, height: 32)
@@ -198,6 +198,7 @@ struct StickToBottom<Key: Equatable>: ViewModifier {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.pressable)
+                        .playsIcons()
                         .accessibilityLabel("Jump to latest")
                         .padding(.bottom, 10)
                         .transition(.scale(scale: 0.8).combined(with: .opacity))

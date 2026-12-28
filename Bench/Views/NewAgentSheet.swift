@@ -253,12 +253,13 @@ struct NewAgentSheet: View {
 
             HStack(spacing: 14) {
                 Button(action: attach) {
-                    Image(benchSymbol: "paperclip")
+                    BenchIcon("paperclip")
                         .font(.ui(size: 13))
                         .frame(width: 18, height: 18)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
+                .playsIcons()
                 .foregroundStyle(.secondary)
                 .help("Attach pictures. You can also paste them, or drop them here.")
                 .accessibilityLabel("Attach Pictures")

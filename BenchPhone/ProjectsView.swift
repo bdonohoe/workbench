@@ -41,9 +41,11 @@ struct ProjectsView: View {
     private var fitsThreePanes: Bool { width >= 1180 }
 
     /// The project the inspector shows, when there's one to show. A Mac
-    /// that's out of reach has no changes or files to send.
+    /// that's out of reach has no changes or files to send, and neither
+    /// has a Workbench server yet.
     private var inspectorProject: UUID? {
         guard let id = navigator.selected, !client.isShowingSaved,
+              client.canShowChanges || client.canBrowseFiles || client.canListArtifacts,
               client.snapshot?.projects.contains(where: { $0.id == id }) == true else { return nil }
         return id
     }
@@ -300,7 +302,7 @@ struct BoardList: View {
         let saved = client.isShowingSaved
         let quietOnly = saved || mode == .projects
         let board = (heldSnapshot ?? client.snapshot).map {
-            Board(snapshot: (quietOnly ? $0.withoutSessions : $0).placing(pendingPlacement), order: pendingOrder, query: query)
+            Board(snapshot: (quietOnly ? $0.withoutSessions : $0).keeping(WorktreeFlourishes.shared.leaving).placing(pendingPlacement), order: pendingOrder, query: query)
         }
         return rows(board, saved: saved)
         .listStyle(.plain)
@@ -623,6 +625,7 @@ struct BoardList: View {
                         canAnswer: canAnswer(lead)) { session in
                 navigator.open(projectID: project.id, sessionID: session.id)
             }
+            .worktreeRow(project.id, icon: CGPoint(x: nested ? 50 : 32, y: 32), elbow: 8)
             // The card reaches past the rows' text edge, as the Mac's does,
             // so its icon lines up with the quiet rows' icons. Pinned rows
             // take the list's insets from the reorder, so the reach is
@@ -650,6 +653,8 @@ struct BoardList: View {
         return projectLink(project.id) {
             ProjectRowView(project: project, icon: client.icons[project.parentID ?? project.id],
                            selected: selected, compact: compact, nested: nested, queued: queued, activity: busiest)
+                .worktreeRow(project.id, icon: compact ? CGPoint(x: 40, y: 18) : CGPoint(x: 54, y: 29), elbow: compact ? 4 : 6)
+                .landingFlash(project.id, cornerRadius: PhoneTheme.Radius.control, outset: 8)
                 .opacity(dimmed && !selected ? 0.6 : 1)
         }
         .boardRow(selected: selected, compact: compact)
@@ -735,8 +740,10 @@ struct BoardList: View {
         }
         Divider()
         NewAgentTabButtons(agents: client.snapshot?.agents) { client.newClaudeTab(projectID: project.id, prompt: nil, agent: $0) }
-        Button("New Agent on a Branch…", benchSymbol: "arrow.triangle.branch") {
-            navigator.push(NewAgentRoute(projectID: project.id))
+        if client.canStartBranchAgents {
+            Button("New Agent on a Branch…", benchSymbol: "arrow.triangle.branch") {
+                navigator.push(NewAgentRoute(projectID: project.id))
+            }
         }
         if let session, client.canManageAgents {
             Divider()
@@ -976,6 +983,7 @@ private struct ProjectRowView: View {
                     .frame(width: compact ? 14 : 20, height: compact ? 28 : 40)
             }
             CompanionProjectIcon(project: project, icon: icon, size: compact ? 28 : 40, outlined: false)
+                .landingNudge(project.id)
                 .overlay(alignment: .bottomTrailing) {
                     if let activity, !compact {
                         SessionBadge(activity: activity, backdrop: selected ? PhoneTheme.raised : PhoneTheme.canvas)
@@ -1516,6 +1524,7 @@ extension View {
             .navigationDestination(for: ArtifactRoute.self) { ArtifactScreen(route: $0) }
             .navigationDestination(for: OverviewRoute.self) { _ in DayView(inSheet: false) }
             .navigationDestination(for: ChangesRoute.self) { ChangesView(projectID: $0.projectID) }
+            .navigationDestination(for: ChangedFilesRoute.self) { ChangesView(projectID: $0.projectID, filesOnly: true) }
             .navigationDestination(for: DiffRoute.self) { DiffScreen(projectID: $0.projectID, change: $0.change) }
             .navigationDestination(for: CommitRoute.self) { CommitScreen(route: $0) }
             .navigationDestination(for: FilesRoute.self) { FilesView(projectID: $0.projectID, folder: $0.folder) }

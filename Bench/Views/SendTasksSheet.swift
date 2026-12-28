@@ -154,9 +154,10 @@ struct SendTasksSheet: View {
             Button {
                 model.addTask()
             } label: {
-                Label("Add a Task", benchSymbol: "plus")
+                Label("Add a Task", movingSymbol: "plus")
             }
             .buttonStyle(.pressable)
+            .playsIcons()
             .foregroundStyle(.secondary)
             .disabled(model.step == .starting)
             Spacer()
