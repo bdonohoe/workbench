@@ -55,7 +55,10 @@ nonisolated struct GitClient: Sendable {
     /// when `Process.arguments` exceeds 4,096 entries, even via `try process.run()`.
     static let maxProcessArguments = 4096
 
-    nonisolated func run(_ args: [String], input: Data? = nil, okExitCodes: Set<Int32> = [0]) async throws -> Data {
+    /// `timeout` stops git after that many seconds, for commands that reach
+    /// the network.
+    nonisolated func run(_ args: [String], input: Data? = nil, okExitCodes: Set<Int32> = [0],
+                         timeout: TimeInterval? = nil) async throws -> Data {
         let root = root
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -88,6 +91,9 @@ nonisolated struct GitClient: Sendable {
                     continuation.resume(throwing: error)
                     return
                 }
+                let stop = DispatchWorkItem { if process.isRunning { process.terminate() } }
+                if let timeout { DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop) }
+                defer { stop.cancel() }
                 let io = DispatchGroup()
                 if let input, let writer = inputPipe?.fileHandleForWriting {
                     // Don't let an early git exit (e.g. non-repo) kill the app with SIGPIPE,
@@ -329,8 +335,24 @@ nonisolated struct GitClient: Sendable {
     private nonisolated func lastFetchDate() async -> Date? {
         guard let common = await optionalString(["rev-parse", "--git-common-dir"]) else { return nil }
         let dir = common.hasPrefix("/") ? URL(fileURLWithPath: common) : root.appendingPathComponent(common)
-        let fetchHead = dir.appendingPathComponent("FETCH_HEAD")
-        return (try? FileManager.default.attributesOfItem(atPath: fetchHead.path))?[.modificationDate] as? Date
+        // Each worktree notes its own fetches, but they share the branches
+        // that were fetched, so the newest one counts for all of them.
+        let worktrees = dir.appendingPathComponent("worktrees")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: worktrees.path)) ?? []
+        return ([dir] + names.map { worktrees.appendingPathComponent($0) }).compactMap { folder -> Date? in
+            guard let file = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("FETCH_HEAD").path),
+                  // A fetch that failed leaves it empty.
+                  (file[.size] as? Int ?? 0) > 0 else { return nil }
+            return file[.modificationDate] as? Date
+        }.max()
+    }
+
+    /// Gets what's new from the branch's remote. False when there's no
+    /// remote to ask. Changes nothing in the working files.
+    nonisolated func fetch(timeout: TimeInterval = 60) async throws -> Bool {
+        guard await optionalString(["remote"]) != nil else { return false }
+        _ = try await run(["fetch", "--quiet"], timeout: timeout)
+        return true
     }
 
     nonisolated func commits(range: String, limit: Int = 200) async -> [Commit] {

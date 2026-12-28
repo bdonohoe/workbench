@@ -1,4 +1,3 @@
-import BenchKit
 import Foundation
 
 /// How Workbench works an agent's terminal: which keys do what, and how to
@@ -10,8 +9,8 @@ import Foundation
 ///
 /// A nil key, or a false capability, means the agent has no such thing,
 /// and the app leaves that control out.
-nonisolated protocol AgentTerminalDriver: Sendable {
-    typealias Key = TerminalSurfaceView.SpecialKey
+public protocol AgentTerminalDriver: Sendable {
+    typealias Key = AgentKey
 
     // MARK: Keys
 
@@ -111,81 +110,123 @@ nonisolated protocol AgentTerminalDriver: Sendable {
 }
 
 /// The model an agent's screen names, and the effort beside it.
-nonisolated struct ScreenModel: Equatable {
+public struct ScreenModel: Equatable, Sendable {
     /// As the chat names it, like "GPT-6.2 Sol".
-    var model: String
+    public var model: String
     /// Like "medium". Nil when the screen doesn't say.
-    var effort: String?
+    public var effort: String?
+
+    public init(model: String, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
+    }
 }
 
 /// An agent's list of permission profiles, open in its terminal, or the
 /// confirmation it asks before a riskier one takes effect.
-nonisolated struct TerminalPermissionPicker: Equatable {
-    struct Option: Equatable {
-        let label: String
-        var detail: String?
+public struct TerminalPermissionPicker: Equatable, Sendable {
+    public struct Option: Equatable, Sendable {
+        public let label: String
+        public var detail: String?
         /// What picks it in the terminal.
-        let key: TerminalSurfaceView.SpecialKey
+        public let key: AgentKey
+
+        public init(label: String, detail: String? = nil, key: AgentKey) {
+            self.label = label
+            self.detail = detail
+            self.key = key
+        }
     }
-    let title: String
+    public let title: String
     /// What a confirmation warns about.
-    let note: String?
-    let options: [Option]
+    public let note: String?
+    public let options: [Option]
     /// The profile the session has now, when the list marks one.
-    let current: Int?
+    public let current: Int?
     /// A confirmation's first option goes ahead and its last backs out.
-    let isConfirmation: Bool
+    public let isConfirmation: Bool
+
+    public init(title: String, note: String?, options: [Option], current: Int?, isConfirmation: Bool) {
+        self.title = title
+        self.note = note
+        self.options = options
+        self.current = current
+        self.isConfirmation = isConfirmation
+    }
 }
 
 /// One thing to do in an agent's picker: press a key, or type text.
-nonisolated enum AnswerStep: Equatable {
-    case key(TerminalSurfaceView.SpecialKey)
+public enum AnswerStep: Equatable, Sendable {
+    case key(AgentKey)
     case text(String)
 }
 
-nonisolated struct AnswerProblem: Error, Equatable { let message: String }
+public struct AnswerProblem: Error, Equatable, Sendable {
+    public let message: String
+
+    public init(message: String) { self.message = message }
+}
 
 /// An allow-or-deny question read off an agent's screen. The keys come
 /// with it, since an agent can use different ones for different questions.
-nonisolated struct ScreenApproval: Equatable, Sendable {
+public struct ScreenApproval: Equatable, Sendable {
     /// The agent's own words: "Run this command?"
-    var question: String
-    var allow: TerminalSurfaceView.SpecialKey
-    var deny: TerminalSurfaceView.SpecialKey
+    public var question: String
+    public var allow: AgentKey
+    public var deny: AgentKey
+
+    public init(question: String, allow: AgentKey, deny: AgentKey) {
+        self.question = question
+        self.allow = allow
+        self.deny = deny
+    }
 }
 
 /// A question an agent asks in its terminal before a session starts, as
 /// a card you can answer from the chat or another device.
-nonisolated struct StartupPrompt: Sendable {
+public struct StartupPrompt: Sendable {
     /// How to pick one of the question's options.
-    struct Answer: Sendable {
+    public struct Answer: Sendable {
         /// Keys that move to the option, when the cursor doesn't start on it.
-        var moves: [TerminalSurfaceView.SpecialKey] = []
+        public var moves: [AgentKey]
         /// Words on the option's line, checked to be on the cursor's line
         /// after the moves and before confirming.
-        var picked: String?
-        var confirm: TerminalSurfaceView.SpecialKey = .returnKey
+        public var picked: String?
+        public var confirm: AgentKey
+
+        public init(moves: [AgentKey] = [], picked: String? = nil, confirm: AgentKey = .returnKey) {
+            self.moves = moves
+            self.picked = picked
+            self.confirm = confirm
+        }
     }
 
-    var question: CompanionQuestion
+    public var question: CompanionQuestion
     /// Why a message can't be sent yet, after the agent's name: "is
     /// asking whether to trust this folder".
-    var blocker: String
+    public var blocker: String
     /// One per option of the question, in order.
-    var answers: [Answer]
+    public var answers: [Answer]
     /// The option that has the agent update itself and quit. Workbench
     /// starts it again once the update finishes.
-    var updates: Int?
+    public var updates: Int?
+
+    public init(question: CompanionQuestion, blocker: String, answers: [Answer], updates: Int? = nil) {
+        self.question = question
+        self.blocker = blocker
+        self.answers = answers
+        self.updates = updates
+    }
 
     /// True when a screen shows the cursor on the line with these words.
-    static func cursorIsOn(_ words: String, in screen: String?) -> Bool {
+    public static func cursorIsOn(_ words: String, in screen: String?) -> Bool {
         screen?.components(separatedBy: "\n").contains { line in
             (line.contains("❯") || line.contains("›") || line.hasPrefix("> ")) && line.contains(words)
         } ?? false
     }
 }
 
-nonisolated extension AgentTerminalDriver {
+public extension AgentTerminalDriver {
     func typed(_ message: String) -> String { message }
     var returnDelay: Int { 200 }
     var marksWorkInTitle: Bool { true }

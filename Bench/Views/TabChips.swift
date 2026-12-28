@@ -498,7 +498,7 @@ struct BarButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(benchSymbol: symbol)
+                BenchIcon(symbol)
                     .font(.ui(size: Theme.TypeScale.meta, weight: .medium))
                     .foregroundStyle(tint)
                 if let title, !isNarrow {
@@ -516,6 +516,7 @@ struct BarButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.pressableChip)
+        .playsIcons(hovering: isHovering)
         .fixedSize()
         .onHover { isHovering = $0 }
         .animation(Theme.Motion.hover, value: isHovering)

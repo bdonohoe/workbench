@@ -1,7 +1,14 @@
-#if os(macOS)
-import AppKit
 import QuartzCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+public typealias LoopColor = NSColor
+public typealias LoopRepresentable = NSViewRepresentable
+#else
+import UIKit
+public typealias LoopColor = UIColor
+public typealias LoopRepresentable = UIViewRepresentable
+#endif
 
 /// The light around the message box while an agent starts. It leaves the
 /// turning mark by the label, grows both ways around the border, slower the
@@ -11,15 +18,33 @@ import SwiftUI
 /// round on its own: it only nears the end, and closes when `closes` is set.
 ///
 /// Core Animation plays it, like `LayerMotion`, so the app does no work
-/// per frame.
-public struct StartingLoop: NSViewRepresentable {
-    let color: NSColor
+/// per frame. The Mac and the iPhone play the same one.
+public struct StartingLoop: LoopRepresentable {
+    var color: LoopColor
     /// The middle of the turning mark, from the box's top left.
     let mark: CGPoint
     /// How far the send button's middle is from the bottom of the box.
     let sendInset: CGFloat
     let cornerRadius: CGFloat
     let closes: Bool
+    var pace = Pace.start
+
+    /// The whole light, or the short one for a box that takes the cursor.
+    enum Pace {
+        case start, focus
+
+        /// How long the line takes to close, and the closed border to fade.
+        var closing: Double { self == .start ? StartingLoop.closing : 0.42 }
+        var afterglow: Double { self == .start ? StartingLoop.afterglow : 0.5 }
+        var ending: Double { closing + afterglow }
+
+        /// How much of what was left of the way round is done, `part` of
+        /// the way through closing. A start is already moving and speeds
+        /// up; the short light sets off from nothing, so it eases in and out.
+        func closed(at part: Double) -> Double {
+            self == .start ? part * part : part * part * (3 - 2 * part)
+        }
+    }
 
     /// How long the line takes to close.
     public static let closing: Double = 0.36
@@ -28,7 +53,7 @@ public struct StartingLoop: NSViewRepresentable {
     /// From being ready to there being nothing left to see.
     public static var ending: Double { closing + afterglow }
 
-    public init(color: NSColor, mark: CGPoint, sendInset: CGFloat, cornerRadius: CGFloat, closes: Bool) {
+    public init(color: LoopColor, mark: CGPoint, sendInset: CGFloat, cornerRadius: CGFloat, closes: Bool) {
         self.color = color
         self.mark = mark
         self.sendInset = sendInset
@@ -36,8 +61,26 @@ public struct StartingLoop: NSViewRepresentable {
         self.closes = closes
     }
 
+    /// The short light: once round from the middle of the leading edge to
+    /// the send button, with a quicker, dimmer glow and no spill of light.
+    init(focus color: LoopColor, sendInset: CGFloat, cornerRadius: CGFloat) {
+        self.init(color: color, mark: .zero, sendInset: sendInset, cornerRadius: cornerRadius, closes: true)
+        pace = .focus
+    }
+
+    #if os(macOS)
     public func makeNSView(context: Context) -> LoopView { LoopView() }
     public func updateNSView(_ view: LoopView, context: Context) { view.update(self) }
+    #else
+    public func makeUIView(context: Context) -> LoopView { LoopView() }
+    public func updateUIView(_ view: LoopView, context: Context) {
+        // Settled for the look in use: layers keep the color they're given,
+        // and two that change with the look don't compare as equal.
+        var loop = self
+        loop.color = color.resolvedColor(with: UITraitCollection(userInterfaceStyle: context.environment.colorScheme == .dark ? .dark : .light))
+        view.update(loop)
+    }
+    #endif
 
     /// How much of the way round the line is, `time` seconds in.
     static func growth(at time: Double) -> Double {
@@ -83,13 +126,50 @@ public struct StartingLoop: NSViewRepresentable {
                 LoopLine(points: [from] + around[turn...].reversed()))
     }
 
-    public final class LoopView: NSView {
+    /// What the loop is showing, whichever kind of view it's in.
+    @MainActor
+    private struct Playback {
         private var loop: StartingLoop?
         /// When the line set off and when it began to close, so that a box
         /// that changes size partway picks the motion up where it was.
         private var started: CFTimeInterval?
         private var closed: CFTimeInterval?
         private var builtSize: CGSize?
+
+        /// True when the layers need building again.
+        mutating func update(_ new: StartingLoop) -> Bool {
+            let now = CACurrentMediaTime()
+            let old = loop
+            loop = new
+            if started == nil || (old?.closes == true && !new.closes) {
+                started = now
+                closed = nil
+            }
+            if new.closes, closed == nil { closed = now }
+            guard old?.color != new.color || old?.mark != new.mark || old?.sendInset != new.sendInset
+                || old?.cornerRadius != new.cornerRadius || old?.closes != new.closes else { return false }
+            builtSize = nil
+            return true
+        }
+
+        mutating func reset() { builtSize = nil }
+
+        mutating func rebuildIfNeeded(in layer: CALayer, size: CGSize, scale: CGFloat) {
+            // The mark is measured a moment after the first layout.
+            guard let loop, let started, size.width > 0, size.height > 0,
+                  loop.pace == .focus || loop.mark != .zero, builtSize != size else { return }
+            builtSize = size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+            Builder(loop: loop, size: size, scale: scale, started: started, closed: closed).build(in: layer)
+            CATransaction.commit()
+        }
+    }
+
+    #if os(macOS)
+    public final class LoopView: NSView {
+        private var playback = Playback()
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -103,19 +183,7 @@ public struct StartingLoop: NSViewRepresentable {
         public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func update(_ new: StartingLoop) {
-            let now = CACurrentMediaTime()
-            let old = loop
-            loop = new
-            if started == nil || (old?.closes == true && !new.closes) {
-                started = now
-                closed = nil
-            }
-            if new.closes, closed == nil { closed = now }
-            if old?.color != new.color || old?.mark != new.mark || old?.sendInset != new.sendInset
-                || old?.cornerRadius != new.cornerRadius || old?.closes != new.closes {
-                builtSize = nil
-                needsLayout = true
-            }
+            if playback.update(new) { needsLayout = true }
         }
 
         public override func layout() {
@@ -125,29 +193,54 @@ public struct StartingLoop: NSViewRepresentable {
 
         public override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            builtSize = nil
+            playback.reset()
             rebuildIfNeeded()
         }
 
         public override func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
-            builtSize = nil
+            playback.reset()
             rebuildIfNeeded()
         }
 
         private func rebuildIfNeeded() {
-            // The mark is measured a moment after the first layout.
-            guard let layer, let loop, let started, window != nil, bounds.width > 0, bounds.height > 0,
-                  loop.mark != .zero, builtSize != bounds.size else { return }
-            builtSize = bounds.size
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.sublayers?.forEach { $0.removeFromSuperlayer() }
-            Builder(loop: loop, size: bounds.size, scale: window?.backingScaleFactor ?? 2,
-                    started: started, closed: closed).build(in: layer)
-            CATransaction.commit()
+            guard let layer, let window else { return }
+            playback.rebuildIfNeeded(in: layer, size: bounds.size, scale: window.backingScaleFactor)
         }
     }
+    #else
+    public final class LoopView: UIView {
+        private var playback = Playback()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            clipsToBounds = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("Not used") }
+
+        func update(_ new: StartingLoop) {
+            if playback.update(new) { setNeedsLayout() }
+        }
+
+        public override func layoutSubviews() {
+            super.layoutSubviews()
+            rebuildIfNeeded()
+        }
+
+        public override func didMoveToWindow() {
+            super.didMoveToWindow()
+            playback.reset()
+            rebuildIfNeeded()
+        }
+
+        private func rebuildIfNeeded() {
+            guard let window else { return }
+            playback.rebuildIfNeeded(in: layer, size: bounds.size, scale: window.traitCollection.displayScale)
+        }
+    }
+    #endif
 
     private struct Builder {
         let loop: StartingLoop
@@ -158,14 +251,14 @@ public struct StartingLoop: NSViewRepresentable {
 
         func build(in layer: CALayer) {
             let (over, under) = StartingLoop.halves(
-                of: size, cornerRadius: loop.cornerRadius, inset: 1, from: CGPoint(x: 0, y: loop.mark.y),
+                of: size, cornerRadius: loop.cornerRadius, inset: 1, from: CGPoint(x: 0, y: loop.pace == .focus ? size.height / 2 : loop.mark.y),
                 to: CGPoint(x: size.width, y: size.height - loop.sendInset))
-            if closed != nil { washes(in: layer) }
+            if closed != nil, loop.pace == .start { washes(in: layer) }
             for line in [over, under] {
                 grow(line, in: layer)
                 if closed != nil { flash(line, in: layer) }
             }
-            spark(in: layer)
+            if loop.pace == .start { spark(in: layer) }
         }
 
         /// The line itself, a soft glow along it, and a light at its head.
@@ -180,9 +273,9 @@ public struct StartingLoop: NSViewRepresentable {
             let head = glow(radius: 24, alpha: 0.75)
             head.position = line.point(at: 0)
             layer.addSublayer(head)
-            travel("position", on: head) { NSValue(point: line.point(at: $0)) }
+            travel("position", on: head) { Self.boxed(line.point(at: $0)) }
             if let closed {
-                play("opacity", on: head, from: closed, lasting: StartingLoop.closing) { $0 < 0.8 ? 1 : (1 - $0) / 0.2 }
+                play("opacity", on: head, from: closed, lasting: loop.pace.closing) { $0 < 0.8 ? 1 : (1 - $0) / 0.2 }
             }
         }
 
@@ -196,13 +289,14 @@ public struct StartingLoop: NSViewRepresentable {
                 return play(key, on: layer, from: started, lasting: whole, steps: 360) { value(StartingLoop.growth(at: $0 * whole)) }
             }
             let reached = StartingLoop.growth(at: closed - started)
-            play(key, on: layer, from: closed, lasting: StartingLoop.closing, steps: 48) { value(reached + (1 - reached) * $0 * $0) }
+            play(key, on: layer, from: closed, lasting: loop.pace.closing, steps: 48) { value(reached + (1 - reached) * loop.pace.closed(at: $0)) }
         }
 
         /// The whole border lights up as the ends meet, then fades.
         private func flash(_ line: LoopLine, in layer: CALayer) {
+            let strength = loop.pace == .start ? 1 : 0.5
             for (width, alpha) in [(14.0, 0.09), (7.0, 0.18), (2.0, 0.4)] {
-                let stroke = stroke(line, width: width, alpha: alpha)
+                let stroke = stroke(line, width: width, alpha: alpha * strength)
                 layer.addSublayer(stroke)
                 fade(stroke, afterClosing: false)
             }
@@ -244,6 +338,14 @@ public struct StartingLoop: NSViewRepresentable {
 
         // MARK: Pieces
 
+        private static func boxed(_ point: CGPoint) -> NSValue {
+            #if os(macOS)
+            NSValue(point: point)
+            #else
+            NSValue(cgPoint: point)
+            #endif
+        }
+
         private func stroke(_ line: LoopLine, width: CGFloat, alpha: CGFloat) -> CAShapeLayer {
             let layer = CAShapeLayer()
             layer.frame = CGRect(origin: .zero, size: size)
@@ -272,11 +374,12 @@ public struct StartingLoop: NSViewRepresentable {
         /// the line closes; the others appear as it does.
         private func fade(_ layer: CALayer, afterClosing: Bool) {
             guard let closed else { return }
-            let whole = StartingLoop.ending, meets = StartingLoop.closing
+            let whole = loop.pace.ending, meets = loop.pace.closing
+            let hold = 0.15 * loop.pace.afterglow / StartingLoop.afterglow
             play("opacity", on: layer, from: closed, lasting: whole) { part in
                 let after = part * whole - meets
                 if after < 0 { return afterClosing ? 1 : max(0, 1 + after / 0.06) }
-                let gone = max(0, min(1, (after - 0.15) / 0.75))
+                let gone = max(0, min(1, (after - hold) / (hold * 5)))
                 return (1 - gone) * (1 - gone)
             }
         }
@@ -331,4 +434,3 @@ struct LoopLine {
         return CGPoint(x: a.x + (b.x - a.x) * into, y: a.y + (b.y - a.y) * into)
     }
 }
-#endif

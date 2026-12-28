@@ -1103,7 +1103,7 @@ private struct ChatToggle: View {
     private func segment(_ label: String, symbol: String, isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             // Marks rather than words, so the room goes to the tabs.
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: Theme.TypeScale.meta, weight: .medium))
                 .frame(width: 28)
                 .foregroundStyle(isOn ? Color.primary : Color.secondary)
@@ -1119,6 +1119,7 @@ private struct ChatToggle: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.pressable)
+        .playsIcons()
         .help(help)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])

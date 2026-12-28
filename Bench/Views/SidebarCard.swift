@@ -15,7 +15,7 @@ struct SidebarCard: View {
         HStack(spacing: 6) {
             Button(action: action) {
                 HStack(spacing: 6) {
-                    Image(benchSymbol: symbol)
+                    BenchIcon(symbol)
                         .foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
@@ -29,6 +29,7 @@ struct SidebarCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
+            .playsIcons()
             .help(help ?? "")
 
             Button(action: onClose) {

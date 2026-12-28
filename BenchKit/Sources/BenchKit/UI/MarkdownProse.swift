@@ -600,21 +600,33 @@ final class ProseNSTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         downAt = event.locationInWindow
         let point = convert(event.locationInWindow, from: nil)
-        if let (code, rect) = code(at: point) {
-            // A click on code copies it; anything more (a drag, a double
-            // click) selects as usual.
-            if event.clickCount == 1, let window, let up = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-                if up.type == .leftMouseUp {
+        if let (code, rect) = code(at: point), event.clickCount == 1, let window {
+            // A click on code copies it or shows the file it names;
+            // anything more (a drag, a double click) selects as usual.
+            // The pointer rarely holds still through a press, least of all
+            // on a trackpad, so a few points of travel is still a click.
+            // Without that, a click that wobbled did nothing at all.
+            while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+                if next.type == .leftMouseUp {
                     clickedCode?(code, rect)
                     return
                 }
-                window.postEvent(up, atStart: true)
+                if !Self.isClick(from: event.locationInWindow, to: next.locationInWindow) {
+                    window.postEvent(next, atStart: true)
+                    break
+                }
             }
         }
         if event.clickCount == 1, event.modifierFlags.isDisjoint(with: [.shift, .command, .control]) {
             releaseSelection(under: point)
         }
         super.mouseDown(with: event)
+    }
+
+    /// Whether a press that began at one point and has reached another is
+    /// still a click, not the start of a drag.
+    static func isClick(from start: NSPoint, to point: NSPoint) -> Bool {
+        hypot(point.x - start.x, point.y - start.y) <= 4
     }
 
     /// Drops the selection when a press lands inside it, so the press
