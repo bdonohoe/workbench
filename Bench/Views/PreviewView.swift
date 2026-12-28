@@ -221,6 +221,7 @@ struct PreviewView: View {
     /// isn't taken for the latest.
     @State private var loads = 0
     @State private var finding = false
+    @State private var findBar = WebFindBar()
     /// True while the address is a text field. At rest it's a label, so
     /// the field can't pick up the keys just by being the only one around.
     @State private var editingAddress = false
@@ -234,6 +235,7 @@ struct PreviewView: View {
             Divider()
             DrivingBar(driving: previews.driving, tabID: tabID)
             content
+                .background { WebFindBarMarker(bar: findBar) }
                 .overlay(alignment: .top) {
                     if let request = previews.permissions.asking[tabID] {
                         PagePermissionCard(request: request) { answer in
@@ -247,6 +249,7 @@ struct PreviewView: View {
         .animation(Theme.Motion.state, value: previews.permissions.asking[tabID])
         .animation(Theme.Motion.state, value: previews.driving.drivers[tabID]?.name)
         .animation(Theme.Motion.state, value: previews.driving.tookOver[tabID])
+        .onFind(canFind ? [.find, .next, .previous, .useSelection] : [], perform: find)
         .onAppear {
             address = shortAddress
             // An empty tab is waiting for an address.
@@ -397,7 +400,6 @@ struct PreviewView: View {
         .frame(height: Theme.Layout.paneHeader)
         // Along the header's bottom edge, clear of the address.
         .overlay(alignment: .bottom) { progressLine }
-        .background { findShortcut }
     }
 
     private var addressField: some View {
@@ -460,15 +462,22 @@ struct PreviewView: View {
         .accessibilityHidden(true)
     }
 
-    /// ⌘F while the tab is on screen. Out of sight: the bar it opens is
-    /// the control.
-    private var findShortcut: some View {
-        Button("Find on Page") { finding = true }
-            .keyboardShortcut("f")
-            .disabled(currentURL == nil || failure != nil)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
+    private var canFind: Bool { currentURL != nil && failure == nil }
+
+    /// Edit > Find. Next and Previous with the bar closed open it, on the
+    /// last thing looked for.
+    private func find(_ command: FindCommand) {
+        switch command {
+        case .next where findBar.perform(.nextMatch), .previous where findBar.perform(.previousMatch): break
+        case .find, .next, .previous:
+            if !findBar.perform(.showFindInterface) { finding = true }
+        case .useSelection:
+            Task {
+                let text = try? await page.callJavaScript("return String(window.getSelection())") as? String
+                FindTarget.search(for: text ?? "")
+            }
+        case .replace, .jumpToSelection: break
+        }
     }
 
     private func reload() {

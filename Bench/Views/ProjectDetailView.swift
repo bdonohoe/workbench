@@ -261,6 +261,7 @@ private struct TabPanes: View {
         let isSplit = split != nil
         let focused = tab.id == focusedID
         return TabContent(project: project, tab: tab, isFocused: focused, keepsChat: !isSplit)
+            .findableTab(isFocused: focused)
             .clipShape(Rectangle())
             .overlay {
                 // A ring around the side you're typing in, and the other

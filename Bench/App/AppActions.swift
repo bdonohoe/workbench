@@ -459,7 +459,7 @@ struct AppActions {
             }
             if let url = pullRequestURL(in: pullRequests, macs: macs) {
                 actions.append(CommandBarAction(id: "open-pull-request", title: pullRequestTitle(in: pullRequests, macs: macs), symbol: "arrow.triangle.pull",
-                                                shortcut: "⇧⌘G", keywords: ["pr", "github", "browser", "review"]) { NSWorkspace.shared.open(url) })
+                                                shortcut: "⌥⌘G", keywords: ["pr", "github", "browser", "review"]) { NSWorkspace.shared.open(url) })
             }
             if canOpenInEditor {
                 actions.append(CommandBarAction(id: "open-in-editor", title: Editors.menuTitle, symbol: "chevron.left.forwardslash.chevron.right",

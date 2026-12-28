@@ -38,6 +38,7 @@ struct RemoteProjectView: View {
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .findableTab()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(TerminalTheme.shared.canvas)

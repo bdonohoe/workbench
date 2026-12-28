@@ -710,6 +710,7 @@ struct BenchCommands: Commands {
     /// True while a chat is on screen. Otherwise the text size items stay
     /// off, so the terminal gets ⌘+, ⌘− and ⌘0 for its own font.
     @FocusedValue(\.showsChat) private var showsChat
+    @FocusedValue(\.findTarget) private var findTarget
 
     private var actions: AppActions { AppActions(store: store, terminals: terminals) }
 
@@ -783,6 +784,9 @@ struct BenchCommands: Commands {
             Button("Send Feedback…") { openWindow(id: "feedback") }
             Button("Welcome to Workbench") { store.showsWelcome = true }
         }
+        CommandGroup(after: .textEditing) {
+            FindMenu(target: findTarget)
+        }
         CommandGroup(after: .sidebar) {
             Button("Go to Project or Action…") {
                 guard !store.showsWelcome else { return }
@@ -808,7 +812,7 @@ struct BenchCommands: Commands {
             Button(store.showsChanges(in: store.frontWindowID) ? "Hide Changes" : "Show Changes") { store.toggleChanges() }
                 .keyboardShortcut("0", modifiers: [.command, .option])
             Button(actions.pullRequestTitle(in: pullRequests, macs: macs)) { actions.openPullRequest(in: pullRequests, macs: macs) }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .keyboardShortcut("g", modifiers: [.command, .option])
                 .disabled(actions.pullRequestURL(in: pullRequests, macs: macs) == nil)
             Button {
                 actions.toggleChat()

@@ -59,6 +59,7 @@ struct DiffTextView: NSViewRepresentable {
         view.onComment = onComment
         view.onFold = onFold
         view.setWraps(wraps)
+        view.findTarget = context.environment.findTarget
         return view
     }
 
