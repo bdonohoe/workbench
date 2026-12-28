@@ -15,6 +15,8 @@ nonisolated struct PullRequestInfo: Equatable, Sendable {
     var passedCount = 0
     var totalCount = 0
     var failingNames: [String] = []
+    /// The branch it merges into, without a remote: "main".
+    var base: String?
     /// The last commit on the PR's branch, as GitHub knows it.
     var headCommit: String?
     /// The commit the merge made on the base branch, which is what gets
@@ -111,6 +113,13 @@ final class PullRequests {
         mergeWhenReady[projectID] = nil
     }
 
+    /// The branch a project's pull request merges into, and the branch
+    /// it's for.
+    func base(for projectID: UUID) -> PullRequestBase? {
+        guard let pr = info[projectID], let base = pr.base, let branch = entries[projectID]?.branch else { return nil }
+        return PullRequestBase(branch: branch, name: base, url: pr.url)
+    }
+
     /// For tests: what GitHub last said about a project's pull request.
     func setInfoForTesting(_ pr: PullRequestInfo?, for projectID: UUID) {
         info[projectID] = pr
@@ -118,6 +127,9 @@ final class PullRequests {
 
     /// Call when a project's branch is known or changes.
     func track(_ project: Project, branch: String?, baseRef: String?) {
+        // First, as the base may be this branch's own pull request's, and
+        // a fork's can have the same name.
+        if let branch, entries[project.id]?.branch == branch { return }
         // The base branch (like main) usually has no PR of its own.
         guard let branch, branch != baseRef?.split(separator: "/").last.map(String.init) else {
             leaveBranch(project.id)
@@ -129,7 +141,6 @@ final class PullRequests {
             if mergeWhenReady[project.id] != nil { mergeWhenReady[project.id] = nil }
             return
         }
-        if entries[project.id]?.branch == branch { return }
         // A switch to a new branch may be followed by a PR; the branches
         // picked up at launch are just checked as usual.
         let switched = entries[project.id] != nil
@@ -256,7 +267,7 @@ final class PullRequests {
     private nonisolated static func load(gh: String, root: URL, branch: String) -> PullRequestInfo? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: gh)
-        process.arguments = ["pr", "view", branch, "--json", "number,title,url,state,isDraft,statusCheckRollup,headRefOid,mergeCommit,mergedAt"]
+        process.arguments = ["pr", "view", branch, "--json", "number,title,url,state,isDraft,statusCheckRollup,baseRefName,headRefOid,mergeCommit,mergedAt"]
         process.currentDirectoryURL = root
         process.environment = Tools.environment
         let pipe = Pipe()
@@ -281,6 +292,7 @@ final class PullRequests {
         default: state = (json["isDraft"] as? Bool ?? false) ? .draft : .open
         }
         var result = PullRequestInfo(number: number, title: json["title"] as? String ?? "", url: url, state: state, checks: .none)
+        result.base = json["baseRefName"] as? String
         result.headCommit = json["headRefOid"] as? String
         result.mergeCommit = (json["mergeCommit"] as? [String: Any])?["oid"] as? String
         result.mergedAt = (json["mergedAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
