@@ -121,7 +121,6 @@ private struct TabContent: View {
             // A new terminal starts with what its repo's host needs, so
             // that's worked out first. It usually takes no time to notice.
             (TerminalTheme.shared.background.map(Color.init(nsColor:)) ?? .clear)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .task(id: tab.id) {
                     await CodeHosts.settle(project.url)
                     waitedFor = tab.id
