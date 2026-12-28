@@ -1374,7 +1374,10 @@ final class AppStore {
     }
 
     func setBaseRef(_ ref: String?, for projectID: UUID) {
-        update(projectID) { $0.baseRef = ref }
+        update(projectID) {
+            $0.baseRef = ref
+            $0.isBasePicked = ref == nil ? nil : true
+        }
     }
 
     // MARK: Claude accounts

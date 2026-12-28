@@ -129,6 +129,13 @@ final class PullRequests {
         mergeWhenReady[projectID] = nil
     }
 
+    /// The branch a project's pull request merges into, and the branch
+    /// it's for.
+    func base(for projectID: UUID) -> PullRequestBase? {
+        guard let pr = info[projectID], let base = pr.base, let branch = entries[projectID]?.branch else { return nil }
+        return PullRequestBase(branch: branch, name: base, url: pr.url)
+    }
+
     /// For tests: what GitHub last said about a project's pull request.
     func setInfoForTesting(_ pr: PullRequestInfo?, for projectID: UUID) {
         info[projectID] = pr
@@ -136,6 +143,9 @@ final class PullRequests {
 
     /// Call when a project's branch is known or changes.
     func track(_ project: Project, branch: String?, baseRef: String?) {
+        // First, as the base may be this branch's own pull request's, and
+        // a fork's can have the same name.
+        if let branch, entries[project.id]?.branch == branch { return }
         // The base branch (like main) usually has no PR of its own.
         guard let branch, !Self.isBase(branch, of: baseRef) else {
             leaveBranch(project.id)
@@ -147,7 +157,6 @@ final class PullRequests {
             if mergeWhenReady[project.id] != nil { mergeWhenReady[project.id] = nil }
             return
         }
-        if entries[project.id]?.branch == branch { return }
         // A switch to a new branch may be followed by a PR; the branches
         // picked up at launch are just checked as usual.
         let switched = entries[project.id] != nil

@@ -25,7 +25,7 @@ struct ChangesPanel: View {
             if let snapshot = monitor.snapshot {
                 if snapshot.isRepository {
                     ChangesList(
-                        snapshot: snapshot.changesSnapshot(branches: monitor.branches, chosenBase: project.baseRef),
+                        snapshot: snapshot.changesSnapshot(branches: monitor.branches, chosenBase: monitor.chosenBase),
                         selectedDiffID: store.openDiff(in: project.id)?.id,
                         openDiff: { store.openDiff($0, in: project.id) },
                         refresh: { monitor.fetch() },
@@ -33,7 +33,7 @@ struct ChangesPanel: View {
                         fetchProblem: monitor.fetchProblem,
                         chooseBase: { ref in
                             store.setBaseRef(ref, for: project.id)
-                            monitor.baseOverride = ref
+                            monitor.pickBase(ref)
                         },
                         actions: actions.all,
                         pullRequest: pullRequests.info[project.id],
@@ -462,7 +462,7 @@ struct ChangesList<FileMenu: View>: View {
                     .foregroundStyle(.tertiary)
                 // On main itself "main → main" would say nothing.
                 BasePicker(current: snapshot.baseRef, shortName: onBase ? nil : shortBase, chosen: snapshot.chosenBase,
-                           branches: snapshot.branches ?? [], choose: chooseBase)
+                           hasPullRequest: pullRequest?.base != nil, branches: snapshot.branches ?? [], choose: chooseBase)
                 Spacer(minLength: 6)
                 freshness(now: now)
             }
@@ -577,7 +577,7 @@ struct ChangesList<FileMenu: View>: View {
                 .font(.ui(size: 8, weight: .semibold))
                 .foregroundStyle(.tertiary)
             BasePicker(current: snapshot.baseRef, shortName: shortBase, chosen: snapshot.chosenBase,
-                       branches: snapshot.branches ?? [], choose: chooseBase)
+                       hasPullRequest: pullRequest?.base != nil, branches: snapshot.branches ?? [], choose: chooseBase)
             Spacer(minLength: 6)
             baseStatus
                 .fixedSize()
@@ -794,7 +794,7 @@ struct ChangesList<FileMenu: View>: View {
 
     private func listedItems(run: @escaping (String) -> String?) -> [ActionItem] {
         actions.flatMap { action -> [ActionItem] in
-            let prompt = action.filledPrompt(branch: snapshot.branch, base: shortBase, pullRequest: pullRequest?.number)
+            let prompt = action.filledPrompt(branch: snapshot.branch, base: pullRequest?.base ?? shortBase, pullRequest: pullRequest?.number)
             let id = action.id.uuidString
             switch action.role {
             case .merge:
@@ -1626,6 +1626,8 @@ private struct BasePicker: View {
     let current: String?
     var shortName: String? = nil
     let chosen: String?
+    /// Whether the branch has a pull request, whose base is the usual one.
+    var hasPullRequest = false
     let branches: [String]
     let choose: ((String?) -> Void)?
 
@@ -1635,7 +1637,8 @@ private struct BasePicker: View {
                 Button {
                     choose(nil)
                 } label: {
-                    if chosen == nil { Label("Default branch", benchSymbol: "checkmark") } else { Text("Default branch") }
+                    let usual = hasPullRequest ? "Pull request's base" : "Default branch"
+                    if chosen == nil { Label(usual, benchSymbol: "checkmark") } else { Text(usual) }
                 }
                 Divider()
                 ForEach(branches.prefix(40), id: \.self) { branch in
