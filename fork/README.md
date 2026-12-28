@@ -21,4 +21,5 @@ upstream as a pull request on its own.
 - Write a topic against upstream's code, not against another topic.
   Where two topics meet, the merge into `main` reconciles them.
 - Merge forward into topics; don't rebase them.
-- A new topic goes into `fork/topics` on the `fork-tools` branch.
+- Name a topic `feat/…`, and add it to `fork/topics` on the `fork-tools`
+  branch.
