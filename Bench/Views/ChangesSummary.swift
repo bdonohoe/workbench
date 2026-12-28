@@ -5,22 +5,7 @@ import SwiftUI
 /// the latest recap and what there is to try. The numbers, the steps and
 /// the commits come from the panel's own snapshot.
 struct ChangesSummary {
-    struct Recap: Equatable {
-        /// Markdown, when it's the agent's own words.
-        var text: String
-        var at: Date
-
-        init(text: String, at: Date) {
-            self.text = text
-            self.at = at
-        }
-
-        /// The recap, or the opening of the agent's reply (`closing`) when
-        /// there isn't one. The rest of the reply is in the chat.
-        init(summary: String, closing: String?, at: Date) {
-            self.init(text: closing.map { MarkdownLead.lead(of: $0) } ?? summary, at: at)
-        }
-    }
+    typealias Recap = ChangesRecap
 
     var projectID: UUID
     /// The project's latest finished turn. nil while the only agent is
@@ -37,24 +22,6 @@ struct ChangesSummary {
     /// False for a project on another Mac, whose pages only open in the browser.
     var opensInTabs = true
     var stopServers: ([ListeningPort]) -> Void = { _ in }
-
-    /// The pages worth offering: today's, newest first, three at most. The
-    /// rest are in Artifacts.
-    static func recent(_ links: [ArtifactLink], now: Date = .now) -> [ArtifactLink] {
-        Array(links.filter { Calendar.current.isDate($0.updated, inSameDayAs: now) }
-            .sorted { $0.updated > $1.updated }
-            .prefix(3))
-    }
-
-    /// The latest turn that finished with no prompt since, across a
-    /// project's sessions on another Mac.
-    static func recap(from sessions: [CompanionSession]) -> Recap? {
-        sessions.compactMap { session -> Recap? in
-            guard let text = session.summary, let at = session.stoppedAt, at >= (session.promptAt ?? .distantPast) else { return nil }
-            return Recap(summary: text, closing: session.closing, at: at)
-        }
-        .max { $0.at < $1.at }
-    }
 }
 
 /// "Latest … 4m ago" over the recap itself.
@@ -69,7 +36,7 @@ struct SummaryRecap: View {
                 Spacer(minLength: 4)
                 // Re-render every 30s so "4m ago" stays current.
                 TimelineView(.periodic(from: .now, by: 30)) { context in
-                    Text(CommitRow.relative(recap.at, now: context.date))
+                    Text(recap.at.shortAgo(now: context.date))
                         .font(.ui(size: Theme.TypeScale.meta))
                         .foregroundStyle(.secondary)
                 }
@@ -113,27 +80,25 @@ struct SummaryWorkingRow: View {
 /// committed. Lines in snapshots and other generated files are gray in the
 /// bar and get a row of their own, so they don't make a small change look
 /// like a big one. Clicking anywhere opens the files.
+///
+/// When work is committed, the stripes turn solid from one end to the
+/// other before the counts under the bar catch up.
 struct SummaryNumbers: View {
     let total: ChangeTotals
-    let uncommitted: ChangeTotals
-    let committed: ChangeTotals
-    /// The generated part of each of the three above.
     let generated: ChangeTotals
-    let uncommittedGenerated: ChangeTotals
-    let committedGenerated: ChangeTotals
     let generatedTitle: String
     let open: () -> Void
+    private let snapshot: ChangesSnapshot
+    private let mark: CommitMark
     @State private var isHovering = false
+    @Environment(\.motionLevel) private var motionLevel
 
-    init(snapshot: ChangesSnapshot, open: @escaping () -> Void) {
-        let dirty = snapshot.staged + snapshot.unstaged
+    init(snapshot: ChangesSnapshot, mark: CommitMark, open: @escaping () -> Void) {
         total = snapshot.totals
-        uncommitted = ChangeTotals(dirty)
-        committed = ChangeTotals(snapshot.againstBase)
         generated = snapshot.generatedTotals
-        uncommittedGenerated = ChangeTotals(dirty.filter(\.isGenerated))
-        committedGenerated = ChangeTotals(snapshot.againstBase.filter(\.isGenerated))
-        generatedTitle = GeneratedFiles.title(for: (dirty + snapshot.againstBase).filter(\.isGenerated))
+        generatedTitle = GeneratedFiles.title(for: (snapshot.staged + snapshot.unstaged + snapshot.againstBase).filter(\.isGenerated))
+        self.snapshot = snapshot
+        self.mark = mark
         self.open = open
     }
 
@@ -141,7 +106,13 @@ struct SummaryNumbers: View {
     private var lead: ChangeTotals { total.headline(generated: generated) }
 
     var body: some View {
-        Button(action: open) {
+        SealedChanges(snapshot: snapshot, mark: mark) { Flourish.plays(motionLevel) } content: { content($0) }
+    }
+
+    private func content(_ shown: ChangeSplit.Shown) -> some View {
+        let uncommitted = shown.split.uncommitted, committed = shown.split.committed
+        let uncommittedGenerated = shown.split.uncommittedGenerated
+        return Button(action: open) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if lead.additions > 0 || lead.deletions == 0 {
@@ -159,18 +130,18 @@ struct SummaryNumbers: View {
                     .foregroundStyle(isHovering ? .primary : .secondary)
                     .fixedSize()
                 }
-                ChangeBar(uncommitted: uncommitted.without(uncommittedGenerated), committed: committed.without(committedGenerated),
-                          uncommittedGenerated: uncommittedGenerated.lines, committedGenerated: committedGenerated.lines)
+                ChangeBar(shown, colors: .init(added: TerminalTheme.shared.added, removed: TerminalTheme.shared.removed,
+                                               empty: Theme.Fill.selected))
                     .frame(height: 9)
                 VStack(spacing: 3) {
                     if uncommitted.files > 0, committed.files > 0 {
                         key("Not committed", uncommitted.without(uncommittedGenerated), striped: true)
-                        key("Committed", committed.without(committedGenerated), striped: false)
+                        key("Committed", committed.without(shown.split.committedGenerated), striped: false)
                     } else {
                         // One kind, so the numbers above are its own.
                         key(uncommitted.files > 0 ? "Not committed" : "All committed", nil, striped: uncommitted.files > 0)
                     }
-                    if generated.files > 0 { generatedKey }
+                    if generated.files > 0 { generatedKey(striped: uncommittedGenerated.files > 0) }
                 }
             }
             .padding(.horizontal, 12)
@@ -193,6 +164,7 @@ struct SummaryNumbers: View {
         if generated.files > 0 {
             text += ", \(generatedTitle): \(generated.files) \(generated.files == 1 ? "file" : "files"), \(generated.additions) lines added, \(generated.deletions) removed"
         }
+        let uncommitted = ChangeTotals(snapshot.staged + snapshot.unstaged)
         if uncommitted.files > 0 { text += ", \(uncommitted.files) \(uncommitted.files == 1 ? "file" : "files") not committed" }
         return text
     }
@@ -209,9 +181,9 @@ struct SummaryNumbers: View {
     }
 
     /// "Snapshots … +4,020 · 1 file", all in gray.
-    private var generatedKey: some View {
+    private func generatedKey(striped: Bool) -> some View {
         HStack(spacing: 7) {
-            BarFill(color: ChangeBar.generatedColor, striped: uncommittedGenerated.files > 0)
+            BarFill(color: ChangeBar.generatedColor, striped: striped)
                 .frame(width: 9, height: 9)
                 .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
             Text(generatedTitle)
@@ -246,80 +218,6 @@ struct SummaryNumbers: View {
         }
         .font(.ui(size: Theme.TypeScale.bodySmall))
         .lineLimit(1)
-    }
-}
-
-/// Lines added, then lines removed, then generated ones in gray, each part as wide as its share.
-private struct ChangeBar: View {
-    let uncommitted: ChangeTotals
-    let committed: ChangeTotals
-    let uncommittedGenerated: Int
-    let committedGenerated: Int
-
-    static let generatedColor = Color.secondary.opacity(0.5)
-
-    private struct Part: Identifiable {
-        let id: Int
-        let lines: Int
-        let color: Color
-        let striped: Bool
-    }
-
-    private var parts: [Part] {
-        let theme = TerminalTheme.shared
-        return [
-            Part(id: 0, lines: committed.additions, color: theme.added, striped: false),
-            Part(id: 1, lines: uncommitted.additions, color: theme.added, striped: true),
-            Part(id: 2, lines: committed.deletions, color: theme.removed, striped: false),
-            Part(id: 3, lines: uncommitted.deletions, color: theme.removed, striped: true),
-            Part(id: 4, lines: committedGenerated, color: Self.generatedColor, striped: false),
-            Part(id: 5, lines: uncommittedGenerated, color: Self.generatedColor, striped: true),
-        ].filter { $0.lines > 0 }
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let parts = parts
-            let lines = CGFloat(max(1, parts.reduce(0) { $0 + $1.lines }))
-            // Every part gets enough to be seen, and shares out the rest.
-            let least: CGFloat = 4, gap: CGFloat = 2
-            let room = max(0, geometry.size.width - gap * CGFloat(max(0, parts.count - 1)) - least * CGFloat(parts.count))
-            HStack(spacing: gap) {
-                if parts.isEmpty { Rectangle().fill(Theme.Fill.selected) }
-                ForEach(parts) { part in
-                    BarFill(color: part.color, striped: part.striped)
-                        .frame(width: least + room * CGFloat(part.lines) / lines)
-                        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-            .animation(Theme.Motion.layout, value: parts.map(\.lines))
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// A flat color, or that color in stripes for what isn't committed.
-private struct BarFill: View {
-    let color: Color
-    let striped: Bool
-
-    var body: some View {
-        if striped {
-            Canvas { context, size in
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(color.opacity(0.35)))
-                var stripes = Path()
-                var x = -size.height
-                while x < size.width {
-                    stripes.move(to: CGPoint(x: x, y: size.height))
-                    stripes.addLine(to: CGPoint(x: x + size.height, y: 0))
-                    x += 5
-                }
-                context.stroke(stripes, with: .color(color), lineWidth: 2)
-            }
-        } else {
-            color
-        }
     }
 }
 

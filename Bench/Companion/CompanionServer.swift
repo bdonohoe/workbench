@@ -64,7 +64,8 @@ final class CompanionServer {
     @ObservationIgnored private var lastPages: [PageActivity] = []
     @ObservationIgnored let token: () -> String
     // Results are kept, and only go to clients that asked for them.
-    @ObservationIgnored let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true))
+    @ObservationIgnored let transcripts = TranscriptStreamer(options: .init(keepsResults: true, keepsQueue: true, keepsNotices: true, keepsTurnTimes: true), format: { Agents.transcripts(for: $0).format },
+                                                                  shrink: { MarkdownImages.attach(&$0, transcript: $1); ImagePreviews.shared.shrinkNow(&$0) })
     @ObservationIgnored private var lastTheme: TerminalColors?
     @ObservationIgnored private var lastPlanUsage: PlanUsage?
     @ObservationIgnored private var lastChanges: [UUID: ChangesSnapshot] = [:]
@@ -1391,14 +1392,4 @@ final class CompanionServer {
         usageRefreshed = .now
         UsageLedger.shared.refresh()
     }
-}
-
-/// Compares two secrets in time that doesn't depend on where they differ.
-func constantTimeEquals(_ a: String, _ b: String) -> Bool {
-    let x = Array(a.utf8), y = Array(b.utf8)
-    var difference = UInt8(x.count == y.count ? 0 : 1)
-    for index in 0..<max(x.count, y.count) {
-        difference |= (index < x.count ? x[index] : 0) ^ (index < y.count ? y[index] : 0)
-    }
-    return difference == 0
 }

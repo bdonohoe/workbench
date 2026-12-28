@@ -141,6 +141,11 @@ struct SessionView: View {
     @State private var showsModels = false
     /// False while another screen covers this one.
     @State private var isOnScreen = false
+    /// True once the agent has been starting for long enough to look stuck.
+    @State private var startsSlowly = false
+    /// How long a start gets before the message box says why it might not
+    /// be getting anywhere. The Mac waits as long.
+    private static let startingGrace: Double = 8
 
     init(projectID: UUID, sessionID: UUID) {
         self.projectID = projectID
@@ -468,7 +473,9 @@ struct SessionView: View {
         } else if conversation.turns.isEmpty {
             EmptyStateScaffold(title: "Ready when you are",
                                message: "Tell \(session?.agentTitle ?? "your agent") what to work on. Type `/` to see its commands.") {
-                ConversationEmptyIllustration(appeared: $0)
+                // The typing starts as the light around the message box
+                // closes, or once a slow start has let the light go.
+                ConversationEmptyIllustration(appeared: $0 && !(session?.isStarting == true && session?.canReply != true && !startsSlowly))
             }
         } else {
             // Equatable, so the Mac's once-a-second snapshot (which redraws
@@ -497,7 +504,13 @@ struct SessionView: View {
                           cards: { cards(session) }, draft: $draft, attachments: $attachments, focused: $composing,
                           modelRequest: $modelRequest, showsModels: $showsModels,
                           switchingModel: switchingModel, setMode: setMode, files: mentionFiles,
-                          commands: commands, stop: stop) { send() }
+                          commands: commands, startsSlowly: startsSlowly, stop: stop) { send() }
+            .task(id: session.isStarting) {
+                startsSlowly = false
+                guard session.isStarting else { return }
+                try? await Task.sleep(for: .seconds(Self.startingGrace))
+                if !Task.isCancelled { startsSlowly = true }
+            }
             .onChange(of: draft) { old, text in
                 clearDictationEcho(text, was: old)
                 continueList(text, was: old)
@@ -511,7 +524,7 @@ struct SessionView: View {
     }
 
     private var turnReview: TurnReviewActions? {
-        guard let project, project.isGit != false, !client.isShowingSaved else { return nil }
+        guard let project, project.isGit != false, client.canShowChanges, !client.isShowingSaved else { return nil }
         let navigator = navigator, projectID = projectID
         let client = client, root = project.path
         return TurnReviewActions(root: project.path) { _, file in
@@ -771,6 +784,7 @@ struct LoadingState: View {
 /// inspector's toggle on an iPad that has one, as on the Mac.
 struct ChangesButton: View {
     @Environment(\.inspector) private var inspector
+    @Environment(CompanionClient.self) private var client
     let project: CompanionProject
     /// In the system's bar, which draws the button itself from a symbol
     /// and a title. It only puts those in a bar down the side.
@@ -786,7 +800,7 @@ struct ChangesButton: View {
                 }
                 .accessibilityLabel(inspector.isShown ? "Hide Inspector" : "Show Inspector")
             }
-        } else if project.isGit != false {
+        } else if project.isGit != false, client.canShowChanges {
             NavigationLink(value: ChangesRoute(projectID: project.id)) {
                 if inBar {
                     Label("Changes", benchSymbol: "plus.forwardslash.minus")
@@ -1419,6 +1433,8 @@ private struct ProjectMenuButton: View {
             canManageAgents: client.canManageAgents,
             isRemovableAgent: project?.isWorktree == true && project?.isExternalWorktree != true,
             hasCleanup: project?.cleanup != nil,
+            showsChanges: client.canShowChanges,
+            canStartBranchAgents: client.canStartBranchAgents,
             agents: client.snapshot?.agents
         )
     }
@@ -1507,6 +1523,10 @@ private struct ProjectMenuModel: Equatable {
     var canManageAgents: Bool
     var isRemovableAgent: Bool
     var hasCleanup: Bool
+    /// False for a server, which doesn't send changes yet.
+    var showsChanges = true
+    /// False for a Workbench server, which has no worktrees yet.
+    var canStartBranchAgents = true
     /// The agents a new tab can run, the default first.
     var agents: [CompanionAgentOption]?
 }
@@ -1559,7 +1579,7 @@ private struct ProjectMenuList: View, Equatable {
                 }
             }
             Section(model.branchLine ?? "") {
-                if inspector == nil {
+                if inspector == nil, model.showsChanges {
                     NavigationLink(value: ChangesRoute(projectID: projectID)) {
                         Label("Changes", benchSymbol: "plus.forwardslash.minus")
                     }
@@ -1607,8 +1627,10 @@ private struct ProjectMenuList: View, Equatable {
             }
             Divider()
             NewAgentTabButtons(agents: model.agents) { perform(.newTab($0)) }
-            NavigationLink(value: NewAgentRoute(projectID: projectID)) {
-                Label("New Agent on a Branch…", benchSymbol: "arrow.triangle.branch")
+            if model.canStartBranchAgents {
+                NavigationLink(value: NewAgentRoute(projectID: projectID)) {
+                    Label("New Agent on a Branch…", benchSymbol: "arrow.triangle.branch")
+                }
             }
             if model.canManageAgents {
                 Divider()
@@ -1738,6 +1760,34 @@ private struct DockPanels<Content: View>: View {
     }
 }
 
+/// The light that grows around the message box while the agent starts, and
+/// closes at the send button when it's ready, as on the Mac. You can type
+/// from that moment: the ending plays around you.
+private struct StartingLight: ViewModifier {
+    /// The message box's own coordinates, which the mark is measured in.
+    static let space = "composerBox"
+    let shows: Bool
+    let closes: Bool
+    /// The middle of the turning mark, where it sets off from.
+    let mark: CGPoint
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if shows, !reduceMotion {
+                    StartingLoop(color: UIColor(PhoneTheme.accent), mark: mark,
+                                 // The bottom padding and half the button.
+                                 sendInset: 25, cornerRadius: PhoneTheme.Radius.field, closes: closes)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.5), value: shows)
+    }
+}
+
 private struct ComposeBar<Cards: View>: View {
     let session: CompanionSession
     let height: CGFloat
@@ -1763,6 +1813,9 @@ private struct ComposeBar<Cards: View>: View {
     @State private var mentionList: [FileMention] = []
     /// Slash commands to suggest while you type one.
     var commands: [SlashCommand] = []
+    /// True once the agent has been starting for a while, when the light
+    /// around the box stops and the box says what the Mac thinks is wrong.
+    var startsSlowly = false
     /// Stops Claude, when the Mac can.
     let stop: (() -> Void)?
     let send: () -> Void
@@ -1777,6 +1830,21 @@ private struct ComposeBar<Cards: View>: View {
     /// Counts sends and stops, for the tap that goes with each.
     @State private var sends = 0
     @State private var stops = 0
+
+    /// The agent is starting on the Mac, so there's nothing to type to yet.
+    private var isStarting: Bool { session.isStarting && !session.canReply }
+    /// The light around the box was growing, so it closes when the agent is
+    /// ready. Not for a tab that was ready all along.
+    @State private var startedLoop = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The middle of the turning mark, where the light sets off from.
+    @State private var startingMark = CGPoint.zero
+
+    /// Whether the light around the box is showing, and closing.
+    private var startingLoop: (shows: Bool, closes: Bool) {
+        if isStarting { return (!startsSlowly, false) }
+        return (startedLoop && session.canReply, true)
+    }
 
     /// The editor and action row keep their identity across both sizes.
     /// The allowance covers the row, its padding and the gap above the box.
@@ -1872,6 +1940,15 @@ private struct ComposeBar<Cards: View>: View {
                     chip
                     textField
                 }
+                // While the agent starts, the box says so where you'll type,
+                // and hands over to the field once it's ready: the label
+                // clears first, so the two never show through each other.
+                .opacity(isStarting ? 0 : 1)
+                .animation(.easeOut(duration: 0.18).delay(isStarting ? 0 : 0.12), value: isStarting)
+                .accessibilityHidden(isStarting)
+                .overlay(alignment: .topLeading) {
+                    if isStarting { startingLabel }
+                }
                 .padding(.horizontal, 6)
                 .padding(.top, 6)
                 .frame(maxWidth: .infinity, minHeight: 36, maxHeight: expanded ? .infinity : nil, alignment: .topLeading)
@@ -1880,6 +1957,21 @@ private struct ComposeBar<Cards: View>: View {
                 controls
             }
             .padding(8)
+            .coordinateSpace(.named(StartingLight.space))
+            .modifier(StartingLight(shows: startingLoop.shows, closes: startingLoop.closes, mark: startingMark))
+            // A short one each time the cursor comes to the box, as on the Mac.
+            .focusLight(isFocused: focused.wrappedValue, isOff: startingLoop.shows || reduceMotion,
+                        color: UIColor(isShellCommand ? shellTint : PhoneTheme.accent),
+                        sendInset: 25, cornerRadius: PhoneTheme.Radius.field)
+            // A slow start has already let the light go, so there's none to close.
+            .onChange(of: isStarting && !startsSlowly, initial: true) { _, grows in
+                if grows { startedLoop = true } else if isStarting { startedLoop = false }
+            }
+            .task(id: startingLoop.shows && startingLoop.closes) {
+                guard startingLoop.shows, startingLoop.closes else { return }
+                try? await Task.sleep(for: .seconds(StartingLoop.ending))
+                if !Task.isCancelled { startedLoop = false }
+            }
             // Inside the plate: drawn after it, a border doesn't show.
             .overlay {
                 if isShellCommand {
@@ -1964,6 +2056,25 @@ private struct ComposeBar<Cards: View>: View {
         .onChange(of: draft, initial: true) { _, new in draftChanged(to: new) }
     }
 
+    /// The turning mark in the theme's accent, like the light around the
+    /// box, which sets off from it. Not the working color: nothing is at
+    /// work yet.
+    private var startingLabel: some View {
+        HStack(spacing: 8) {
+            ActivityMark(activity: .working, size: 14, tint: PhoneTheme.accent)
+                .onGeometryChange(for: CGPoint.self) {
+                    let frame = $0.frame(in: .named(StartingLight.space))
+                    return CGPoint(x: frame.midX, y: frame.midY)
+                } action: { startingMark = $0 }
+            Text("Starting \(session.agentTitle)")
+                .font(.body)
+                .foregroundStyle(PhoneTheme.inkMuted)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .transition(.opacity.animation(.easeOut(duration: 0.12)))
+    }
+
     private var controls: some View {
         HStack(spacing: 6) {
             plusButton
@@ -1986,8 +2097,13 @@ private struct ComposeBar<Cards: View>: View {
                 }
                 .accessibilityLabel("Hide keyboard")
             }
-            if !session.canReply, let problem = session.replyProblem {
-                Text(problem).font(.caption).lineLimit(2)
+            if isStarting, !startsSlowly {
+                // The box says it's starting. Why it might be stuck only
+                // comes up if this goes on long enough to look it.
+                Spacer(minLength: 0)
+            } else if !session.canReply, let problem = session.replyProblem {
+                Text(problem).font(.caption).lineLimit(5)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             } else if session.activity == .working && !showsStop {
                 Spacer(minLength: 0)

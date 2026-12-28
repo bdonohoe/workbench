@@ -23,6 +23,8 @@ public struct PressableButtonStyle: ButtonStyle {
         let standard = Animation.easeOut(duration: pressed ? 0.06 : 0.18)
         let chat = pressed ? ChatMotion.press : ChatMotion.status
         return configuration.label
+            // Only where `playsIcons()` is on the button.
+            .transformEnvironment(\.iconPlay) { $0?.isPressed = pressed }
             .opacity(pressed ? Self.pressedOpacity : 1)
             .scaleEffect(pressed && sinks && (!inChat || motion != .still) ? Self.pressedScale : 1)
             // Down at once, back up a little slower: the press should feel
