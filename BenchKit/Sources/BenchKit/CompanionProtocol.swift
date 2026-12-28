@@ -78,6 +78,10 @@ public enum CompanionFeature {
     /// look through its folders to pick one (`ClientMessage.browseFolder`
     /// and `addProject`).
     public static let addProject = "addProject"
+    /// The other end is a Workbench host with no screen (a Linux box), not
+    /// a Mac running the app. Nobody can click anything there, so the apps
+    /// word things for a server and leave out what one can't do yet.
+    public static let headless = "headless"
     /// Automations: the prompts the Mac sends to a new agent on a schedule
     /// and how their runs went (`ServerMessage.automations`), with pausing,
     /// running, saving and removing them from here.
@@ -409,7 +413,8 @@ public struct CompanionSession: Codable, Sendable, Hashable, Identifiable {
         agentName = try c.decodeIfPresent(String.self, forKey: .agentName)
         catalog = try? c.decodeIfPresent(AgentCatalog.self, forKey: .catalog)
         closing = try? c.decodeIfPresent(String.self, forKey: .closing)
-        title = try c.decode(String.self, forKey: .title)
+        // Macs up to 0.19 send Claude's title with its mark in front.
+        title = AgentTitle.withoutMark(try c.decode(String.self, forKey: .title))
         activity = try c.decode(ActivityKind.self, forKey: .activity)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         action = try c.decodeIfPresent(String.self, forKey: .action)

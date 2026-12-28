@@ -1018,7 +1018,7 @@ private struct ProjectsStep: View {
     private var dropZone: some View {
         Button(action: choose) {
             HStack(spacing: 10) {
-                Image(benchSymbol: "folder.badge.plus")
+                BenchIcon("folder.badge.plus")
                     .font(.ui(size: 16, weight: .medium))
                     .foregroundStyle(palette.accent)
                 Text(isTargeted ? "Drop to add" : "Drop folders here, or choose them…")
@@ -1034,6 +1034,7 @@ private struct ProjectsStep: View {
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.dock, style: .continuous))
         }
         .buttonStyle(.pressable)
+        .playsIcons()
         .dropDestination(for: URL.self) { urls, _ in
             add(urls)
             return true

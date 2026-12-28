@@ -28,10 +28,17 @@ public final class DemoServer {
     private let agentSession = UUID(uuidString: "D3E00000-0000-4000-8000-000000000012")!
     private let websiteSession = UUID(uuidString: "D3E00000-0000-4000-8000-000000000013")!
     private let notesSession = UUID(uuidString: "D3E00000-0000-4000-8000-000000000014")!
+    private let startingSession = UUID(uuidString: "D3E00000-0000-4000-8000-000000000015")!
     private let blog = UUID(uuidString: "D3E00000-0000-4000-8000-000000000005")!
 
     public func start() {
         build()
+        if startingSeconds != nil, let index = projects.firstIndex(where: { $0.id == blog }) {
+            projects[index].sessions = [CompanionSession(
+                id: startingSession, title: "Claude Code", activity: .idle,
+                replyProblem: "Claude is starting, or waiting on a question in its terminal (like whether to trust a new folder). Open the tab on that Mac to answer it.",
+                isStarting: true)]
+        }
         output(.welcome(macName: "Demo Mac", protocolVersion: companionProtocolVersion,
                         features: [CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.placement,
                                    CompanionFeature.planUsage, CompanionFeature.artifacts, CompanionFeature.artifactPages, CompanionFeature.day,
@@ -59,6 +66,11 @@ public final class DemoServer {
                       resetsAt: now.addingTimeInterval(3 * 86400 + 4 * 3600), window: PlanLimit.week, isPerModel: true),
         ], updated: now)))
         output(.usage(Self.sampleUsage(now: now)))
+        #if DEBUG
+        // BENCH_DEMO_WORKTREES=1: a new agent starts, and the merged one is
+        // cleaned up, over and over, for looking at how the rows move.
+        if ProcessInfo.processInfo.environment["BENCH_DEMO_WORKTREES"] != nil { moveWorktrees() }
+        #endif
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
@@ -67,6 +79,36 @@ public final class DemoServer {
             }
         }
     }
+
+    #if DEBUG
+    private func moveWorktrees() {
+        guard let agent = projects.first(where: { $0.id == shoppingAgent }) else { return }
+        let quiet = UUID()
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self, let index = projects.firstIndex(where: { $0.id == self.recipes }) else { return }
+                var new = agent
+                new.id = quiet
+                new.branch = "agent/search"
+                new.pullRequest = nil
+                new.sessions = [CompanionSession(id: UUID(), title: "Search recipes", activity: .working, prompt: "Add search",
+                                                 action: "Reading RecipeStore.swift", canReply: true, since: .now)]
+                projects.insert(new, at: index + 1)
+                sendProjects()
+                try? await Task.sleep(for: .seconds(5))
+                if let index = projects.firstIndex(where: { $0.id == quiet }) {
+                    projects[index].sessions = []
+                    projects[index].cleanup = .ready
+                    sendProjects()
+                }
+                try? await Task.sleep(for: .seconds(3))
+                projects.removeAll { $0.id == quiet }
+                sendProjects()
+            }
+        }
+    }
+    #endif
 
     public func stop() {
         timer?.cancel()
@@ -78,6 +120,7 @@ public final class DemoServer {
         case .watchTranscript(let id):
             watching.insert(id)
             output(.transcript(sessionID: id, messages: transcripts[id] ?? [], replaces: true))
+            if id == startingSession, let seconds = startingSeconds { finishStarting(after: seconds) }
         case .unwatchTranscript(let id):
             watching.remove(id)
         case .reply(let id, let text), .replyWithAttachments(let id, let text, _):
@@ -352,6 +395,28 @@ public final class DemoServer {
         }
     }
 
+    /// BENCH_DEMO_STARTING=5 gives Blog a tab whose agent takes that many
+    /// seconds to start once it's opened, for looking at the message box
+    /// while it does.
+    private var startingSeconds: Double? {
+        ProcessInfo.processInfo.environment["BENCH_DEMO_STARTING"].flatMap(Double.init)
+    }
+
+    private func finishStarting(after seconds: Double) {
+        later(seconds) { [weak self] in
+            guard let self else { return }
+            update(startingSession) {
+                $0.isStarting = false
+                $0.canReply = true
+                $0.replyProblem = nil
+                $0.model = "Opus 5.5"
+                $0.contextTokens = 21_000
+                $0.contextWindow = 200_000
+                $0.permissionMode = PermissionMode.acceptEdits.rawValue
+            }
+        }
+    }
+
     // MARK: Plumbing
 
     private func later(_ seconds: Double, _ work: @escaping @MainActor () -> Void) {
@@ -407,8 +472,29 @@ public final class DemoServer {
     }
 
     private func sendProjects() {
-        output(.projects(ProjectsSnapshot(projects: projects)))
+        var shown = projects
+        #if DEBUG
+        // BENCH_DEMO_NO_BRANDS=1: no agent or model is named, for the App
+        // Store's screenshots, which can't show another company's brand.
+        if ProcessInfo.processInfo.environment["BENCH_DEMO_NO_BRANDS"] != nil { shown = shown.map(Self.unbranded) }
+        #endif
+        output(.projects(ProjectsSnapshot(projects: shown)))
     }
+
+    #if DEBUG
+    private static func unbranded(_ project: CompanionProject) -> CompanionProject {
+        var project = project
+        project.sessions = project.sessions.map { session in
+            var session = session
+            session.agentName = "your agent"
+            session.model = nil
+            session.question = session.question?.replacingOccurrences(of: "Claude", with: "Your agent")
+            session.replyProblem = session.replyProblem?.replacingOccurrences(of: "Claude", with: "Your agent")
+            return session
+        }
+        return project
+    }
+    #endif
 
     // MARK: Sample data
 
@@ -650,6 +736,8 @@ public final class DemoServer {
         case .push: "git push"
         case .pullRequest: "gh pr create"
         case .pull: "git pull"
+        case .fixChecks: "gh run view --log-failed"
+        case .merge: "gh pr merge"
         }
         update(sessionID) {
             $0.activity = .working
@@ -689,9 +777,14 @@ public final class DemoServer {
                 state.unpushed = 0
                 said = "Pushed \(branch) to origin."
             }
+            if action == .fixChecks { said = "Fixed the failing test and pushed. The checks are running again." }
+            if action == .merge, let index = projects.firstIndex(where: { $0.id == id }), let pr = projects[index].pullRequest {
+                projects[index].pullRequest?.state = .merged
+                said = "Merged #\(pr.number) into main."
+            }
             git[id] = state
             output(.changes(projectID: id, snapshot: state))
-            if action != .pull, let index = projects.firstIndex(where: { $0.id == id }) {
+            if ![.pull, .merge, .fixChecks].contains(action), let index = projects.firstIndex(where: { $0.id == id }) {
                 projects[index].uncommittedAdditions = 0
                 projects[index].uncommittedDeletions = 0
                 if action == .pullRequest {

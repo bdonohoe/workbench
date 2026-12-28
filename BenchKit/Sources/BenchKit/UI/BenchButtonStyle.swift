@@ -147,6 +147,7 @@ public struct BenchButtonStyle: ButtonStyle {
             let pressed = configuration.isPressed && isEnabled
             let shape = RoundedRectangle(cornerRadius: size.radius * min(style.scale, 1.15), style: .continuous)
             configuration.label
+                .playsIcons(hovering: isHovering && isEnabled, pressed: pressed)
                 .font(.interface(size: (size.fontSize * style.scale).rounded(.toNearestOrEven),
                               weight: isFilled ? .semibold : .medium))
                 .foregroundStyle(ink)

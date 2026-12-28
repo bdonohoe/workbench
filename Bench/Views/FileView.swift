@@ -117,25 +117,25 @@ struct FileView: View {
                     Button {
                         store.openPreview(url.standardizedFileURL, in: project.id)
                     } label: {
-                        Image(benchSymbol: "globe")
+                        BenchIcon("globe")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderlessIcon)
                     .help("Open in a browser tab")
                     .accessibilityLabel("Open in a browser tab")
                 }
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 } label: {
-                    Image(benchSymbol: "folder")
+                    BenchIcon("folder")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderlessIcon)
                 .help("Show in Finder")
                 Button {
                     NSWorkspace.shared.open(url)
                 } label: {
-                    Image(benchSymbol: "arrow.up.forward.app")
+                    BenchIcon("arrow.up.forward.app")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderlessIcon)
                 .help("Open in default app")
             }
             Divider()

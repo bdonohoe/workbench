@@ -201,12 +201,13 @@ struct GitHubPage: View {
                         startProblem = nil
                         Task { await lists.load(repo: home.url) }
                     } label: {
-                        Image(benchSymbol: "arrow.clockwise")
+                        BenchIcon("arrow.clockwise")
                             .font(.ui(size: 12, weight: .medium))
                             .frame(width: 26, height: 26)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.pressable)
+                    .playsIcons()
                     .foregroundStyle(.secondary)
                     .help("Ask GitHub again")
                     .accessibilityLabel("Refresh")
@@ -959,12 +960,13 @@ private struct GitHubNote: View {
                     Button {
                         Toasts.shared.copy(command, saying: "Command copied")
                     } label: {
-                        Image(benchSymbol: "doc.on.doc")
+                        BenchIcon("doc.on.doc")
                             .font(.ui(size: 11, weight: .medium))
                             .foregroundStyle(.secondary)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.pressable)
+                    .playsIcons()
                     .help("Copy this command")
                     .accessibilityLabel("Copy Command")
                 }

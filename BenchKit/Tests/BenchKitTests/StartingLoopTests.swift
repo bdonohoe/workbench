@@ -1,5 +1,5 @@
-#if os(macOS)
-import AppKit
+import CoreGraphics
+import Foundation
 import Testing
 @testable import BenchKit
 
@@ -34,5 +34,21 @@ struct StartingLoopTests {
         #expect(StartingLoop.growth(at: 1) < StartingLoop.growth(at: 2))
         #expect(StartingLoop.growth(at: 600) < 0.9)
     }
+
+    @Test func theShortLightGoesAllTheWayRoundAndIsQuicker() {
+        let focus = StartingLoop.Pace.focus
+        #expect(focus.closed(at: 0) == 0 && focus.closed(at: 1) == 1)
+        #expect(focus.ending < 1 && focus.ending < StartingLoop.ending)
+    }
+
+    @Test func theCursorComingStraightBackIsNotAnArrival() {
+        let start = Date(timeIntervalSince1970: 0)
+        var arrival = FocusArrival()
+        let first = arrival.changed(to: true, at: start)
+        let left = arrival.changed(to: false, at: start + 5)
+        let blink = arrival.changed(to: true, at: start + 5.1)
+        _ = arrival.changed(to: false, at: start + 8)
+        let back = arrival.changed(to: true, at: start + 9)
+        #expect(first && !left && !blink && back)
+    }
 }
-#endif

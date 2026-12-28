@@ -66,6 +66,10 @@ public final class CompanionClient {
     public private(set) var serverVersion: Int?
     /// What the Mac offers beyond its protocol version.
     public private(set) var macFeatures: Set<String> = []
+    /// Called with the old and new lists just before a change to the
+    /// projects shows, while connected.
+    @ObservationIgnored public var willUpdateProjects: ((ProjectsSnapshot, ProjectsSnapshot) -> Void)?
+    @ObservationIgnored private var hasLiveProjects = false
     /// Where the last project list from each Mac is kept, so it still
     /// shows after a cold launch while the Mac sleeps. Nil keeps nothing.
     @ObservationIgnored public var snapshotCache: SnapshotCache?
@@ -617,8 +621,16 @@ public final class CompanionClient {
 
     // MARK: Files
 
-    /// True once the Mac is new enough to share its files.
-    public var canBrowseFiles: Bool { (serverVersion ?? 0) >= 8 }
+    /// True once the Mac is new enough to share its files. A Workbench
+    /// server doesn't list its files yet, so nothing offers them there.
+    public var canBrowseFiles: Bool { (serverVersion ?? 0) >= 8 && !isHeadless }
+
+    /// False for a Workbench server, which doesn't read git yet. Anything
+    /// that opens Changes checks it, so nobody lands on an empty screen.
+    public var canShowChanges: Bool { !isHeadless }
+
+    /// False for a Workbench server, which has no worktrees yet.
+    public var canStartBranchAgents: Bool { !isHeadless }
 
     /// Call when a view starts showing a project's files, and
     /// `unwatchFiles` when it stops. Several views can watch at once.
@@ -688,6 +700,9 @@ public final class CompanionClient {
 
     /// True once the Mac can add a folder as a project for us.
     public var canAddProjects: Bool { macFeatures.contains(CompanionFeature.addProject) }
+    /// True when the other end is a Workbench host with no screen, like a
+    /// Linux server, rather than a Mac running the app.
+    public var isHeadless: Bool { macFeatures.contains(CompanionFeature.headless) }
 
     /// The folder last asked for with `browseFolder`.
     public private(set) var folder: FolderListing?
@@ -1211,11 +1226,16 @@ public final class CompanionClient {
             sendNotificationPrefs()
             if let dashboardToken, canShowDashboard { send(.registerDashboard(token: dashboardToken, ended: false)) }
             hasFailedToReach = false
+            hasLiveProjects = false
             cachedFeatures = macFeatures
             // The projects aren't new yet: they come next. This keeps the
             // Mac's name and features, with the list's own time.
             saveSnapshot(heardAt: savedAt ?? .now)
         case .projects(let snapshot):
+            // The first list after connecting catches up on what was missed,
+            // which isn't news.
+            if hasLiveProjects, let old = self.snapshot { willUpdateProjects?(old, snapshot) }
+            hasLiveProjects = true
             self.snapshot = snapshot
             lastUpdate = .now
             savedAt = lastUpdate
