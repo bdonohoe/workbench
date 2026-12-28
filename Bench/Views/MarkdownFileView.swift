@@ -196,12 +196,12 @@ struct MarkdownFileView: View {
 
     private func stepButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: 11, weight: .semibold))
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderlessIcon)
         .disabled(total < 2)
         .help(help)
         .accessibilityLabel(help)

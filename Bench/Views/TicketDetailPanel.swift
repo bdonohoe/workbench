@@ -68,12 +68,13 @@ struct TicketDetailPanel: View {
 
     private func iconButton(_ symbol: String, help: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: 11, weight: .medium))
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
+        .playsIcons()
         .foregroundStyle(.secondary)
         .help(help)
         .accessibilityLabel(label)

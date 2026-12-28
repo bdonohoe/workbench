@@ -56,6 +56,60 @@ struct RepoMonitorTests {
         #expect(await revision(of: monitor, after: settled, within: 5) > settled)
     }
 
+    private func git(_ args: String..., in folder: URL) throws {
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["-c", "user.name=T", "-c", "user.email=t@example.com"] + args
+        git.currentDirectoryURL = folder
+        git.standardError = FileHandle.nullDevice
+        git.standardOutput = FileHandle.nullDevice
+        try git.run()
+        git.waitUntilExit()
+        #expect(git.terminationStatus == 0, "git \(args.joined(separator: " "))")
+    }
+
+    private func finishFetching(_ monitor: RepoMonitor) async {
+        // Long, because the whole suite running at once keeps the Mac busy.
+        let deadline = Date().addingTimeInterval(120)
+        while monitor.isFetching, Date() < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(!monitor.isFetching)
+    }
+
+    /// From a worktree, where git notes the fetch somewhere else.
+    @Test func theRefreshButtonFetchesAndSaysWhenItCouldnt() async throws {
+        let origin = try repo()
+        let clone = origin.appendingPathExtension("clone"), worktree = origin.appendingPathExtension("worktree")
+        defer { for url in [origin, clone, worktree] { try? FileManager.default.removeItem(at: url) } }
+        try git("clone", "-q", origin.path, clone.path, in: origin)
+        try git("worktree", "add", "-q", "--track", "-b", "side", worktree.path, "origin/HEAD", in: clone)
+        try git("commit", "-qam", "news", in: origin)
+
+        let monitor = RepoMonitor(project: Project(path: worktree.path))
+        monitor.fetch()
+        #expect(monitor.isFetching)
+        await finishFetching(monitor)
+        #expect(monitor.fetchProblem == nil)
+        #expect(monitor.snapshot?.unpulled == 1)
+        #expect(abs(monitor.snapshot?.lastFetch?.timeIntervalSinceNow ?? -999) < 240)
+
+        // A failed fetch says so, and doesn't pass for a fresh one.
+        try git("remote", "set-url", "origin", "/nowhere/at/all", in: clone)
+        monitor.fetch()
+        await finishFetching(monitor)
+        #expect(monitor.fetchProblem?.contains("/nowhere/at/all") == true)
+        #expect(monitor.snapshot?.lastFetch == nil)
+    }
+
+    @Test func withoutARemoteTheRefreshButtonOnlyLooksAgain() async throws {
+        let root = try repo()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let monitor = RepoMonitor(project: Project(path: root.path))
+        monitor.fetch()
+        await finishFetching(monitor)
+        #expect(monitor.fetchProblem == nil)
+        #expect(monitor.snapshot != nil)
+    }
+
     @Test func ignoredFoldersHandlesMoreThan4096Directories() async throws {
         let root = try repo()
         defer { try? FileManager.default.removeItem(at: root) }

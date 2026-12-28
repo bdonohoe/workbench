@@ -434,8 +434,8 @@ struct PullRequestReviewView: View {
             .lineLimit(1)
             Spacer(minLength: 8)
             if pullRequest != nil, started == nil {
-                Button { write() } label: { Image(benchSymbol: "arrow.clockwise") }
-                    .buttonStyle(.borderless)
+                Button { write() } label: { BenchIcon("arrow.clockwise") }
+                    .buttonStyle(.borderlessIcon)
                     .help("Review this again")
                     .accessibilityLabel("Review this again")
             }

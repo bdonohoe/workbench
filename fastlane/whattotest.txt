@@ -1,10 +1,9 @@
-New in 1.4.1:
-• Changes opens with where your branch stands and how much changed.
-• Tap Pull to have your agent grab new commits.
-• Lockfiles, snapshots, and generated files get their own count.
-• Open a video or audio file and it plays right from your Mac.
-• PDFs and SVGs open in the app now too.
-• Images fit the screen instead of spilling off it.
-• Away from home without Tailscale, videos, audio, and PDFs max out at 1 MB.
-• Automations show their model and effort if you've picked them.
-• Playing files needs Workbench 0.18 or later on your Mac.
+New in 1.4.2:
+• Changes now opens on a summary: what got done and what's next.
+• Commit, push, open a PR and merge right from there.
+• Commit something and the striped bar fills in solid.
+• New agents branch off their project in the list.
+• Want the full file list back? It's in Settings, under Code Changes.
+• Switch between light and dark and the new look sweeps in.
+• Light grows around the message box while your agent starts up.
+• Session titles don't start with a green emoji anymore.
