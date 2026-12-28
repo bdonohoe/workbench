@@ -459,12 +459,12 @@ struct PreviewView: View {
 
     private func button(_ symbol: String, help: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: 12, weight: .medium))
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderlessIcon)
         .disabled(disabled)
         .help(help)
     }

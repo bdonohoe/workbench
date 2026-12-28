@@ -28,10 +28,9 @@ struct ChangesPanel: View {
                         snapshot: snapshot.changesSnapshot(branches: monitor.branches, chosenBase: project.baseRef),
                         selectedDiffID: store.openDiff(in: project.id)?.id,
                         openDiff: { store.openDiff($0, in: project.id) },
-                        refresh: {
-                            monitor.refresh()
-                            monitor.loadBranches()
-                        },
+                        refresh: { monitor.fetch() },
+                        isFetching: monitor.isFetching,
+                        fetchProblem: monitor.fetchProblem,
                         chooseBase: { ref in
                             store.setBaseRef(ref, for: project.id)
                             monitor.baseOverride = ref
@@ -42,7 +41,8 @@ struct ChangesPanel: View {
                         isWaitingToMerge: pullRequests.mergeWhenReady[project.id] != nil,
                         otherProjects: otherProjects(elsewhere),
                         lastTurn: lastTurn,
-                        summary: summary
+                        summary: summary,
+                        place: project.id
                     ) { file in
                         menu(for: file)
                     } keepDiff: { file in
@@ -124,7 +124,7 @@ struct ChangesPanel: View {
             // Kept by the repo's own project, which outlives the worktree.
             deploy: deployments.info[project.parentID ?? project.id],
             servers: scanner.servers(for: project),
-            pages: ChangesSummary.recent(ArtifactLibrary.shared.links(for: project)),
+            pages: ArtifactLibrary.shared.links(for: project).toTry(),
             stopServers: scanner.stop)
     }
 
@@ -189,8 +189,11 @@ struct ChangesList<FileMenu: View>: View {
     let snapshot: ChangesSnapshot
     var selectedDiffID: String?
     let openDiff: (FileChange) -> Void
-    /// nil hides the refresh button.
+    /// Fetches from the remote. nil hides the refresh button.
     var refresh: (() -> Void)?
+    var isFetching = false
+    /// Why the last fetch from the button didn't work.
+    var fetchProblem: String?
     /// nil shows the base without a menu to change it.
     var chooseBase: ((String?) -> Void)?
     /// The Claude action buttons under the branch: Commit, Push, Open PR,
@@ -212,6 +215,8 @@ struct ChangesList<FileMenu: View>: View {
     /// Set to lead with what got done instead of the files, which are then
     /// a click away.
     var summary: ChangesSummary?
+    /// The project, to tell a commit from a switch to another one.
+    var place: UUID?
     @ViewBuilder let fileMenu: (FileChange) -> FileMenu
     /// Double-clicking a file keeps its diff open in its own tab.
     var keepDiff: ((FileChange) -> Void)?
@@ -246,6 +251,15 @@ struct ChangesList<FileMenu: View>: View {
     @State private var actionProblem: String?
     /// Whether the summary has been clicked through to the files.
     @State private var showsFiles = false
+    /// The hashes of the commits listed: all of them, except that one just
+    /// made joins once the stripes above have turned solid. nil before the
+    /// first look.
+    @State private var listedCommits: Set<String>?
+    /// Counts the changes to them, so a wait doesn't end over a later one.
+    @State private var listings = 0
+    /// The ones just made, which arrive with a wash of green.
+    @State private var newCommits: Set<String> = []
+    @Environment(\.motionLevel) private var motionLevel
 
     var body: some View {
         Group {
@@ -255,6 +269,7 @@ struct ChangesList<FileMenu: View>: View {
                 filesPage
             }
         }
+        .onChange(of: CommitMark(snapshot, place: place), initial: true) { old, new in listCommits(from: old, to: new) }
         // Another project, or a new choice in Settings, starts at the top.
         .onChange(of: summary?.projectID) { showsFiles = false }
         // The panel moves as one. A pull request row, a note under the
@@ -269,6 +284,24 @@ struct ChangesList<FileMenu: View>: View {
         .animation(Theme.Motion.layout, value: lastTurn != nil || !allChangedPaths.isEmpty)
         .animation(Theme.Motion.layout, value: [scoped(snapshot.staged).isEmpty, scoped(snapshot.unstaged).isEmpty,
                                                 scoped(snapshot.againstBase).isEmpty])
+    }
+
+    private func listCommits(from old: CommitMark, to new: CommitMark) {
+        listings += 1
+        guard listedCommits != nil, old.isCommitted(in: new), Flourish.plays(motionLevel) else {
+            listedCommits = Set(new.commits)
+            newCommits = []
+            return
+        }
+        let listing = listings
+        // Summary's bar goes first. The full list has no bar to wait for.
+        let wait = summary == nil || showsFiles ? 0 : CommitSeal.seconds * Flourish.slowdown
+        Task {
+            try? await Task.sleep(for: .seconds(wait))
+            guard listings == listing else { return }
+            newCommits = Set(new.commits).subtracting(old.commits)
+            withAnimation(CommitSeal.settle) { listedCommits = Set(new.commits) }
+        }
     }
 
     /// The branch and every changed file, or in Summary just the files,
@@ -335,7 +368,7 @@ struct ChangesList<FileMenu: View>: View {
                     Divider()
                 }
                 if !allChangedPaths.isEmpty {
-                    SummaryNumbers(snapshot: snapshot) { showsFiles = true }
+                    SummaryNumbers(snapshot: snapshot, mark: CommitMark(snapshot, place: place)) { showsFiles = true }
                     Divider()
                 }
                 branchProgress(summary)
@@ -602,25 +635,36 @@ struct ChangesList<FileMenu: View>: View {
         .help("#\(pr.number) \(pr.title). Click the number to open it on \(host.name).")
     }
 
-    /// "20h ago ↻": when the remote was last fetched, and a button to
-    /// refresh, or just the time on a Mac you're only watching.
+    /// "20h ago ↻": when the remote was last fetched, and a button to fetch
+    /// again, or just the time on a Mac you're only watching. While it
+    /// fetches a spinner takes the arrow's place.
     @ViewBuilder
     private func freshness(now: Date) -> some View {
         let ago = shortFreshness(now: now)
         if let refresh {
             Button(action: refresh) {
                 HStack(spacing: 4) {
-                    if let ago { Text(ago) }
-                    Image(benchSymbol: "arrow.clockwise")
+                    if isFetching {
+                        Text("Fetching…")
+                    } else if fetchProblem != nil {
+                        Text("Couldn't fetch").foregroundStyle(Theme.Status.failed)
+                    } else if let ago {
+                        Text(ago)
+                    }
+                    BenchIcon("arrow.clockwise")
+                        .opacity(isFetching ? 0 : 1)
+                        .overlay { if isFetching { ProgressView().controlSize(.mini) } }
                 }
                 .font(.ui(size: Theme.TypeScale.meta))
                 .foregroundStyle(.secondary)
                 .fixedSize()
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderlessIcon)
+            .allowsHitTesting(!isFetching)
             .help(freshnessHelp(now: now, refreshable: true))
-            .accessibilityLabel("Refresh")
+            .accessibilityLabel(isFetching ? "Fetching" : "Fetch")
+            .accessibilityValue(isFetching ? "" : fetchProblem != nil ? "Couldn't fetch" : ago ?? "")
         } else if let ago {
             Text(ago)
                 .font(.ui(size: Theme.TypeScale.meta))
@@ -708,9 +752,10 @@ struct ChangesList<FileMenu: View>: View {
         return nil
     }
 
-    /// "Fetched 4m ago. Forked from main 2d ago. Click to refresh."
+    /// "Fetched 4m ago. Forked from main 2d ago. Click to fetch again."
     private func freshnessHelp(now: Date, refreshable: Bool) -> String {
         var parts: [String] = []
+        if refreshable, let fetchProblem { parts.append("Couldn't fetch: \(fetchProblem)\n") }
         if let fetched = snapshot.lastFetch {
             parts.append("Fetched \(CommitRow.relative(fetched, now: now)).")
         } else if snapshot.upstream != nil {
@@ -719,7 +764,7 @@ struct ChangesList<FileMenu: View>: View {
         if let base = snapshot.baseRef, let forked = snapshot.forkedAt, snapshot.branch != base {
             parts.append("Forked from \(shortBase ?? base) \(CommitRow.relative(forked, now: now)).")
         }
-        if refreshable { parts.append("Click to refresh.") }
+        if refreshable { parts.append("Click to fetch again.") }
         return parts.joined(separator: " ")
     }
 
@@ -1091,28 +1136,33 @@ struct ChangesList<FileMenu: View>: View {
 
     @ViewBuilder
     private var commitsSection: some View {
-        if !snapshot.commits.isEmpty {
+        let commits = snapshot.commits.filter { listedCommits?.contains($0.hash) ?? true }
+        if !commits.isEmpty {
             let isOpen = !collapsed.contains("commits")
             Section {
                 Fold(isOpen: isOpen) {
                     // Re-render every 30s so "4m ago" stays current.
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(snapshot.commits) { commit in
-                                if let openCommit {
-                                    Button { openCommit(commit) } label: {
+                            ForEach(commits) { commit in
+                                Group {
+                                    if let openCommit {
+                                        Button { openCommit(commit) } label: {
+                                            CommitRow(commit: commit, now: context.date)
+                                        }
+                                        .buttonStyle(CommitRowStyle())
+                                    } else {
                                         CommitRow(commit: commit, now: context.date)
                                     }
-                                    .buttonStyle(CommitRowStyle())
-                                } else {
-                                    CommitRow(commit: commit, now: context.date)
                                 }
+                                .background { if newCommits.contains(commit.hash) { CommitWash(color: TerminalTheme.shared.added) } }
+                                .transition(CommitArrival())
                             }
                         }
                     }
                 }
             } header: {
-                DisclosureHeader(title: "Commits", count: snapshot.commits.count, insets: Self.headerInsets,
+                DisclosureHeader(title: "Commits", count: commits.count, insets: Self.headerInsets,
                                  isCollapsed: !isOpen) {
                     if collapsed.contains("commits") { collapsed.remove("commits") } else { collapsed.insert("commits") }
                 }
@@ -1454,7 +1504,7 @@ private struct RowAction: View {
 
     var body: some View {
         Button(action: action) {
-            Image(benchSymbol: symbol)
+            BenchIcon(symbol)
                 .font(.ui(size: 10))
                 .frame(width: 18, height: 16)
                 .background(RoundedRectangle(cornerRadius: Theme.Radius.chip, style: .continuous)
@@ -1462,6 +1512,7 @@ private struct RowAction: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.pressable)
+        .playsIcons()
         .onHover { isHovering = $0 }
         .help(help)
         .accessibilityLabel(help)
@@ -1565,14 +1616,7 @@ struct CommitRow: View {
 
     /// Compact relative time: "just now", "4m ago", "3h ago", "2d ago", then a date.
     static func relative(_ date: Date, now: Date) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        switch seconds {
-        case ..<60: return "just now"
-        case ..<3600: return "\(Int(seconds / 60))m ago"
-        case ..<86_400: return "\(Int(seconds / 3600))h ago"
-        case ..<(86_400 * 7): return "\(Int(seconds / 86_400))d ago"
-        default: return date.formatted(.dateTime.month(.abbreviated).day())
-        }
+        date.shortAgo(now: now)
     }
 }
 

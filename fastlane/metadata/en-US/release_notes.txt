@@ -1,10 +1,9 @@
-You can now check on your Mac's automations, preview your dev servers, and see what agents are doing in browser tabs, all from your phone.
+Videos, audio, PDFs, and SVGs from your Mac now open right in the app.
 
-• Automations in the menu lists the agents your Mac runs on a schedule. See how the last run went, pause one, or run it now.
-• Open your Mac's dev servers right in the app. Tap a localhost link in the chat, or find Preview in the session menu. This works over home Wi-Fi or Tailscale.
-• When an agent wants to use a browser tab on your Mac, you get a notification and can answer from its chat. You can also see what it's doing there, and stop it.
-• Tap the arrows beside the message box to get more room for a long message.
-• Tap an agent's progress to see its full checklist.
-• The message box and chat fit better above the keyboard, especially on iPhone Duo.
+• Open a video or audio file from a project and it plays right from your Mac. PDFs and SVGs open too, and images fit the screen instead of spilling off it.
+• Changes starts with where your branch stands and how much changed, so you can tell at a glance what's next.
+• Tap Pull to have your agent grab new commits.
+• Lockfiles, snapshots, and other generated files get their own count, so a small change looks small.
+• Automations show the model and effort level you picked for them.
 
-Automations and browser tabs need Workbench 0.17 or later on your Mac.
+Playing files needs Workbench 0.18 or later on your Mac. If you're away from home without Tailscale, videos, audio, and PDFs max out at 1 MB.

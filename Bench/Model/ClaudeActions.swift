@@ -84,15 +84,8 @@ struct ClaudeAction: Codable, Identifiable, Hashable {
                                    symbol: ChangesAction.pull.symbol, role: .pull)
 
     static let merge = ClaudeAction(
-        name: "Merge",
-        prompt: """
-        Merge pull request {pr} into {base}. First look at its checks once with gh pr checks (don't wait or \
-        watch): if any are still running or have failed, stop and tell me. Use a merge method this repo allows, \
-        going by its settings and recent merges, and delete the remote branch if the repo usually does. \
-        Then switch this checkout to {base} and pull. If the merge is blocked (a required review, a conflict, \
-        a new failing check), stop and tell me why instead of working around it.
-        """,
-        symbol: "arrow.triangle.merge", role: .merge)
+        name: ChangesAction.merge.name, prompt: ChangesAction.merge.prompt,
+        symbol: ChangesAction.merge.symbol, role: .merge)
 }
 
 /// Your Claude actions, saved in Workbench's folder. Starts with Commit,

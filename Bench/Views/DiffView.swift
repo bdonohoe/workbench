@@ -97,17 +97,17 @@ struct DiffView: View {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([project.url.appendingPathComponent(change.path)])
                 } label: {
-                    Image(benchSymbol: "folder")
+                    BenchIcon("folder")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderlessIcon)
                 .help("Show in Finder")
             }
             Button {
                 NSWorkspace.shared.open(project.url.appendingPathComponent(change.path))
             } label: {
-                Image(benchSymbol: "arrow.up.forward.app")
+                BenchIcon("arrow.up.forward.app")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderlessIcon)
             .help("Open in default app")
         }
     }
@@ -140,7 +140,7 @@ struct DiffView: View {
                 reviews.clear(project.id)
             } label: {
                 Label(comments.count == 1 ? "Send Comment to \(agentName)" : "Send \(comments.count) Comments to \(agentName)",
-                      benchSymbol: "paperplane.fill")
+                      movingSymbol: "paperplane.fill")
             }
             .buttonStyle(.prominent)
             .controlSize(.small)
@@ -332,9 +332,9 @@ private struct CommentCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Button(action: delete) {
-                Image(benchSymbol: "trash")
+                BenchIcon("trash")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderlessIcon)
             .foregroundStyle(.secondary)
             .help("Delete comment")
         }

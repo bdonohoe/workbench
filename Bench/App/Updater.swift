@@ -201,7 +201,7 @@ struct UpdateReadyButton: View {
                 showsNotes.toggle()
             } label: {
                 HStack(spacing: 6) {
-                    Image(benchSymbol: "arrow.down.circle.fill")
+                    BenchIcon("arrow.down.circle.fill")
                         .foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Workbench \(version) is ready")
@@ -221,6 +221,7 @@ struct UpdateReadyButton: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.pressable)
+            .playsIcons()
             .help("See what's new in Workbench \(version), then restart to install it. It also installs when you quit.")
             .popover(isPresented: $showsNotes, arrowEdge: .top) {
                 UpdateNotesPopover { showsNotes = false }
