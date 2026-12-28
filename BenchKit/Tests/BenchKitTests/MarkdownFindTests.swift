@@ -47,7 +47,7 @@ import Testing
     let solid = text.runs.filter { $0.foregroundColor == MarkdownFind.currentInk }
     #expect(solid.count == 1)
     #expect(String(text[solid[0].range].characters) == "two")
-    #expect(text.utf16.distance(from: text.startIndex, to: solid[0].range.lowerBound) == 12)
+    #expect(text.utf16Offsets(of: [solid[0].range])[0].lowerBound == 12)
 }
 
 @MainActor @Test func proseHighlightsSkipListMarkersSoCountsAgree() {
@@ -69,4 +69,15 @@ import Testing
     let second = (built.string as NSString).range(of: "item", options: .backwards)
     #expect(items.attribute(.foregroundColor, at: second.location, effectiveRange: nil) as? NSColor
         == NSColor(MarkdownFind.currentInk))
+}
+
+/// Before macOS 26 the matches are found by counting through the text.
+@MainActor @Test func findMarksMatchesPastEmojiAndAccents() {
+    var text = AttributedString("👍🏽 two, é two 🇨🇦 two")
+    #expect(MarkdownFind(query: "two", current: 2).highlight(&text) == 3)
+    let marked = text.runs.filter { $0.backgroundColor != nil }.map { String(text[$0.range].characters) }
+    #expect(marked == ["two", "two", "two"])
+    #expect(text.utf16Offsets(of: text.runs.map(\.range)).last?.upperBound == String(text.characters).utf16.count)
+    // Out of order, and one that splits the first emoji.
+    #expect("👍 ab".scalarOffsets(ofUTF16: [NSRange(location: 3, length: 2), NSRange(location: 1, length: 2), NSRange(location: 0, length: 2)]) == [2..<4, nil, 0..<1])
 }

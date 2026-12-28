@@ -276,10 +276,7 @@ public struct MarkdownText: View {
     /// Where the links are, in UTF-16 offsets, which is how a text layout
     /// counts its characters.
     static func linkRanges(in text: AttributedString) -> [Range<Int>] {
-        text.runs.filter { $0.link != nil }.map { run in
-            let start = text.utf16.distance(from: text.startIndex, to: run.range.lowerBound)
-            return start..<(start + text.utf16.distance(from: run.range.lowerBound, to: run.range.upperBound))
-        }
+        text.utf16Offsets(of: text.runs.filter { $0.link != nil }.map(\.range))
     }
 
     // MARK: Parsing
@@ -729,10 +726,8 @@ struct InlineStyle {
 
     init(_ parsed: AttributedString, codeFont: Font?, codeColor: Color) {
         text = parsed
-        icons = LinkSite.icons(in: parsed).map { parsed.utf16.distance(from: parsed.startIndex, to: $0.at) }
-        for run in parsed.runs {
-            let start = parsed.utf16.distance(from: parsed.startIndex, to: run.range.lowerBound)
-            let range = start..<(start + parsed.utf16.distance(from: run.range.lowerBound, to: run.range.upperBound))
+        icons = parsed.utf16Offsets(of: LinkSite.icons(in: parsed).map { $0.at..<$0.at }).map(\.lowerBound)
+        for (run, range) in zip(parsed.runs, parsed.utf16Offsets(of: parsed.runs.map(\.range))) {
             if run.link != nil {
                 links.append(range)
             } else if run.inlinePresentationIntent?.contains(.code) == true {

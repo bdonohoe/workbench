@@ -75,6 +75,7 @@ final class PageConsole: NSObject, WKScriptMessageHandler {
     """#
 
     /// A page set up to report its console here.
+    @available(macOS 26, *)
     func attach(to configuration: inout WebPage.Configuration) {
         configuration.userContentController.add(self, name: Self.handlerName)
         configuration.userContentController.addUserScript(

@@ -77,7 +77,7 @@ cask "workbench" do
 
   # Sparkle keeps installed copies up to date, so brew leaves them alone.
   auto_updates true
-  depends_on macos: :tahoe
+  depends_on macos: :sequoia
 
   app "Workbench.app"
 

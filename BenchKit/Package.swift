@@ -44,7 +44,7 @@ let kitDependencies: [Target.Dependency] = []
 
 let package = Package(
     name: "BenchKit",
-    platforms: [.macOS("26.0"), .iOS("26.0")],
+    platforms: [.macOS("15.0"), .iOS("26.0")],
     products: [
         .library(name: "BenchKit", targets: ["BenchKit"]),
     ],

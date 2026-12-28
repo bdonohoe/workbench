@@ -6,10 +6,8 @@ import WebKit
 /// Reading a web page as an outline, on a page that was never on screen.
 @MainActor
 struct PageOutlineTests {
-    private func page(_ html: String) async throws -> WebPage {
-        let page = WebPage()
-        for try await _ in page.load(html: html, baseURL: URL(string: "http://localhost:5173/")!) {}
-        return page
+    private func page(_ html: String) async throws -> any TabPage {
+        try await testPage(showing: html, baseURL: URL(string: "http://localhost:5173/")!)
     }
 
     private func outline(_ html: String) async throws -> PageOutline.Result {
@@ -71,18 +69,15 @@ struct PageOutlineTests {
     // MARK: The console
 
     @Test func keepsWhatThePageLogsAndThrows() async throws {
-        var configuration = WebPage.Configuration()
         let console = PageConsole()
-        console.attach(to: &configuration)
-        let page = WebPage(configuration: configuration)
-        for try await _ in page.load(html: """
+        let page = try await testPage(showing: """
         <script>
         console.log("hello", {count: 3});
         console.warn("careful");
         setTimeout(() => { const list = undefined; list.items.push(1); }, 0);
         Promise.reject(new Error("no network"));
         </script><img src="http://localhost:1/missing.png">
-        """, baseURL: URL(string: "http://localhost:5173/recipes")!) {}
+        """, baseURL: URL(string: "http://localhost:5173/recipes")!, console: console)
         for _ in 0..<40 where console.entries.count < 6 { try await Task.sleep(for: .milliseconds(50)) }
         let lines = console.take(all: false)
         #expect(lines.first == .init(level: .page, text: "http://localhost:5173/recipes"))
@@ -94,6 +89,7 @@ struct PageOutlineTests {
         // Asked again, there's nothing new.
         #expect(console.take(all: false).isEmpty)
         #expect(console.take(all: true).count == lines.count)
+        withExtendedLifetime(page) {}
     }
 
     @Test func saysWhatIsNewInTheConsole() {
