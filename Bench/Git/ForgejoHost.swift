@@ -299,6 +299,7 @@ nonisolated struct ForgejoHost: CodeHost {
             state = json["draft"] as? Bool == true ? .draft : .open
         }
         var info = PullRequestInfo(number: number, title: json["title"] as? String ?? "", url: url, state: state, checks: .none)
+        info.base = (json["base"] as? [String: Any])?["ref"] as? String
         info.headCommit = (json["head"] as? [String: Any])?["sha"] as? String
         info.mergeCommit = json["merge_commit_sha"] as? String
         info.mergedAt = date(json["merged_at"])

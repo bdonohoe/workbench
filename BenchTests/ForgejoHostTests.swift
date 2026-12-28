@@ -36,6 +36,7 @@ struct ForgejoHostTests {
         #expect(info.number == 157)
         #expect(info.state == .merged)
         #expect(info.headCommit == "57396aab2668")
+        #expect(info.base == "main")
         #expect(info.mergeCommit == "b7e0bc76d082")
         #expect(info.mergedAt == Date(timeIntervalSince1970: 1_797_792_488))
         #expect(info.url.absoluteString == "https://git.example.org/Team/app/pulls/157")

@@ -18,6 +18,8 @@ nonisolated struct PullRequestInfo: Equatable, Sendable {
     /// True when the host gave the pull request but not its checks, so
     /// `checks` isn't news.
     var checksUnread = false
+    /// The branch it merges into, without a remote: "main".
+    var base: String?
     /// The last commit on the PR's branch, as GitHub knows it.
     var headCommit: String?
     /// The commit the merge made on the base branch, which is what gets
@@ -293,6 +295,7 @@ final class PullRequests {
         default: state = (json["isDraft"] as? Bool ?? false) ? .draft : .open
         }
         var result = PullRequestInfo(number: number, title: json["title"] as? String ?? "", url: url, state: state, checks: .none)
+        result.base = json["baseRefName"] as? String
         result.headCommit = json["headRefOid"] as? String
         result.mergeCommit = (json["mergeCommit"] as? [String: Any])?["oid"] as? String
         result.mergedAt = (json["mergedAt"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
