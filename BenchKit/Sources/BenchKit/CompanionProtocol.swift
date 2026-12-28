@@ -946,6 +946,9 @@ public enum ClientMessage: Codable, Sendable {
     /// A step of a preview's tunnel stream (see `TunnelMux`). Only to a
     /// Mac that offers the previews feature.
     case tunnel(TunnelFrame)
+    /// A step of a borrowed SSH agent's stream (see SSHAgentForwarding).
+    /// Only to a Mac that offers the sshAgent feature.
+    case sshAgent(TunnelFrame)
     /// The Mac's automations, sent again. It sends them by itself after
     /// `features` and whenever they change, so this is only for a refresh.
     /// Needs the automations feature, as do the four below.
@@ -1062,6 +1065,9 @@ public enum ServerMessage: Codable, Sendable {
     /// A step of a preview's tunnel stream (see `TunnelMux`). Only to
     /// clients that asked for the previews feature.
     case tunnel(TunnelFrame)
+    /// A step of a borrowed SSH agent's stream (see SSHAgentForwarding).
+    /// Only to clients that asked for the sshAgent feature.
+    case sshAgent(TunnelFrame)
     /// The Mac's automations and their latest runs, to clients with the
     /// automations feature: after `features`, and whenever they change.
     case automations(AutomationList)

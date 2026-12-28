@@ -147,6 +147,8 @@ struct MacSwitcher: View {
         Divider()
         if let current {
             Button("Reconnect \(macs.name(for: current))") { macs.reconnect(host: current) }
+            Toggle("Forward SSH Agent to \(macs.name(for: current))",
+                   isOn: Binding(get: { macs.forwardsAgent(to: current) }, set: { macs.setForwardsAgent($0, to: current) }))
             Button("Forget \(macs.name(for: current))…") { forgetting = current }
             Divider()
         }

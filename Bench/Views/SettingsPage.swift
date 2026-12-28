@@ -1691,6 +1691,9 @@ private struct CompanionSettings: View {
 
     var body: some View {
         @Bindable var companion = companion
+        // Read here, so the page is drawn again when it changes: a value
+        // read only inside the switch's binding isn't watched.
+        let borrowsSSHAgent = SSHAgentProxy.shared.isRunning
         SettingsGroup {
             SettingsRow("Let my iPhone and other Macs connect",
                         detail: "Shows your projects and agent sessions on your own devices.",
@@ -1745,6 +1748,13 @@ private struct CompanionSettings: View {
                             detail: "Open a server running in a Workbench tab, like localhost:5173, on your iPhone.",
                             more: "Your iPhone can open a dev server you or an agent started in a Workbench tab, to try a site on a real phone. It works over your home network and Tailscale, not the relay. Only servers running in Workbench's tabs can be opened, never anything else on this Mac.",
                             isOn: $companion.allowsPreviews)
+            }
+            SettingsGroup(title: "SSH") {
+                SettingsRow("Use a paired Mac's SSH agent",
+                            detail: "While another Mac is connected and forwarding its agent, git and ssh here sign with its keys.",
+                            more: "Like ssh -A: the keys stay on the other Mac, and whatever approves their use there still asks. Turn on Forward SSH Agent for this Mac on the other one too, in its menu of Macs. Tabs opened from now on, and Workbench's own git, find the agent through SSH_AUTH_SOCK. When no Mac is forwarding one, they get this Mac's own agent as before. An IdentityAgent in this Mac's ssh config is used instead of either.",
+                            isOn: Binding(get: { borrowsSSHAgent },
+                                          set: { SSHAgentProxy.shared.setEnabled($0) }))
             }
             SettingsGroup(title: "Status") {
                 SettingsRow(title: "Server") {

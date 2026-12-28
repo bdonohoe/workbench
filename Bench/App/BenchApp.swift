@@ -181,6 +181,8 @@ struct BenchApp: App {
         if Agents.isOffered(.codex) { CodexAccounts.shared.start() } else { _ = CodexAccounts.shared }
         // Hooks you agreed to install, brought up to date with this version.
         Task.detached(priority: .utility) { Agents.updateInstalledHooks() }
+        // Before any tab opens, so they all start with its socket.
+        SSHAgentProxy.shared.startIfEnabled()
         let terminals = TerminalManager(store: store)
         store.isBusy = { [weak terminals] id in terminals?.isClaudeBusy(inProject: id) ?? false }
         store.tabIsWorking = { [weak terminals] id in terminals?.tabIsWorking(id) ?? false }

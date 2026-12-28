@@ -27,6 +27,9 @@ final class RemoteMacs {
         /// Its room on the Workbench relay, from the pairing code or from
         /// the Mac itself once connected. Nil when it has none.
         var relay: RelayEndpoint?
+        /// Lend that Mac this Mac's SSH agent while connected, and log in
+        /// to its shell with `ssh -A`. Nil is off.
+        var forwardsAgent: Bool?
         var id: String { host }
         var info: PairingInfo { PairingInfo(host: host, token: token, local: local, relay: relay) }
     }
@@ -92,11 +95,13 @@ final class RemoteMacs {
         let old = info.local.flatMap { local in
             macs.first { $0.local?.mac == local.mac && $0.host != info.host }?.host
         }
-        let name = macs.first { $0.host == info.host }?.name ?? old.flatMap { old in macs.first { $0.host == old }?.name }
+        let known = macs.first { $0.host == info.host } ?? old.flatMap { old in macs.first { $0.host == old } }
+        let name = known?.name
         let isNew = old == nil && !macs.contains { $0.host == info.host }
         if let old { forget(host: old) }
         macs.removeAll { $0.host == info.host }
-        let mac = Mac(host: info.host, token: info.token, name: name, local: info.local, relay: info.relay)
+        let mac = Mac(host: info.host, token: info.token, name: name, local: info.local, relay: info.relay,
+                      forwardsAgent: known?.forwardsAgent)
         macs.append(mac)
         clients[info.host]?.disconnect()
         clients[info.host] = nil
@@ -121,6 +126,22 @@ final class RemoteMacs {
     }
 
     func client(for host: String) -> CompanionClient? { clients[host] }
+
+    func forwardsAgent(to host: String) -> Bool {
+        macs.first { $0.host == host }?.forwardsAgent ?? false
+    }
+
+    /// Starts or stops lending that Mac this Mac's SSH agent. It connects
+    /// again, since what a client lends is settled as it connects. A shell
+    /// already open there keeps the login it has.
+    func setForwardsAgent(_ on: Bool, to host: String) {
+        guard let index = macs.firstIndex(where: { $0.host == host }), (macs[index].forwardsAgent ?? false) != on else { return }
+        macs[index].forwardsAgent = on ? true : nil
+        clients[host]?.disconnect()
+        clients[host] = nil
+        connect(macs[index])
+        save()
+    }
 
     func reconnect(host: String) {
         clients[host]?.retry()
@@ -165,12 +186,22 @@ final class RemoteMacs {
     }
 
     private func connect(_ mac: Mac) {
-        let client = CompanionClient(deviceName: Host.current().localizedName ?? "Mac",
-                                     features: [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.branchControls, CompanionFeature.agentLifecycle, CompanionFeature.sendTasks, CompanionFeature.shortcuts,
-                                                CompanionFeature.imagePreviews, CompanionFeature.keepalive, CompanionFeature.sideQuestions, CompanionFeature.relay,
-                                                CompanionFeature.automations, CompanionFeature.pages])
+        let lends = mac.forwardsAgent ?? false
+        var features: Set<String> = [CompanionFeature.turnTimes, CompanionFeature.results, CompanionFeature.interrupt, CompanionFeature.queue, CompanionFeature.editQueue, CompanionFeature.agents, CompanionFeature.sendNow, CompanionFeature.placement, CompanionFeature.branchControls, CompanionFeature.agentLifecycle, CompanionFeature.sendTasks, CompanionFeature.shortcuts,
+                                      CompanionFeature.imagePreviews, CompanionFeature.keepalive, CompanionFeature.sideQuestions, CompanionFeature.relay,
+                                      CompanionFeature.automations, CompanionFeature.pages]
+        // Asked for only when lending: asking is what offers the agent.
+        if lends { features.insert(CompanionFeature.sshAgent) }
+        let client = CompanionClient(deviceName: Host.current().localizedName ?? "Mac", features: features)
         clients[mac.host] = client
         let host = mac.host
+        if lends {
+            let lender = SSHAgentLender(host: PairingInfo.machineName(in: host)) { [weak client] frame in
+                client?.sendSSHAgent(frame) {}
+            }
+            client.onSSHAgent = { lender.receive($0) }
+            client.onSSHAgentReset = { lender.reset() }
+        }
         client.onFileSaved = { projectID, path, problem in
             RemoteFileDrafts.shared.saved(.init(host: host, projectID: projectID, path: path), problem: problem)
         }
@@ -269,7 +300,7 @@ final class RemoteMacs {
     func shell(host: String, project: CompanionProject) -> TerminalSession {
         let key = Self.key(host: host, projectID: project.id)
         if let existing = shells[key] { return existing }
-        let tab = TabRecord(kind: .shell, command: Self.shellCommand(host: host, path: project.path))
+        let tab = TabRecord(kind: .shell, command: Self.shellCommand(host: host, path: project.path, forwardsAgent: forwardsAgent(to: host)))
         let session = TerminalSession(tab: tab, project: Project(path: NSHomeDirectory()))
         session.onClose = { [weak self] in self?.closeShell(key: key) }
         shells[key] = session
@@ -279,10 +310,11 @@ final class RemoteMacs {
 
     /// The ssh login for a project's folder. ssh gets only the Mac's name:
     /// the pairing host has a path after it when that Mac serves Workbench
-    /// under one, like "mini.tail1234.ts.net/bench".
-    nonisolated static func shellCommand(host: String, path: String) -> String {
+    /// under one, like "mini.tail1234.ts.net/bench". With `forwardsAgent`
+    /// the login takes this Mac's SSH agent along.
+    nonisolated static func shellCommand(host: String, path: String, forwardsAgent: Bool = false) -> String {
         let quotedPath = path.replacingOccurrences(of: "\"", with: "\\\"")
-        return "ssh -t \(shellQuote(PairingInfo.machineName(in: host))) 'cd \"\(quotedPath)\" && exec \"$SHELL\" -l'"
+        return "ssh \(forwardsAgent ? "-A " : "")-t \(shellQuote(PairingInfo.machineName(in: host))) 'cd \"\(quotedPath)\" && exec \"$SHELL\" -l'"
     }
 
     func closeShell(host: String, projectID: UUID) {
