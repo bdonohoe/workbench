@@ -7,5 +7,5 @@ feat/edge-to-edge
 feat/forgejo-hosting-support
 feat/workbench-agent-forwarding
 feat/find
-feat/pr-base
+pr-base
 fork-tools
