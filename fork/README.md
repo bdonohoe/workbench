@@ -23,3 +23,11 @@ upstream as a pull request on its own.
 - Merge forward into topics; don't rebase them.
 - Name a topic `feat/…`, unless it's a fix that goes away once upstream
   takes it, and add it to `fork/topics` on the `fork-tools` branch.
+
+## When upstream merges #16
+
+[#16](https://github.com/mattbirchler/workbench/pull/16) changes the
+GitHub lookup in `PullRequests.swift`, which `feat/forgejo-hosting-support`
+moved to `GitHubHost.swift`. Taking the topic's side of that conflict drops
+the fix, so carry it over to `GitHubHost.swift` by hand. The lookup also
+has to keep asking for `baseRefName`, which `pr-base` needs.
