@@ -154,6 +154,16 @@ final class TerminalSurfaceView: NSView {
         ghostty_surface_set_occlusion(surface, !occluded)
     }
 
+    let search = TerminalSearch()
+
+    var selectedTextForFind: String? {
+        guard let surface else { return nil }
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_selection(surface, &text) else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return String(cString: text.text)
+    }
+
     func perform(binding action: String) {
         guard let surface else { return }
         _ = ghostty_surface_binding_action(surface, action, UInt(action.utf8.count))
@@ -552,6 +562,14 @@ final class TerminalSurfaceView: NSView {
         // Every view in the window is offered key equivalents, not just the
         // first responder, so only the terminal that has the keyboard acts.
         guard event.type == .keyDown, focused, window?.firstResponder === self else { return false }
+
+        // Ghostty marks its search shortcuts performable, which would
+        // otherwise bypass Edit > Find along with copy and paste.
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if (modifiers == .command && ["f", "e", "g"].contains(key) ||
+            modifiers == [.command, .shift] && key == "g"),
+           NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
 
         var bindingFlags: ghostty_binding_flags_e?
         if let surface {

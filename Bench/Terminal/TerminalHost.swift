@@ -1,4 +1,5 @@
 import AppKit
+import BenchKit
 import SwiftUI
 
 /// Shows one session's terminal view. The view itself is owned by the
@@ -106,5 +107,116 @@ struct TerminalHost: NSViewRepresentable {
                 window.makeFirstResponder(view)
             }
         }
+    }
+}
+
+/// Ghostty searches the live screen and scrollback on its own thread.
+@Observable
+final class TerminalSearch {
+    var visible = false
+    var query = ""
+    var total: Int?
+    var selected: Int?
+
+    var count: String {
+        guard !query.isEmpty, let total else { return "" }
+        guard total > 0 else { return "No matches" }
+        guard let selected, selected < total else { return total == 1 ? "1 match" : "\(total) matches" }
+        return "\(selected + 1) of \(total)"
+    }
+}
+
+struct TerminalFind: ViewModifier {
+    let view: TerminalSurfaceView
+    var enabled = true
+    @FocusState private var focused: Bool
+    private var search: TerminalSearch { view.search }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                if enabled && search.visible { bar }
+            }
+            .onFind(enabled ? [.find, .next, .previous, .useSelection] : [], perform: { perform($0) })
+            .onChange(of: enabled) { if !enabled { dismiss() } }
+            .onDisappear { dismiss() }
+    }
+
+    private func perform(_ command: FindCommand) {
+        switch command {
+        case .useSelection:
+            guard let text = view.selectedTextForFind, !text.isEmpty else { return }
+            if search.visible { update(text) } else { FindTarget.search(for: text) }
+        case .next where search.visible, .previous where search.visible:
+            step(forward: command == .next)
+        case .find, .next, .previous:
+            if !search.visible {
+                search.visible = true
+                update(NSPasteboard(name: .find).string(forType: .string) ?? "")
+            }
+            focused = true
+        case .replace, .jumpToSelection: break
+        }
+    }
+
+    private func update(_ text: String) {
+        search.query = text
+        search.total = nil
+        search.selected = nil
+        view.perform(binding: "search:\(text)")
+        FindTarget.search(for: text)
+    }
+
+    private func step(forward: Bool) {
+        guard !search.query.isEmpty else { return }
+        view.perform(binding: forward ? "navigate_search:next" : "navigate_search:previous")
+    }
+
+    private func dismiss() {
+        guard search.visible else { return }
+        search.visible = false
+        view.perform(binding: "end_search")
+    }
+
+    private func close() {
+        dismiss()
+        view.window?.makeFirstResponder(view)
+    }
+
+    private var bar: some View {
+        HStack(spacing: 6) {
+            BenchIcon("magnifyingglass")
+            TextField("Find in terminal", text: Binding(get: { search.query }, set: { update($0) }))
+                .textFieldStyle(.plain)
+                .frame(minWidth: 60, maxWidth: 200)
+                .focused($focused)
+                .onSubmit { step(forward: true) }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.shift) else { return .ignored }
+                    step(forward: false)
+                    return .handled
+                }
+                .onExitCommand { close() }
+            Text(search.count).monospacedDigit().foregroundStyle(.secondary)
+                .accessibilityAddTraits(.updatesFrequently)
+            arrow("chevron.up", "Previous match", forward: false)
+            arrow("chevron.down", "Next match", forward: true)
+            Button("Done") { close() }.buttonStyle(.secondary(.small))
+        }
+        .font(.ui(size: 12))
+        .padding(8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+        .padding(8)
+    }
+
+    private func arrow(_ icon: String, _ label: String, forward: Bool) -> some View {
+        Button { step(forward: forward) } label: {
+            BenchIcon(icon).frame(width: 20, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderlessIcon)
+        .disabled(search.query.isEmpty || search.total == 0)
+        .accessibilityLabel(label)
+        .help(label)
     }
 }

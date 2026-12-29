@@ -128,6 +128,7 @@ private struct TabContent: View {
             // Claude's screen keeps its shape and the shell runs on.
             TerminalHost(session: session, background: TerminalTheme.shared.background, cornerRadius: cornerRadius,
                          takesFocus: !chat && isFocused)
+                .modifier(TerminalFind(view: session.view, enabled: !chat))
                 .opacity(chat ? 0 : 1)
                 // The terminal never fades. It stays whole under the chat
                 // while the chat fades in over it, and is hidden once the

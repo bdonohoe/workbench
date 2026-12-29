@@ -80,6 +80,8 @@ struct RemoteProjectView: View {
             case .shell:
                 if let shell = macs.shells[key] {
                     TerminalHost(session: shell)
+                        .modifier(TerminalFind(view: shell.view))
+                        .id(ObjectIdentifier(shell))
                 }
             case .diff(let change):
                 RemoteDiffView(host: host, projectID: projectID, change: change)

@@ -275,6 +275,17 @@ final class GhosttyRuntime {
         let view = surfaceView(target)
 
         switch action.tag {
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            guard let view else { return false }
+            let count = action.action.search_total.total
+            view.search.total = count >= 0 ? count : nil
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            guard let view else { return false }
+            let index = action.action.search_selected.selected
+            view.search.selected = index >= 0 ? index : nil
+        case GHOSTTY_ACTION_END_SEARCH:
+            guard let view, view.search.visible else { return false }
+            view.search.visible = false
         case GHOSTTY_ACTION_RELOAD_CONFIG:
             // A "soft" reload re-applies the current config, e.g. after the
             // light/dark setting changes and a conditional theme should switch.

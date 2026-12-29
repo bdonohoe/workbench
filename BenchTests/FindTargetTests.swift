@@ -75,3 +75,25 @@ struct FindTargetTests {
         #expect(target.commands.isEmpty)
     }
 }
+
+@MainActor
+struct TerminalSearchTests {
+    @Test func countTracksGhosttyUpdates() {
+        let search = TerminalSearch()
+        search.query = "needle"
+        #expect(search.count.isEmpty)
+        search.total = 0
+        #expect(search.count == "No matches")
+        search.total = 2
+        #expect(search.count == "2 matches")
+        search.selected = 0
+        #expect(search.count == "1 of 2")
+        search.selected = 1
+        #expect(search.count == "2 of 2")
+        // The total can change before Ghostty sends the new selection.
+        search.total = 1
+        #expect(search.count == "1 match")
+        search.query = ""
+        #expect(search.count.isEmpty)
+    }
+}
