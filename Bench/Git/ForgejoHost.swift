@@ -147,7 +147,8 @@ nonisolated struct ForgejoHost: CodeHost {
         if let pull = pick(from: recent, branch: branch, owner: owner, base: base) { return pull }
         // An older Forgejo ignores `head` and gives every branch's, so one
         // that's changed since may be further back. Those can still find it
-        // by its base and head together.
+        // by its base and head together. That still misses one that merges
+        // into another branch, and may give an old one if the name was reused.
         if let base, recent.contains(where: { ($0["head"] as? [String: Any]).flatMap(headBranch) != branch }) {
             for name in baseNames(base) {
                 if let pull = ask("repos/\(repo)/pulls/\(escaped(name))/\(escaped(owner)):\(escaped(branch))") as? [String: Any] { return pull }
