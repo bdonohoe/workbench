@@ -752,8 +752,8 @@ final class CodeTextContainer: NSView {
 
     /// Waits for the views to finish updating, since the menu follows this.
     private func attachFind() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+        // Keep the owner alive until detach runs, even if the editor was closed.
+        DispatchQueue.main.async { [self] in
             guard window != nil else {
                 findTarget?.detach(self)
                 return

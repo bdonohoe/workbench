@@ -30,6 +30,24 @@ struct FindTargetTests {
         #expect(target.commands == [.find, .replace])
     }
 
+    @Test func removingLastEditorClearsCommands() async throws {
+        let target = FindTarget()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        weak var editor: CodeTextContainer?
+        autoreleasepool {
+            let view = CodeTextContainer(source: LineNumberSource())
+            view.findTarget = target
+            window.contentView?.addSubview(view)
+            editor = view
+        }
+        for _ in 0..<50 where target.commands.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(target.commands.contains(.find))
+        autoreleasepool { editor?.removeFromSuperview() }
+        for _ in 0..<50 where !target.commands.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(target.commands.isEmpty)
+    }
+
     @Test func textStepsThroughItsMatches() async throws {
         let target = FindTarget()
         let text = CodeTextContainer(source: LineNumberSource())
