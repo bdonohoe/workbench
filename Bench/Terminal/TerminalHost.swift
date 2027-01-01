@@ -151,6 +151,7 @@ struct TerminalFind: ViewModifier {
             step(forward: command == .next)
         case .find, .next, .previous:
             if !search.visible {
+                search.query = ""
                 search.visible = true
                 update(NSPasteboard(name: .find).string(forType: .string) ?? "")
             }
@@ -160,6 +161,10 @@ struct TerminalFind: ViewModifier {
     }
 
     private func update(_ text: String) {
+        // The field writes its value again when it loses focus on close.
+        // Sending it to Ghostty then would restart the search.
+        // Ghostty doesn't resend match counts for an unchanged query.
+        guard search.visible, text != search.query else { return }
         search.query = text
         search.total = nil
         search.selected = nil
@@ -199,8 +204,9 @@ struct TerminalFind: ViewModifier {
                 .onExitCommand { close() }
             Text(search.count).monospacedDigit().foregroundStyle(.secondary)
                 .accessibilityAddTraits(.updatesFrequently)
-            arrow("chevron.up", "Previous match", forward: false)
-            arrow("chevron.down", "Next match", forward: true)
+            // Ghostty orders matches newest first, so Next moves up.
+            arrow("chevron.up", "Next match", forward: true)
+            arrow("chevron.down", "Previous match", forward: false)
             Button("Done") { close() }.buttonStyle(.secondary(.small))
         }
         .font(.ui(size: 12))
